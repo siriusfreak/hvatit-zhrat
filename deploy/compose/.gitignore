@@ -1,0 +1,2 @@
+# The configuration of a running server: passwords and API keys (.env.example is the template).
+.env

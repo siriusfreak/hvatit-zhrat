@@ -1,0 +1,18 @@
+# «Хватит жрать» on Kubernetes: `kubectl apply -k deploy/kubernetes` once the Secret exists (README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - config.yaml
+  - postgres.yaml
+  - api.yaml
+  # The Telegram bot (optional).
+  # - bot.yaml
+  # How a name reaches the API: one of the two.
+  - routes-gateway.yaml
+  # - routes-ingress.yaml
+images:
+  # Pin the release you run (the tags of ghcr.io/siriusfreak/hvatit-zhrat are the versions, e.g. 1.0.0), or your
+  # own build of this repository.
+  - name: ghcr.io/siriusfreak/hvatit-zhrat
+    newTag: latest

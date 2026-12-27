@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hvatit/v1/common.proto";
+
+// Charts: calories per day against the norm, the weight estimated from the energy balance
+// (internal/progress), and the real weight from the health store or typed in.
+service ProgressService {
+  rpc GetReport(GetReportRequest) returns (GetReportResponse);
+  rpc ListWeights(ListWeightsRequest) returns (ListWeightsResponse);
+  rpc AddWeight(AddWeightRequest) returns (AddWeightResponse);
+  // Body-mass samples read from Apple Health / Health Connect; idempotent by (source, external_id).
+  // With Profile.weight_from_health the newest one becomes the profile weight (targets recomputed).
+  rpc ReportWeights(ReportWeightsRequest) returns (ReportWeightsResponse);
+  // Daily steps and active energy from the health store, for display (never credited to the bank).
+  rpc ReportDailyActivity(ReportDailyActivityRequest) returns (ReportDailyActivityResponse);
+}
+
+enum Period {
+  PERIOD_UNSPECIFIED = 0;
+  PERIOD_WEEK = 1; // 7 finished days, daily bars
+  PERIOD_TWO_WEEKS = 2;
+  PERIOD_THREE_WEEKS = 3;
+  PERIOD_MONTH = 4; // 30
+  PERIOD_TWO_MONTHS = 5; // 61
+  PERIOD_QUARTER = 6; // 91, weekly bars
+  PERIOD_HALF_YEAR = 7; // 182, weekly
+  PERIOD_YEAR = 8; // 365, weekly
+}
+
+enum BarState {
+  BAR_STATE_UNSPECIFIED = 0;
+  BAR_STATE_EMPTY = 1; // nothing logged
+  BAR_STATE_PARTIAL = 2; // logged too little to be the whole day (< 50 % of the norm)
+  BAR_STATE_COUNTED = 3; // enters the estimate
+}
+
+message Bar {
+  LocalDate from = 1;
+  LocalDate to = 2; // = from for daily bars
+  double kcal = 3; // average per counted day of the bar
+  BarState state = 4;
+  int32 counted_days = 5;
+  double burn_kcal = 6; // logged activity per counted day
+  double cum_kg = 7; // estimated weight change up to the end of this bar
+}
+
+message Report {
+  Period period = 1;
+  LocalDate from = 2;
+  LocalDate to = 3;
+  double norm_kcal = 4;
+  double maintenance_kcal = 5; // 0 = no profile: no estimate
+  double activity_pal = 6;
+  int32 days = 7;
+  int32 logged = 8;
+  int32 counted = 9;
+  int32 partial = 10;
+  int32 missing = 11;
+  double avg_kcal = 12;
+  double burn_kcal = 13;
+  double balance_kcal = 14; // Σ (eaten − maintenance − burn) over counted days
+  double kg_change = 15; // negative = lost
+  double kg_spread = 16; // ± from a 10 % error in maintenance
+  bool has_estimate = 17;
+  repeated Bar bars = 18;
+  string caption = 19; // the bot's one-paragraph summary in Russian
+  bool weekly = 20;
+}
+
+message GetReportRequest {
+  Period period = 1; // unset = month
+}
+
+message GetReportResponse {
+  Report report = 1;
+  repeated WeightPoint weights = 2; // real weight samples inside the report's range
+}
+
+message WeightPoint {
+  int64 id = 1;
+  google.protobuf.Timestamp measured_at = 2;
+  double kg = 3;
+  DataSource source = 4;
+}
+
+message ListWeightsRequest {
+  LocalDate from = 1;
+  LocalDate to = 2;
+}
+
+message ListWeightsResponse {
+  repeated WeightPoint weights = 1; // oldest first
+}
+
+message AddWeightRequest {
+  double kg = 1; // 30..300
+  google.protobuf.Timestamp measured_at = 2; // unset = now
+  bool update_profile = 3; // also set Profile.weight_kg and recompute the targets
+}
+
+message AddWeightResponse {
+  WeightPoint weight = 1;
+}
+
+message WeightSample {
+  string external_id = 1;
+  google.protobuf.Timestamp measured_at = 2;
+  double kg = 3;
+  DataSource source = 4;
+}
+
+message ReportWeightsRequest {
+  repeated WeightSample samples = 1; // ≤ 500 per call
+}
+
+message ReportWeightsResponse {
+  int32 accepted = 1;
+  int32 duplicates = 2;
+  double profile_weight_kg = 3; // after the call
+  bool targets_changed = 4;
+}
+
+message DailyActivity {
+  LocalDate date = 1;
+  int32 steps = 2;
+  int32 active_kcal = 3;
+  DataSource source = 4;
+}
+
+message ReportDailyActivityRequest {
+  repeated DailyActivity days = 1; // overwrite per (date, source)
+}
+
+message ReportDailyActivityResponse {}

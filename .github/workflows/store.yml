@@ -1,0 +1,32 @@
+# Store texts (docs/app/store): every field within the length limits of App Store Connect and Play Console.
+name: store-texts
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/app/store/**"
+      - .github/workflows/store.yml
+  pull_request:
+    paths:
+      - "docs/app/store/**"
+      - .github/workflows/store.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-texts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lengths:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Field lengths
+        run: python3 docs/app/store/check.py

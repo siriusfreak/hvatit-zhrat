@@ -1,0 +1,6 @@
+# actionlint configuration. `xcode-27` is a GitHub-hosted runner label (macOS 27 with Xcode 27, generally
+# available since 2026-10-15, actions/runner-images README), newer than actionlint's built-in list.
+self-hosted-runner:
+  labels:
+    - xcode-27
+    - xcode-27-xlarge

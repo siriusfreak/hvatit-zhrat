@@ -1,0 +1,145 @@
+# Development on one machine: Postgres and the app's backend (`foodbot api`), photos in a directory on a
+# volume (STORAGE_BACKEND=fs). Not a deployment: the ports are published on 127.0.0.1 only, login is off by
+# default and drafts are faked without an LLM. Running a server of your own is deploy/compose (HTTPS, invites).
+#
+#   docker compose up                    the API on localhost:9090 (gRPC) and localhost:8080 (pages)
+#   docker compose --profile bot up      … and the Telegram bot (TELEGRAM_TOKEN and a model key in .env)
+#   docker compose --profile s3 up       … and MinIO, for STORAGE_BACKEND=s3 (`make dev-up` starts it too)
+#   HZ_AUTH=local docker compose up      sign-in by invites; the first administrator:
+#                                        docker compose exec foodbot-api foodbot invite --admin
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: foodbot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # The photo directory of the bot and the API (STORAGE_DIR=/data/photos on the volume `photos`). The image
+  # runs as 65532 and a fresh volume belongs to root: this one-off makes the directory theirs.
+  photos-init:
+    image: alpine:3.20
+    command: ["sh", "-c", "mkdir -p /data/photos && chown 65532:65532 /data/photos"]
+    volumes:
+      - photos:/data
+    restart: "no"
+
+  # An S3 bucket instead of the directory: STORAGE_BACKEND=s3 with --profile s3. Local development
+  # credentials only. MinIO publishes no images of its own any more; Chainguard's runs as 65532, which cannot
+  # write a fresh named volume, hence root here (a local container only). No healthcheck: the image has no
+  # client, and the API starts without storage anyway and picks it up within 30 s.
+  minio:
+    profiles: ["s3"]
+    image: chainguard/minio:latest
+    user: "0:0"
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${DEV_MINIO_USER:-hvatit-dev}
+      MINIO_ROOT_PASSWORD: ${DEV_MINIO_PASSWORD:-hvatit-dev-secret}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - miniodata:/data
+
+  # The Telegram bot: needs TELEGRAM_TOKEN and a model (ANTHROPIC_API_KEY, or OPENAI_MODEL with
+  # OPENAI_BASE_URL/OPENAI_API_KEY). It shares the database and the photo directory with the API.
+  foodbot:
+    profiles: ["bot"]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      photos-init:
+        condition: service_completed_successfully
+    environment:
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      TELEGRAM_ADMIN_USERS: ${TELEGRAM_ADMIN_USERS:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+      CLAUDE_FAST_MODEL: ${CLAUDE_FAST_MODEL:-claude-haiku-5-5}
+      CLAUDE_VISION_MODEL: ${CLAUDE_VISION_MODEL:-claude-sonnet-5-5}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-low}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_VISION_MODEL: ${OPENAI_VISION_MODEL:-}
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/foodbot?sslmode=disable
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-fs}
+      STORAGE_DIR: /data/photos
+      S3_ENDPOINT: minio:9000
+      S3_ACCESS_KEY: ${DEV_MINIO_USER:-hvatit-dev}
+      S3_SECRET_KEY: ${DEV_MINIO_PASSWORD:-hvatit-dev-secret}
+      S3_USE_SSL: "false"
+      MAX_TOOL_CALLS: ${MAX_TOOL_CALLS:-8}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - photos:/data
+    restart: unless-stopped
+
+  # The app's backend. Without an identity provider around, login is off and every call is one approved dev
+  # user (HZ_AUTH=local: invites instead); HZ_FAKE_AGENT=1 makes drafts without an LLM. `docker compose up
+  # foodbot-api` starts it alone (with its database), without the bot.
+  foodbot-api:
+    build: .
+    command: ["api"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      photos-init:
+        condition: service_completed_successfully
+    environment:
+      GRPC_ADDR: ":9090"
+      HTTP_ADDR: ":8080"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      HZ_AUTH: ${HZ_AUTH:-off}
+      HZ_DEV_USER_ID: ${HZ_DEV_USER_ID:--1}
+      HZ_FAKE_AGENT: ${HZ_FAKE_AGENT:-1}
+      HZ_REFLECTION: "1"
+      # HZ_AUTH=oidc: your OpenID Connect provider (its issuer URL, the app's public client).
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-hvatit}
+      INSTANCE_NAME: ${INSTANCE_NAME:-}
+      SITE_OPERATOR_NAME: ${SITE_OPERATOR_NAME:-}
+      SUPPORT_CONTACT: ${SUPPORT_CONTACT:-}
+      DATA_LOCATION: ${DATA_LOCATION:-}
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      TELEGRAM_ADMIN_USERS: ${TELEGRAM_ADMIN_USERS:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_VISION_MODEL: ${OPENAI_VISION_MODEL:-}
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/foodbot?sslmode=disable
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-fs}
+      STORAGE_DIR: /data/photos
+      S3_ENDPOINT: minio:9000
+      S3_ACCESS_KEY: ${DEV_MINIO_USER:-hvatit-dev}
+      S3_SECRET_KEY: ${DEV_MINIO_PASSWORD:-hvatit-dev-secret}
+      S3_USE_SSL: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - photos:/data
+    # On this machine only: without login every caller is an administrator.
+    ports:
+      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  photos:
+  miniodata:

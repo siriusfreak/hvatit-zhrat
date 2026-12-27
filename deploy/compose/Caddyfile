@@ -1,0 +1,46 @@
+# Caddy in front of «Хватит жрать» (docker-compose.yml): one name for the app's gRPC API and the web pages.
+#
+# SITE_ADDRESS (PUBLIC_BASE_URL by default) decides how it is served:
+#   https://food.example.org   on the internet: Caddy gets a Let's Encrypt certificate by itself (ports 80 and 443
+#                              open to the world, the name's A/AAAA record pointing here) and redirects http to it;
+#   http://192.168.1.10        in the home network only: plain HTTP, HTTP/2 without TLS (h2c). The app connects
+#   http://hvatit.lan          over plain HTTP only to such addresses (private ranges, .lan, .local, .home.arpa,
+#                              .internal, names without a dot) and warns about it.
+# The app trusts only public certificates (webpki roots): `tls internal` or a self-signed certificate is no way
+# to HTTPS for it; a home server with HTTPS needs a real name and a DNS challenge (docs/selfhost.md).
+{
+	servers {
+		# gRPC is HTTP/2 end to end: h2 with TLS, h2c (prior knowledge, as the app speaks it) on plain HTTP.
+		protocols h1 h2 h2c
+	}
+}
+
+{$SITE_ADDRESS} {
+	# The app's API: /hvatit.v1.<Service>/<Method> with a gRPC content type, over h2c to the API's gRPC port.
+	# No timeouts on purpose: WatchDrafts is a stream that stays open while the app is, and photo uploads from a
+	# phone may be slow. A response without a length (every gRPC one) is passed on as it comes.
+	@grpc {
+		path /hvatit.v1.*
+		header Content-Type application/grpc*
+	}
+	handle @grpc {
+		reverse_proxy h2c://api:9090
+	}
+
+	# Any other gRPC call (health checks, reflection, scanners) ends at once: HTTP 404 is UNIMPLEMENTED to a gRPC
+	# client. The pages would leave its stream hanging.
+	@other_grpc header Content-Type application/grpc*
+	handle @other_grpc {
+		respond 404
+	}
+
+	# Everything else is the pages: /, /privacy, /support, /delete-account, /join, /link, /.well-known, /healthz.
+	handle {
+		reverse_proxy api:8080
+	}
+
+	# No access log: the API logs every gRPC call itself (method, result, user id; a client's address only with a
+	# wrong invite code) and the pages not at all. Caddy's log would add every client's address, paths and user
+	# agents to `docker compose logs`; if you turn it on, say so on the privacy page (LOG_RETENTION):
+	# log
+}

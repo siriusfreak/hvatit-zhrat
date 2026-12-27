@@ -1,0 +1,7 @@
+# Everything of «Хватит жрать» lives in one namespace. Change it here and in kustomization.yaml together.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hvatit
+  labels:
+    app.kubernetes.io/part-of: hvatit-zhrat

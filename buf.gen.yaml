@@ -1,0 +1,18 @@
+# Go code for the gRPC API (proto/hvatit/v1). Generated files are committed: `make proto`.
+# The Rust client compiles the same protos at build time with protox (app/crates/hz-core/build.rs).
+version: v2
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/siriusfreak/hvatit-zhrat/gen/go
+plugins:
+  - local: [go, tool, protoc-gen-go]
+    out: gen/go
+    opt: [paths=source_relative]
+  - local: [go, tool, protoc-gen-go-grpc]
+    out: gen/go
+    opt: [paths=source_relative]
+inputs:
+  - directory: proto

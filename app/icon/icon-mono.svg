@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><title>Хватит жрать · monochrome</title>
+  <defs><mask id="m-bite" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><circle cx="678.8" cy="137.4" r="86" fill="#000"/><circle cx="774.3" cy="220.7" r="104" fill="#000"/><circle cx="865.3" cy="308.0" r="84" fill="#000"/></mask></defs>
+  <g mask="url(#m-bite)"><circle cx="512" cy="512" r="313" fill="none" stroke="#000" stroke-width="118"/></g>
+</svg>

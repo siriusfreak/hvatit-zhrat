@@ -1,0 +1,195 @@
+# iOS release by hand: app/mobile/release-ios.sh archives the app signed with the App Store Connect API key of
+# the repository secrets (automatic, cloud-managed signing; or manual with a distribution certificate and an
+# App Store profile) and exports it for App Store Connect: Xcode uploads it to TestFlight (default), altool
+# uploads the .ipa, or the .ipa is only kept. Build number = run number (+ the repository variable
+# HZ_BUILD_OFFSET). Without the secrets the run ends green with a notice and never starts a macOS runner.
+# The server the app opens on is the repository variable HZ_SERVER (required; HZ_ALLOW_NO_SERVER=1 builds
+# an app that starts with the choice of a server).
+# Keys and accounts: docs/app/RELEASE.md. Actions are pinned to commits; Dependabot moves the pins.
+name: release-ios
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "xcode: export uploads to TestFlight; altool: export an .ipa and upload it with altool; none: only keep the .ipa"
+        type: choice
+        options: [xcode, altool, none]
+        default: xcode
+      signing:
+        description: "automatic: the API key signs in the cloud (Admin role); manual: certificate and profile from secrets"
+        type: choice
+        options: [automatic, manual]
+        default: automatic
+      internal_only:
+        description: TestFlight internal testing only (the build can never go to external testers or the App Store)
+        type: boolean
+        default: false
+      xcode:
+        description: Xcode of the xcode-27 runner image (/Applications/Xcode_<version>.app)
+        type: string
+        default: "27.2"
+
+permissions:
+  contents: read
+
+# One release at a time, and a running release is never cancelled.
+concurrency:
+  group: release-ios
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: app/Cargo.toml
+          sparse-checkout-cone-mode: false
+      - name: Secrets, version, build number
+        id: check
+        env:
+          HAS_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_KEY_ID: ${{ secrets.ASC_KEY_ID != '' }}
+          HAS_ISSUER: ${{ secrets.ASC_ISSUER_ID != '' }}
+          HAS_P8: ${{ secrets.ASC_KEY_P8_BASE64 != '' }}
+          HAS_P12: ${{ secrets.IOS_DIST_P12_BASE64 != '' }}
+          HAS_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD != '' }}
+          HAS_PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 != '' }}
+          SIGNING: ${{ inputs.signing }}
+          BUILD_OFFSET: ${{ vars.HZ_BUILD_OFFSET || '0' }}
+          SERVER: ${{ vars.HZ_SERVER }}
+          NO_SERVER: ${{ vars.HZ_ALLOW_NO_SERVER }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          missing=""
+          [ "$HAS_TEAM" = true ] || missing="$missing APPLE_TEAM_ID"
+          [ "$HAS_KEY_ID" = true ] || missing="$missing ASC_KEY_ID"
+          [ "$HAS_ISSUER" = true ] || missing="$missing ASC_ISSUER_ID"
+          [ "$HAS_P8" = true ] || missing="$missing ASC_KEY_P8_BASE64"
+          if [ "$SIGNING" = manual ]; then
+            [ "$HAS_P12" = true ] || missing="$missing IOS_DIST_P12_BASE64"
+            [ "$HAS_P12_PASSWORD" = true ] || missing="$missing IOS_DIST_P12_PASSWORD"
+            [ "$HAS_PROFILE" = true ] || missing="$missing IOS_APPSTORE_PROFILE_BASE64"
+          fi
+          if [ -n "$missing" ]; then
+            echo "::notice title=iOS release skipped::Missing repository secrets:$missing. docs/app/RELEASE.md, «Apple», says how to add them."
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$SERVER" ] && [ "$NO_SERVER" != 1 ]; then
+            echo "::error::repository variable HZ_SERVER (the server the app opens on) is not set; HZ_ALLOW_NO_SERVER=1 builds an app that starts with the choice of a server. docs/app/RELEASE.md, § 2."
+            exit 1
+          fi
+          version=$(awk '/^\[workspace\.package\]/ { s = 1; next } /^\[/ { s = 0 } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' app/Cargo.toml)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::app/Cargo.toml [workspace.package] version '$version' is not X.Y.Z"
+            exit 1
+          fi
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::tag $REF_NAME does not match the app version $version"
+            exit 1
+          fi
+          if ! [[ "$BUILD_OFFSET" =~ ^[0-9]+$ ]]; then
+            echo "::error::repository variable HZ_BUILD_OFFSET must be a whole number"
+            exit 1
+          fi
+          {
+            echo "ready=true"
+            echo "version=$version"
+            echo "build=$((GITHUB_RUN_NUMBER + BUILD_OFFSET))"
+          } >>"$GITHUB_OUTPUT"
+          echo "iOS $version ($((GITHUB_RUN_NUMBER + BUILD_OFFSET))), $SIGNING signing"
+
+  archive:
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: xcode-27
+    # A cold Rust release build plus the archive: a hard cap on the macOS bill of a stuck run.
+    timeout-minutes: 75
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode
+        env:
+          XCODE_VERSION: ${{ inputs.xcode }}
+        run: |
+          dir="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [ ! -d "$dir" ]; then
+            echo "::error::$dir is not on this runner: $(echo /Applications/Xcode_*.app)"
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$dir/Contents/Developer" >>"$GITHUB_ENV"
+          DEVELOPER_DIR="$dir/Contents/Developer" xcodebuild -version
+      - name: XcodeGen
+        run: brew install xcodegen
+      - name: Rust toolchain of app/rust-toolchain.toml
+        working-directory: app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          shared-key: ios-release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Archive, sign, export
+        id: release
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          IOS_DIST_P12_BASE64: ${{ secrets.IOS_DIST_P12_BASE64 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          IOS_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+          HZ_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
+          HZ_VERSION: ${{ needs.preflight.outputs.version }}
+          HZ_EXPECT_BUNDLE_ID: ru.siriusfrk.hvatit
+          HZ_SERVER: ${{ vars.HZ_SERVER }}
+          HZ_ALLOW_NO_SERVER: ${{ vars.HZ_ALLOW_NO_SERVER }}
+          UPLOAD: ${{ inputs.upload }}
+          SIGNING: ${{ inputs.signing }}
+          INTERNAL_ONLY: ${{ inputs.internal_only }}
+        run: |
+          args=(--upload "$UPLOAD" --signing "$SIGNING")
+          if [ "$INTERNAL_ONLY" = true ]; then args+=(--internal-only); fi
+          app/mobile/release-ios.sh "${args[@]}"
+      # After an upload the build is in App Store Connect already: a full artifact storage only costs this copy.
+      # With upload = none the .ipa is the result, and a failed copy fails the run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.release.outputs.export_dir != ''
+        continue-on-error: ${{ inputs.upload != 'none' }}
+        with:
+          name: hvatit-ios-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.build }}
+          path: |
+            ${{ steps.release.outputs.export_dir }}
+            ${{ steps.release.outputs.ipa }}
+          if-no-files-found: warn
+          # App Store Connect keeps the uploaded build and its symbols; this copy is for a later upload by hand.
+          retention-days: 14
+      # A failed export or upload explains itself in Xcode's distribution logs (signing, profiles, App Store
+      # Connect answers); they hold no keys.
+      - name: Distribution logs
+        id: logs
+        if: failure()
+        run: |
+          logs=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name '*.xcdistributionlogs' -print -quit)
+          if [ -n "$logs" ]; then echo "path=$logs" >>"$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.logs.outputs.path != ''
+        with:
+          name: hvatit-ios-distribution-logs-${{ github.run_number }}
+          path: ${{ steps.logs.outputs.path }}
+          retention-days: 7

@@ -1,0 +1,82 @@
+# iOS simulator build: the Rust static library, the Xcode project of app/mobile/ios/project.yml (XcodeGen) and
+# the simulator app signed ad hoc (no certificate, no Apple account), kept as an artifact. macOS minutes cost
+# about ten Linux minutes each, so this runs only by hand and on release tags, never on every push.
+# Signed builds for TestFlight: release-ios.yml.
+# Actions are pinned to commits; Dependabot (.github/dependabot.yml) moves the pins.
+name: ios
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode:
+        description: Xcode of the xcode-27 runner image (/Applications/Xcode_<version>.app)
+        type: string
+        default: "27.2"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag and app version agree
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(awk '/^\[workspace\.package\]/ { s = 1; next } /^\[/ { s = 0 } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' app/Cargo.toml)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match the app version $version of app/Cargo.toml"
+            exit 1
+          fi
+      - name: Xcode
+        env:
+          XCODE_VERSION: ${{ inputs.xcode || '27.2' }}
+        run: |
+          dir="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [ ! -d "$dir" ]; then
+            echo "::error::$dir is not on this runner: $(echo /Applications/Xcode_*.app)"
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$dir/Contents/Developer" >>"$GITHUB_ENV"
+          DEVELOPER_DIR="$dir/Contents/Developer" xcodebuild -version
+      - name: XcodeGen
+        run: brew install xcodegen
+      - name: Rust toolchain of app/rust-toolchain.toml
+        working-directory: app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          shared-key: ios-sim
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Simulator app
+        id: build
+        env:
+          HZ_BUILD_NUMBER: ${{ github.run_number }}
+          # The server the app opens on (repository variable; without it the app starts with the choice).
+          HZ_SERVER: ${{ vars.HZ_SERVER }}
+        run: app/mobile/release-ios.sh simulator
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hvatit-ios-simulator-${{ github.run_number }}
+          path: ${{ steps.build.outputs.app_zip }}
+          if-no-files-found: error
+          retention-days: 3

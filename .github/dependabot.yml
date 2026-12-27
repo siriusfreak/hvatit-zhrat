@@ -1,0 +1,51 @@
+# Weekly dependency updates: minor and patch versions grouped into one pull request per ecosystem, majors one
+# by one. Dependabot runs on the default branch (master): the cargo and gradle entries start working once
+# app/ is merged there. Only Dependabot's own update jobs are free: the CI runs its pull requests trigger
+# (backend.yml; app.yml, 10-25 Linux minutes for a cargo or gradle one) are ordinary and count against the budget.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-minor:
+        update-types: [minor, patch]
+    # After a bump of protoc-gen-go or protoc-gen-go-grpc (go.mod tools): `buf generate`, commit gen/.
+    # backend.yml fails otherwise.
+
+  - package-ecosystem: cargo
+    directory: /app
+    schedule:
+      interval: weekly
+    groups:
+      grpc:
+        patterns: ["tonic*", "prost*", "protox*"]
+      cargo-minor:
+        update-types: [minor, patch]
+    ignore:
+      # gpui-mobile rev 7548ebc4b2 needs exactly gpui-pre 0.3.10, and gpui-component 0.8.1 is the last release
+      # on it (ADR A1): these move together, by hand, after a build on both phones.
+      - dependency-name: "gpui-pre*"
+      - dependency-name: "gpui-component"
+      - dependency-name: "gpui-base"
+
+  - package-ecosystem: gradle
+    directory: /app/mobile/android
+    schedule:
+      interval: weekly
+    groups:
+      android-minor:
+        update-types: [minor, patch]
+    ignore:
+      # androidx.core 1.19+ needs compileSdk 37; the app compiles against 36 (gradle/libs.versions.toml).
+      - dependency-name: "androidx.core:core-ktx"
+        versions: [">=1.19.0"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]

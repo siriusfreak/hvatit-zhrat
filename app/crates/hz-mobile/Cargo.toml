@@ -1,0 +1,43 @@
+[package]
+name = "hz-mobile"
+description = "iOS and Android shell of «Хватит жрать» (gpui-mobile + the native bridge of app/mobile/BRIDGE.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "hvatit_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Automated runs of debug builds in an emulator or the simulator (`app/mobile/build-android.sh --e2e`,
+# `build-ios.sh --e2e`; never a release): the Keycloak login of a test account without a browser (hz-core's
+# `e2e-login`) and the bounds of the screen's e2e marks for the driver's taps (src/android/e2e.rs, src/ios/e2e.rs).
+e2e = ["hz-core/e2e-login"]
+
+[dependencies]
+hz-core.workspace = true
+hz-ui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+gpui.workspace = true
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+gpui-mobile.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# gpui-mobile 7548ebc names `packages::camera` and `packages::video_player` in src/ios/platform_view.rs:152,245
+# without a feature gate: an iOS build fails unless both features are on.
+gpui-mobile = { workspace = true, features = ["camera", "video_player"] }
+tokio.workspace = true
+# The theme's background paints the safe-area margins around the gpui view (src/ios/launch.rs).
+gpui-component.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+android-activity = { version = "0.6", features = ["native-activity"] }
+# The same jni as gpui-mobile (its `Env` types are shared): the JNI exports and calls of src/android.
+jni = "0.22"
+tokio.workspace = true

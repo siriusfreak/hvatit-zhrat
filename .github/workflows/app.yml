@@ -1,0 +1,124 @@
+# App CI (Linux only): formatting of the whole Rust workspace, clippy and tests of the UI-free core (hz-core),
+# and the Android shell: the Rust library through cargo-ndk, debug APKs of both flavors (play, auto), the
+# Kotlin unit tests, the 16 KB page check. Only a run started by hand keeps the APKs (3 days): each run's pair
+# is about 60 MB, and artifact storage is 500 MB on GitHub Free for the whole account. iOS builds are in ios.yml
+# (macOS minutes, only on demand and on tags).
+# Actions are pinned to commits; Dependabot (.github/dependabot.yml) moves the pins.
+name: app
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "app/**"
+      - "proto/**"
+      - .github/workflows/app.yml
+  pull_request:
+    paths:
+      - "app/**"
+      - "proto/**"
+      - .github/workflows/app.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # No RUSTFLAGS here: it would replace the 16 KB page flags of app/.cargo/config.toml.
+
+jobs:
+  core:
+    name: hz-core (fmt, clippy, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain of app/rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          shared-key: host
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy -p hz-core --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test -p hz-core --locked
+
+  android:
+    name: Android debug APKs (play, auto)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # The ndkVersion of app/mobile/android/app/build.gradle.kts, preinstalled on the runner image.
+      NDK_VERSION: 29.0.14206865
+      # The server the debug apps open on (repository variable; without it they start with the choice).
+      HZ_SERVER: ${{ vars.HZ_SERVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: NDK
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$ndk" ]; then
+            echo "::error::NDK $NDK_VERSION is not on this runner image (has: $(cd "$ANDROID_HOME/ndk" && echo *))"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >>"$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Rust toolchain of app/rust-toolchain.toml
+        working-directory: app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          shared-key: android-debug
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: cargo-ndk
+        working-directory: app
+        run: |
+          if [ "$(cargo ndk --version 2>/dev/null)" != "cargo-ndk 4.1.2" ]; then
+            cargo install --locked cargo-ndk --version 4.1.2
+          fi
+      # The open-source cache provider: no proprietary caching component for a private repository.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+      # The developers' build script: the Rust library (android-dev profile, arm64-v8a), its LOAD alignment, the
+      # APK. The second flavor reuses the cargo build.
+      - name: Debug APK, flavor play
+        run: app/mobile/build-android.sh --flavor play --no-run
+      - name: Debug APK, flavor auto
+        run: app/mobile/build-android.sh --flavor auto --no-run
+      - name: Kotlin unit tests
+        working-directory: app/mobile/android
+        run: ./gradlew --stacktrace :app:testPlayDebugUnitTest :app:testAutoDebugUnitTest
+      - name: 16 KB pages
+        run: app/mobile/release-android.sh verify-16k app/mobile/android/app/build/outputs/apk/*/debug/*.apk
+      # Pushes and pull requests (Dependabot's too) build and check the APKs but keep nothing: the debug Rust
+      # library makes the pair about 60 MB, and the account's 500 MB of artifact storage is shared with Packages
+      # and every other private repository. For a branch's APKs: Actions → app → Run workflow on that branch.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: hvatit-android-debug-${{ github.run_number }}
+          path: app/mobile/android/app/build/outputs/apk/*/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3

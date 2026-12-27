@@ -1,0 +1,139 @@
+# The app's backend, `foodbot api`: gRPC on 9090 for the app (HTTP/2 only), the web pages on 8080 (/, /privacy,
+# /support, /delete-account, /join, /link, /.well-known, /healthz), and the workers that turn photos into draft
+# meals. Settings: the ConfigMap hvatit-config and the Secret hvatit; how a name reaches it: routes-*.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hvatit-api
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+    app.kubernetes.io/component: api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # The photos are on a ReadWriteOnce volume (STORAGE_BACKEND=fs): the old pod lets go of it before the new one
+  # starts. With S3 storage and no volume, RollingUpdate works too (the workers claim drafts with SKIP LOCKED).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hvatit-zhrat
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hvatit-zhrat
+        app.kubernetes.io/component: api
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # SIGTERM: calls in flight get 10 s, the pages 5 s, the draft workers 40 s (a turn cut off goes back to the
+      # queue).
+      terminationGracePeriodSeconds: 65
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Makes the photo volume writable for the program.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/siriusfreak/hvatit-zhrat:latest
+          args: ["api"]
+          envFrom:
+            - configMapRef:
+                name: hvatit-config
+            - secretRef:
+                name: hvatit
+          env:
+            - name: GRPC_ADDR
+              value: ":9090"
+            - name: HTTP_ADDR
+              value: ":8080"
+            # The database of postgres.yaml, its password from the Secret (expanded by Kubernetes).
+            - name: DATABASE_URL
+              value: "postgres://hvatit:$(POSTGRES_PASSWORD)@hvatit-postgres:5432/hvatit?sslmode=disable"
+            # Photos are decoded in memory: the Go GC tightens up before the limit below is reached.
+            - name: GOMEMLIMIT
+              value: "640MiB"
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 90
+          readinessProbe:
+            grpc:
+              port: 9090
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: 9090
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: photos
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: photos
+          persistentVolumeClaim:
+            claimName: hvatit-photos
+        - name: tmp
+          emptyDir: {}
+---
+# The photos (STORAGE_BACKEND=fs, STORAGE_DIR=/data/photos). Back it up with the database. With S3 storage this
+# claim and the volume above can go.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hvatit-photos
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+    app.kubernetes.io/component: api
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+# 9090 is gRPC over h2c (appProtocol tells a Gateway API implementation so); 8080 is plain HTTP/1.1.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hvatit-api
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    app.kubernetes.io/name: hvatit-zhrat
+    app.kubernetes.io/component: api
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+      appProtocol: kubernetes.io/h2c
+    - name: http
+      port: 8080
+      targetPort: http

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hz_bg">#FF1A1613</color>
+    <color name="hz_surface">#FF24201C</color>
+    <color name="hz_ink">#FFF3EADF</color>
+    <color name="hz_tomato">#FFEE7651</color>
+</resources>

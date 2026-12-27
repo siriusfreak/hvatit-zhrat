@@ -1,0 +1,26 @@
+[package]
+name = "hz-ui"
+description = "gpui screens, design system and reactive state of «Хватит жрать», shared by desktop and phones"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+hz-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+jiff.workspace = true
+lyon_tessellation.workspace = true
+# The live backend (src/live): timers of the photo source while the core starts, its disk work.
+tokio.workspace = true
+# The live backend's idempotency keys (`client_group_id` of texts and recordings), as hz-core makes them.
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+ttf-parser.workspace = true

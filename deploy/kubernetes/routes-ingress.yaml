@@ -1,0 +1,64 @@
+# How a name reaches the API with an Ingress, for Traefik (the ingress controller of k3s), instead of
+# routes-gateway.yaml. Replace food.example.org; the certificate here comes from cert-manager (an issuer named
+# letsencrypt), any other way to fill the TLS Secret works too.
+#
+# An Ingress cannot tell gRPC from a page by its content type, so the gRPC services are listed by path, and they go
+# to a Service of their own: Traefik picks the protocol per Service (h2c for gRPC, plain HTTP/1.1 for the pages).
+# Traefik serves HTTP/2 on TLS entry points by default, which the app needs.
+#
+# Timeouts. WatchDrafts is a stream that stays open as long as the app is: if your Traefik sets a responding or
+# idle timeout on the websecure entry point, streams end with it and the app reconnects; uploads from a slow phone
+# need the read timeout to be long enough.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hvatit-api-grpc
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+    app.kubernetes.io/component: api
+  annotations:
+    traefik.ingress.kubernetes.io/service.serversscheme: h2c
+spec:
+  selector:
+    app.kubernetes.io/name: hvatit-zhrat
+    app.kubernetes.io/component: api
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hvatit
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  tls:
+    - hosts: [food.example.org]
+      secretName: hvatit-tls
+  rules:
+    - host: food.example.org
+      http:
+        paths:
+          # Every service of proto/hvatit/v1 (a new one needs a line here).
+          - { path: /hvatit.v1.AuthService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.AccountService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.AdminService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.CaptureService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.DiaryService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.WaterService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.ActivityService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.BankService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.ProfileService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.ProgressService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.ReceiptService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          - { path: /hvatit.v1.RecipeService, pathType: Prefix, backend: { service: { name: hvatit-api-grpc, port: { name: grpc } } } }
+          # The pages.
+          - { path: /, pathType: Prefix, backend: { service: { name: hvatit-api, port: { name: http } } } }

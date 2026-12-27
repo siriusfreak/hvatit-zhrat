@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "hvatit/v1/common.proto";
+
+// The purchase log from store receipts (photo/PDF/text). Receipt photos usually arrive through
+// CaptureService (the app's classifier hints RECEIPT); PDFs and texts come here.
+service ReceiptService {
+  rpc ListReceipts(ListReceiptsRequest) returns (ListReceiptsResponse);
+  rpc GetReceipt(GetReceiptRequest) returns (GetReceiptResponse);
+  // A PDF with a text layer, or a typed list of purchases. Enrichment (КБЖУ per 100 g) runs in the
+  // background; GetReceipt shows its progress (enriched_count).
+  rpc AddReceipt(AddReceiptRequest) returns (AddReceiptResponse);
+  rpc DeleteReceipt(DeleteReceiptRequest) returns (DeleteReceiptResponse);
+  // «сельди — это индейка, 120 ккал»: the AI maps the text onto lines of these receipts.
+  rpc FixReceiptsByText(FixReceiptsByTextRequest) returns (FixReceiptsByTextResponse);
+  // Structured fix of one line (same validation as the text fix).
+  rpc EditReceiptItem(EditReceiptItemRequest) returns (EditReceiptItemResponse);
+}
+
+// «Что приготовить»: a recipe that fits what is left of today's norm, from what was bought.
+service RecipeService {
+  rpc GetRecipeContext(GetRecipeContextRequest) returns (GetRecipeContextResponse);
+  rpc SuggestRecipe(SuggestRecipeRequest) returns (SuggestRecipeResponse);
+}
+
+message ListReceiptsRequest {
+  int32 days = 1; // default 30, max 365
+  int32 limit = 2; // default 20, max 100
+}
+
+message ListReceiptsResponse {
+  repeated Receipt receipts = 1; // newest first; items included
+}
+
+message GetReceiptRequest {
+  int64 receipt_id = 1;
+}
+
+message GetReceiptResponse {
+  Receipt receipt = 1;
+}
+
+message AddReceiptRequest {
+  oneof input {
+    bytes pdf = 1; // ≤ 20 MiB, needs a text layer
+    string text = 2;
+  }
+}
+
+message AddReceiptResponse {
+  Receipt receipt = 1;
+  bool duplicate = 2; // same total within ±2 min of an existing receipt
+}
+
+message DeleteReceiptRequest {
+  int64 receipt_id = 1;
+}
+
+message DeleteReceiptResponse {
+  string store = 1;
+  int32 items = 2;
+}
+
+message FixReceiptsByTextRequest {
+  repeated int64 receipt_ids = 1;
+  string text = 2;
+}
+
+message ReceiptFix {
+  int64 receipt_id = 1;
+  int32 line_no = 2;
+  ReceiptItem before = 3;
+  ReceiptItem after = 4;
+}
+
+message FixReceiptsByTextResponse {
+  bool not_a_fix = 1; // the text was not about these receipts
+  repeated ReceiptFix fixes = 2;
+  string message = 3;
+}
+
+message EditReceiptItemRequest {
+  int64 receipt_id = 1;
+  int32 line_no = 2;
+  string name = 3; // "" = unchanged; Russian
+  bool not_food = 4;
+  Macros per_100g = 5; // kcal in (0, 900], P+F+C ≤ 105
+  bool per_100g_set = 6;
+}
+
+message EditReceiptItemResponse {
+  ReceiptItem item = 1;
+}
+
+message GetRecipeContextRequest {}
+
+message GetRecipeContextResponse {
+  Macros remaining = 1; // today's norm minus what is eaten (fibre against its goal)
+  repeated string purchases = 2; // edible names bought in the last 7 days (≤ 20)
+  bool targets_set = 3;
+}
+
+message SuggestRecipeRequest {
+  string pantry = 1; // what the person has; "" = use purchases
+  bool use_purchases = 2;
+  string follow_up = 3; // a reply to the previous suggestion ("без духовки")
+  string previous = 4; // the previous suggestion text, when follow_up is set
+}
+
+message SuggestRecipeResponse {
+  string text = 1; // plain text with line breaks; «**жирный**» marks allowed
+  Macros remaining = 2;
+}

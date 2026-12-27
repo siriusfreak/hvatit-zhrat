@@ -1,0 +1,123 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hvatit/v1/account.proto";
+
+// For administrators (Me.is_admin: linked to a Telegram id in TELEGRAM_ADMIN_USERS, or the realm role
+// hvatit-admin). Everyone else gets PERMISSION_DENIED.
+service AdminService {
+  // Counters only, never meals or photos (as the bot's /users).
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  rpc SetAccess(SetAccessRequest) returns (SetAccessResponse);
+  // Stored for the app (AccountService.ListAnnouncements) and, while the bot lives, sent in Telegram.
+  rpc PublishAnnouncement(PublishAnnouncementRequest) returns (PublishAnnouncementResponse);
+  rpc GetSystemStatus(GetSystemStatusRequest) returns (GetSystemStatusResponse);
+  // AUTH_MODE_LOCAL: one-time invite codes for new people (and new devices of existing ones). Other modes:
+  // FAILED_PRECONDITION (the identity provider decides who signs in there).
+  rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse);
+  rpc ListInvites(ListInvitesRequest) returns (ListInvitesResponse);
+  rpc RevokeInvite(RevokeInviteRequest) returns (RevokeInviteResponse);
+}
+
+message UserUsage {
+  int64 user_id = 1;
+  string display_name = 2;
+  string username = 3;
+  Access access = 4;
+  google.protobuf.Timestamp created_at = 5;
+  bool targets_set = 6;
+  int32 meals = 7;
+  int32 meals_week = 8;
+  google.protobuf.Timestamp last_meal_at = 9;
+  int32 receipts = 10;
+  int32 water_entries = 11;
+  int32 days = 12;
+  bool app_account = 13; // has a Keycloak account
+  bool telegram = 14; // a Telegram user (positive id)
+  int32 open_drafts = 15;
+}
+
+message ListUsersRequest {
+  int32 limit = 1; // default 100, max 500
+}
+
+message ListUsersResponse {
+  repeated UserUsage users = 1;
+}
+
+message SetAccessRequest {
+  int64 user_id = 1;
+  Access access = 2;
+}
+
+message SetAccessResponse {
+  UserUsage user = 1;
+}
+
+message PublishAnnouncementRequest {
+  string text = 1;
+  bool telegram = 2; // also send to Telegram users through the bot
+}
+
+message PublishAnnouncementResponse {
+  Announcement announcement = 1;
+  int32 telegram_sent = 2;
+  int32 telegram_failed = 3;
+}
+
+message GetSystemStatusRequest {}
+
+message GetSystemStatusResponse {
+  bool storage_up = 1;
+  string storage_error = 2;
+  string llm_provider = 3; // claude | tokenfactory
+  string reasoning_model = 4;
+  string vision_model = 5;
+  bool voice_enabled = 6;
+  bool web_search_enabled = 7;
+  int32 drafts_queued = 8;
+  int32 drafts_processing = 9;
+  string server_version = 10;
+}
+
+message Invite {
+  int64 id = 1;
+  string display_name = 2;
+  bool admin = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  google.protobuf.Timestamp used_at = 6; // unset = still valid (unless expired or revoked)
+  int64 used_by_user_id = 7;
+  bool revoked = 8;
+  // An invite for an existing person (a second phone): their user id; 0 = a new account.
+  int64 for_user_id = 9;
+}
+
+message CreateInviteRequest {
+  string display_name = 1;
+  bool admin = 2;
+  int32 ttl_hours = 3; // 1..720, default 168 (7 days)
+  int64 for_user_id = 4; // 0 = a new person; else a new device of that person
+}
+
+message CreateInviteResponse {
+  Invite invite = 1;
+  string code = 2; // shown once: only its hash is stored
+  string join_url = 3; // https://<server>/join#code=…: opens the app with the server and the code filled in
+}
+
+message ListInvitesRequest {
+  bool include_used = 1;
+}
+
+message ListInvitesResponse {
+  repeated Invite invites = 1;
+}
+
+message RevokeInviteRequest {
+  int64 invite_id = 1;
+}
+
+message RevokeInviteResponse {}

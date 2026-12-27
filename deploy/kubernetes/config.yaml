@@ -1,0 +1,64 @@
+# The settings of «Хватит жрать» that are not secret: every key becomes an environment variable of the API and the
+# bot (envFrom). The reference of all of them is configs/.env.example; docs/selfhost.md explains the choices.
+# Secrets (the database password, AI keys, S3 keys, the Telegram token) go into the Secret hvatit
+# (secret.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hvatit-config
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/part-of: hvatit-zhrat
+data:
+  # How people and the app reach the server, without a trailing slash: the name of the routes (routes-*.yaml).
+  PUBLIC_BASE_URL: "https://food.example.org"
+
+  # local: one-time invites (the first administrator: kubectl -n hvatit exec deploy/hvatit-api -- foodbot invite
+  # --admin); oidc: an OpenID Connect provider, with the OIDC_* keys below.
+  HZ_AUTH: "local"
+  # HZ_AUTH=oidc:
+  # OIDC_ISSUER: "https://id.example.org/realms/main"
+  # OIDC_CLIENT_ID: "hvatit"
+  # OIDC_ROLES_CLAIM: "realm_access.roles"
+  # OIDC_APPROVE_ROLE: "hvatit"
+  # OIDC_ADMIN_ROLE: "hvatit-admin"
+  # The reverse proxies whose X-Forwarded-For names the client: the pod network of your ingress or gateway pods,
+  # e.g. "10.42.0.0/16" (k3s). Empty = any private address.
+  TRUSTED_PROXIES: ""
+
+  # Who runs the server: the pages /privacy, /support, /delete-account and the app's consent screen.
+  INSTANCE_NAME: ""
+  SITE_OPERATOR_NAME: ""
+  SUPPORT_CONTACT: ""
+  DATA_LOCATION: ""
+  LOG_RETENTION: ""
+  BACKUP_RETENTION: ""
+
+  # The AI: Claude when ANTHROPIC_API_KEY is in the Secret; any OpenAI-compatible server with these.
+  LLM_PROVIDER: ""
+  OPENAI_BASE_URL: ""
+  OPENAI_MODEL: ""
+  OPENAI_VISION_MODEL: ""
+  OPENAI_PROVIDER_NAME: ""
+  OPENAI_SELF_HOSTED: "false"
+  # "1": drafts without any AI, to try the setup out.
+  HZ_FAKE_AGENT: ""
+
+  # Photos: fs is the volume hvatit-photos (api.yaml); s3 is a bucket (S3_ENDPOINT here, the keys in the Secret).
+  STORAGE_BACKEND: "fs"
+  STORAGE_DIR: "/data/photos"
+  # S3_ENDPOINT: "https://s3.example.org"
+  # S3_BUCKET: "hvatit"
+  # S3_REGION: "us-east-1"
+
+  # Voice messages (optional): an OpenAI-compatible speech-to-text server.
+  WHISPER_BASE_URL: ""
+  WHISPER_MODEL: ""
+
+  # Telegram (optional): the bot's username without @ (the app's import from Telegram), its administrators.
+  TELEGRAM_BOT_USERNAME: ""
+  TELEGRAM_ADMIN_USERS: ""
+
+  DRAFT_WORKERS: "2"
+  AUTO_DRAFTS_PER_DAY: "40"
+  LOG_LEVEL: "info"

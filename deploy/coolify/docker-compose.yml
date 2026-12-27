@@ -1,0 +1,184 @@
+# documentation: https://github.com/siriusfreak/hvatit-zhrat/blob/master/docs/deploy-coolify.en.md
+# slogan: Хватит жрать, a self-hosted food diary for iOS and Android that turns meal photos into calories with AI.
+# category: health
+# tags: food, diary, nutrition, calories, grpc, ai, telegram
+# logo: svgs/hvatit-zhrat.svg
+# port: 8080
+#
+# The server of the food diary app «Хватит жрать» as one Coolify stack (Coolify 4.x, tested on 4.7.13).
+# Paste it into a project as New resource then Docker Compose, give the api component your domain and
+# deploy. The walkthrough is docs/deploy-coolify.md (Russian) and docs/deploy-coolify.en.md (English),
+# the Telegram bot is the block in bot.yml next to this file, and deploy-api.sh does it all through the API.
+#
+# Every comment line of this file that starts in the first column and holds a colon is read by Coolify as a
+# template header, so the explanations below are indented.
+
+services:
+  # The app's backend (`foodbot api`). gRPC for the app on 9090 and the web pages on 8080 (start page, privacy
+  # policy, invite links, /healthz), one domain for both, plus the workers that turn photos into draft meals.
+  api:
+    # Updating is one variable. HVATIT_VERSION is a release tag of the image (Environment Variables, then
+    # Restart). HVATIT_IMAGE is another registry or a fork, a repository WITHOUT a tag here (unlike
+    # deploy/compose, where it holds the tag too). Both are repeated under environment so that Coolify lists
+    # them as variables. The app itself does not read them.
+    image: '${HVATIT_IMAGE:-ghcr.io/siriusfreak/hvatit-zhrat}:${HVATIT_VERSION:-0.1.0}'
+    command: ['api']
+    environment:
+      # The pages are port 8080 of this container. The domain goes on the api component (Domains),
+      # https://<your domain>, and this declaration makes Coolify route it to 8080.
+      - SERVICE_URL_API_8080
+      - 'HVATIT_IMAGE=${HVATIT_IMAGE:-ghcr.io/siriusfreak/hvatit-zhrat}'
+      - 'HVATIT_VERSION=${HVATIT_VERSION:-0.1.0}'
+      # The site as people open it. SERVICE_URL_API, never SERVICE_URL_API_8080 (that one carries the port).
+      - 'PUBLIC_BASE_URL=${SERVICE_URL_API}'
+      - 'DATABASE_URL=postgres://${SERVICE_USER_POSTGRES}:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/${POSTGRES_DB:-hvatit}?sslmode=disable'
+      - 'GRPC_ADDR=:9090'
+      - 'HTTP_ADDR=:8080'
+
+      # How people sign in. local = one-time invites and device sessions, the first administrator comes from
+      # `foodbot invite --admin` in the Terminal of this component. oidc = an OpenID Connect provider below.
+      - 'HZ_AUTH=${HZ_AUTH:-local}'
+      - 'OIDC_ISSUER=${OIDC_ISSUER}'
+      - 'OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-hvatit}'
+      - 'OIDC_AUDIENCE=${OIDC_AUDIENCE}'
+      - 'OIDC_ROLES_CLAIM=${OIDC_ROLES_CLAIM:-realm_access.roles}'
+      - 'OIDC_REQUIRE_AZP=${OIDC_REQUIRE_AZP}'
+      - 'OIDC_APPROVE_ROLE=${OIDC_APPROVE_ROLE}'
+      - 'OIDC_ADMIN_ROLE=${OIDC_ADMIN_ROLE}'
+
+      # The AI. A Claude key alone is enough (LLM_PROVIDER empty = anthropic when the key is set). Or
+      # LLM_PROVIDER=openai with any OpenAI-compatible server. HZ_FAKE_AGENT=1 runs without any AI (a trial only).
+      # Empty model names mean the server's defaults.
+      - 'LLM_PROVIDER=${LLM_PROVIDER}'
+      - 'ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}'
+      - 'CLAUDE_MODEL=${CLAUDE_MODEL}'
+      - 'CLAUDE_FAST_MODEL=${CLAUDE_FAST_MODEL}'
+      - 'CLAUDE_VISION_MODEL=${CLAUDE_VISION_MODEL}'
+      - 'CLAUDE_EFFORT=${CLAUDE_EFFORT}'
+      - 'OPENAI_BASE_URL=${OPENAI_BASE_URL}'
+      - 'OPENAI_API_KEY=${OPENAI_API_KEY}'
+      - 'OPENAI_MODEL=${OPENAI_MODEL}'
+      - 'OPENAI_FAST_MODEL=${OPENAI_FAST_MODEL}'
+      - 'OPENAI_VISION_MODEL=${OPENAI_VISION_MODEL}'
+      - 'OPENAI_VISION_BASE_URL=${OPENAI_VISION_BASE_URL}'
+      - 'OPENAI_PROVIDER_NAME=${OPENAI_PROVIDER_NAME}'
+      - 'OPENAI_SELF_HOSTED=${OPENAI_SELF_HOSTED:-false}'
+      - 'HZ_FAKE_AGENT=${HZ_FAKE_AGENT}'
+      - 'TAVILY_API_KEY=${TAVILY_API_KEY}'
+      - 'WHISPER_BASE_URL=${WHISPER_BASE_URL}'
+      - 'WHISPER_MODEL=${WHISPER_MODEL}'
+      - 'WHISPER_API_KEY=${WHISPER_API_KEY}'
+      - 'WHISPER_SELF_HOSTED=${WHISPER_SELF_HOSTED:-false}'
+
+      # Photos. fs = the hvatit-photos volume (back it up with the database). s3 = any S3-compatible bucket.
+      - 'STORAGE_BACKEND=${STORAGE_BACKEND:-fs}'
+      - 'STORAGE_DIR=/data/photos'
+      - 'S3_ENDPOINT=${S3_ENDPOINT}'
+      - 'S3_ACCESS_KEY=${S3_ACCESS_KEY}'
+      - 'S3_SECRET_KEY=${S3_SECRET_KEY}'
+      # Empty S3_BUCKET = the server's default bucket name, the same as with deploy/compose.
+      - 'S3_BUCKET=${S3_BUCKET}'
+      - 'S3_REGION=${S3_REGION:-us-east-1}'
+      # A plain-HTTP or self-signed MinIO: S3_USE_SSL=false, or S3_INSECURE_TLS=true.
+      - 'S3_USE_SSL=${S3_USE_SSL}'
+      - 'S3_INSECURE_TLS=${S3_INSECURE_TLS}'
+
+      # Who runs this server, as the pages, the privacy policy and the app's consent screen say it.
+      - 'INSTANCE_NAME=${INSTANCE_NAME}'
+      - 'SITE_OPERATOR_NAME=${SITE_OPERATOR_NAME}'
+      - 'SUPPORT_CONTACT=${SUPPORT_CONTACT}'
+      - 'DATA_LOCATION=${DATA_LOCATION}'
+      - 'LOG_RETENTION=${LOG_RETENTION}'
+      - 'BACKUP_RETENTION=${BACKUP_RETENTION}'
+
+      # Telegram, only with the bot of bot.yml. The API itself never polls, it only sends (admin notices).
+      - 'TELEGRAM_TOKEN=${TELEGRAM_TOKEN}'
+      - 'TELEGRAM_ADMIN_USERS=${TELEGRAM_ADMIN_USERS}'
+      - 'TELEGRAM_BOT_USERNAME=${TELEGRAM_BOT_USERNAME}'
+
+      - 'LOG_LEVEL=${LOG_LEVEL:-info}'
+      - 'DRAFT_WORKERS=${DRAFT_WORKERS:-2}'
+      - 'AUTO_DRAFTS_PER_DAY=${AUTO_DRAFTS_PER_DAY:-40}'
+      # Universal Links and App Links of an app of your own (empty = the pages answer 404 there).
+      - 'APPLE_TEAM_ID=${APPLE_TEAM_ID}'
+      - 'ANDROID_CERT_SHA256=${ANDROID_CERT_SHA256}'
+    volumes:
+      - 'hvatit-photos:/data'
+    # A model server on this machine itself (Ollama, vLLM): OPENAI_BASE_URL=http://host.docker.internal:11434/v1.
+    # Coolify does not add this name by itself on Linux.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    # The program writes nothing but the photos (/data) and temporary files (/tmp).
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    # The server's own shutdown budget is just under a minute (open streams, draft workers). Coolify's own
+    # Stop and Restart use docker stop --timeout=30 whatever this says; this applies only when compose
+    # recreates the containers itself (the first deploy, Pull latest and restart). A draft cut short there is
+    # put back in the queue and done again later.
+    stop_grace_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      photos-init:
+        condition: service_completed_successfully
+    # The proxy routes nothing to a container that is not healthy yet, so the domain answers 503 (gRPC
+    # UNAVAILABLE) for the first seconds of every deploy.
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    labels:
+      # gRPC of the app. Coolify's own router for the domain sends everything to 8080 over HTTP/1.1, so the
+      # paths of the app's API (/hvatit.v1.<Service>/<Method>) get a router of their own to 9090 over h2c.
+      # priority is required, without it Coolify's longer rule wins and gRPC lands on the pages.
+      # Put your domain into the rule as Host(`food.example.org`) && PathPrefix(`/hvatit.v1.`) (deploy-api.sh
+      # does it): a variable cannot go there because Coolify escapes labels, and without a Host these paths
+      # reach this stack on every domain of the server. A SECOND STACK ON THE SAME SERVER (staging next to
+      # production) must also rename hvatit-grpc in every line below (for example to hvatit-staging-grpc) and
+      # take a higher priority (docs/deploy-coolify.en.md), otherwise Traefik merges both stacks.
+      - traefik.enable=true
+      - 'traefik.http.routers.hvatit-grpc.rule=PathPrefix(`/hvatit.v1.`)'
+      - traefik.http.routers.hvatit-grpc.priority=1000
+      - traefik.http.routers.hvatit-grpc.entrypoints=https
+      - traefik.http.routers.hvatit-grpc.tls=true
+      - traefik.http.routers.hvatit-grpc.service=hvatit-grpc
+      - traefik.http.services.hvatit-grpc.loadbalancer.server.port=9090
+      - traefik.http.services.hvatit-grpc.loadbalancer.server.scheme=h2c
+      # A server whose proxy is Caddy instead of Traefik needs these two instead of the eight above.
+      # - 'caddy_0.handle=/hvatit.v1.*'
+      # - 'caddy_0.handle.reverse_proxy={{upstreams h2c 9090}}'
+
+  # The image runs as user 65532 and a fresh volume belongs to root. This one-off hands the photo directory
+  # over and exits, before api starts (it is left out of the stack's health status).
+  photos-init:
+    image: 'alpine:3.20'
+    command: ['sh', '-c', 'mkdir -p /data/photos && chown 65532:65532 /data /data/photos']
+    volumes:
+      - 'hvatit-photos:/data'
+    restart: 'no'
+    exclude_from_hc: true
+
+  # PostgreSQL 16. Coolify generates the user and the password once. Back it up under Backups of this stack.
+  postgres:
+    image: 'postgres:16-alpine'
+    environment:
+      - 'POSTGRES_USER=${SERVICE_USER_POSTGRES}'
+      - 'POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}'
+      - 'POSTGRES_DB=${POSTGRES_DB:-hvatit}'
+    volumes:
+      - 'hvatit-postgres:/var/lib/postgresql/data'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The Telegram bot is optional, its block is in bot.yml. Keep `services` the last section of this file and
+  # the block can simply be appended at the end.

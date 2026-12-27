@@ -1,0 +1,300 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hvatit/v1/common.proto";
+
+// Water: glasses and bottles; meals add their own water (tea, soup) linked to the meal.
+service WaterService {
+  rpc GetWater(GetWaterRequest) returns (GetWaterResponse);
+  // Idempotent by (source, external_id) when external_id is set (health-store imports).
+  rpc AddWater(AddWaterRequest) returns (AddWaterResponse);
+  // Removes the newest directly logged glass of today (never meal-linked water).
+  rpc UndoLastWater(UndoLastWaterRequest) returns (UndoLastWaterResponse);
+  rpc DeleteWater(DeleteWaterRequest) returns (DeleteWaterResponse);
+}
+
+// Movement: workouts that repay the bank's debt (internal/profile/burn.go: MET maths, net of rest,
+// ×0.85 because the activity factor already contains everyday movement).
+service ActivityService {
+  rpc ListActivityKinds(ListActivityKindsRequest) returns (ListActivityKindsResponse);
+  // Pure: how much this workout would burn and repay, and what clears the whole debt.
+  rpc QuoteActivity(QuoteActivityRequest) returns (QuoteActivityResponse);
+  rpc LogActivity(LogActivityRequest) returns (LogActivityResponse);
+  rpc ListActivities(ListActivitiesRequest) returns (ListActivitiesResponse);
+  // Removes the record and gives back the debt it repaid.
+  rpc DeleteActivity(DeleteActivityRequest) returns (DeleteActivityResponse);
+  // Workouts read from Apple Health / Health Connect. Idempotent by (source, external_id);
+  // the app's own writes are never sent back. Active energy measured by the watch is credited ×0.85.
+  rpc ImportWorkouts(ImportWorkoutsRequest) returns (ImportWorkoutsResponse);
+}
+
+// The bank: surplus of a day carried onto the next days as lower targets, deficit as higher ones
+// (capped at 25 % of the norm), debt repaid by movement, the whole balance re-spread over N days.
+service BankService {
+  rpc GetBank(GetBankRequest) returns (GetBankResponse);
+  // Yesterday's balance and whether it can be carried (the bot's /carryover).
+  rpc PreviewCarry(PreviewCarryRequest) returns (PreviewCarryResponse);
+  // FAILED_PRECONDITION + ALREADY_DONE on a repeat for the same day.
+  rpc ApplyCarry(ApplyCarryRequest) returns (ApplyCarryResponse);
+  rpc PreviewSpread(PreviewSpreadRequest) returns (PreviewSpreadResponse);
+  rpc SpreadBank(SpreadBankRequest) returns (SpreadBankResponse);
+}
+
+message WaterDay {
+  LocalDate date = 1;
+  int32 ml = 2;
+  int32 goal_ml = 3;
+  repeated WaterEntry entries = 4;
+}
+
+message GetWaterRequest {
+  LocalDate date = 1; // unset = today
+}
+
+message GetWaterResponse {
+  WaterDay water = 1;
+}
+
+message AddWaterRequest {
+  int32 ml = 1; // 10..5000
+  google.protobuf.Timestamp drunk_at = 2; // unset = now
+  DataSource source = 3;
+  string external_id = 4;
+}
+
+message AddWaterResponse {
+  WaterEntry entry = 1;
+  WaterDay water = 2; // today's water after the change
+  bool duplicate = 3;
+}
+
+message UndoLastWaterRequest {}
+
+message UndoLastWaterResponse {
+  int32 removed_ml = 1; // 0 = nothing to undo
+  WaterDay water = 2;
+}
+
+message DeleteWaterRequest {
+  int64 water_id = 1;
+}
+
+message DeleteWaterResponse {
+  WaterDay water = 1;
+}
+
+enum ActivityUnit {
+  ACTIVITY_UNIT_UNSPECIFIED = 0;
+  ACTIVITY_UNIT_TIME = 1; // minutes
+  ACTIVITY_UNIT_DISTANCE = 2; // km at the kind's speed
+  ACTIVITY_UNIT_FLOORS = 3; // stairs
+}
+
+message ActivityKind {
+  string kind = 1; // walk | walk_fast | run | bike | swim | stairs | elliptical | strength
+  string name = 2; // «Ходьба»
+  string emoji = 3;
+  double met = 4;
+  double speed_kmh = 5; // 0 = not a distance activity
+  ActivityUnit unit = 6;
+  string title = 7; // «Ходьба (5 км/ч)»
+  bool supports_incline = 8; // walk/run on a treadmill: speed + incline give an ACSM MET
+}
+
+message ListActivityKindsRequest {}
+
+message ListActivityKindsResponse {
+  repeated ActivityKind kinds = 1;
+}
+
+// One of minutes / km / floors, by the kind's unit (or minutes for any kind).
+message ActivityAmount {
+  int32 minutes = 1;
+  double km = 2;
+  int32 floors = 3;
+}
+
+message QuoteActivityRequest {
+  string kind = 1;
+  ActivityAmount amount = 2;
+  double speed_kmh = 3; // optional, treadmill
+  double incline_percent = 4; // optional, treadmill
+}
+
+message QuoteActivityResponse {
+  int32 minutes = 1;
+  int32 kcal = 2; // credit for this workout
+  int32 debt_kcal = 3; // debt standing now
+  int32 would_repay_kcal = 4; // min(kcal, debt)
+  ActivityAmount to_clear_debt = 5; // amount of this kind that clears the debt (0 = no debt)
+  string title = 6;
+}
+
+message ActivityEntry {
+  int64 id = 1;
+  google.protobuf.Timestamp done_at = 2;
+  string kind = 3;
+  string title = 4;
+  int32 minutes = 5;
+  int32 kcal = 6;
+  int32 credited_kcal = 7; // the part that repaid debt
+  DataSource source = 8;
+  string external_id = 9;
+  double km = 10;
+}
+
+message LogActivityRequest {
+  string kind = 1;
+  ActivityAmount amount = 2;
+  double speed_kmh = 3;
+  double incline_percent = 4;
+  google.protobuf.Timestamp done_at = 5; // unset = now
+}
+
+message LogActivityResponse {
+  ActivityEntry entry = 1;
+  int32 earned_kcal = 2;
+  int32 repaid_kcal = 3;
+  int32 debt_left_kcal = 4;
+  string message = 5; // «✅ Долг закрыт» / «Осталось долга 120 ккал»
+}
+
+message ListActivitiesRequest {
+  LocalDate from = 1;
+  LocalDate to = 2;
+}
+
+message ListActivitiesResponse {
+  repeated ActivityEntry entries = 1; // newest first
+}
+
+message DeleteActivityRequest {
+  int64 activity_id = 1;
+}
+
+message DeleteActivityResponse {
+  int32 debt_kcal = 1; // after giving back the repaid part
+}
+
+message HealthWorkout {
+  string external_id = 1; // HKWorkout UUID / ExerciseSessionRecord id
+  google.protobuf.Timestamp start = 2;
+  google.protobuf.Timestamp end = 3;
+  string activity_type = 4; // platform name, e.g. "running", "walking", "HKWorkoutActivityTypeCycling"
+  string title = 5; // the workout's own title, if any
+  double active_kcal = 6; // measured active energy; 0 = unknown (then MET maths by type and minutes)
+  double distance_km = 7;
+  DataSource source = 8;
+}
+
+message ImportWorkoutsRequest {
+  repeated HealthWorkout workouts = 1; // ≤ 200 per call
+}
+
+message ImportWorkoutsResponse {
+  int32 imported = 1;
+  int32 duplicates = 2;
+  int32 repaid_kcal = 3;
+  int32 debt_left_kcal = 4;
+}
+
+message BankDay {
+  LocalDate date = 1;
+  int32 base_kcal = 2;
+  int32 delta_kcal = 3; // carry-overs and repayments of this day
+  int32 effective_kcal = 4;
+  int32 entries = 5;
+  repeated string reasons = 6; // carry:2026-12-24 | burn:walk:30 | spread:… (diagnostics)
+}
+
+message BurnEquivalent {
+  string kind = 1;
+  string title = 2;
+  int32 minutes = 3;
+  double km = 4;
+  int32 floors = 5;
+  string display = 6; // «Ходьба: 1 ч 10 мин или 5,8 км»
+}
+
+// Yesterday's balance; what ApplyCarry would do.
+message CarryPlan {
+  LocalDate source_date = 1;
+  int32 amount_kcal = 2; // positive = surplus (lowers the next days), negative = deficit (raises them)
+  bool deficit = 3;
+  int32 capped_from_kcal = 4; // the deficit before the 25 % cap; 0 = not capped
+  CarrySkip skip = 5; // why nothing can be carried; UNSPECIFIED = can be carried
+  int32 eaten_kcal = 6;
+  int32 target_kcal = 7;
+}
+
+enum CarrySkip {
+  CARRY_SKIP_UNSPECIFIED = 0;
+  CARRY_SKIP_NO_TARGETS = 1;
+  CARRY_SKIP_ALREADY_CARRIED = 2;
+  CARRY_SKIP_NO_ENTRIES = 3;
+  CARRY_SKIP_INCOMPLETE_DAY = 4; // a deficit with fewer than 2 entries: probably not fully logged
+  CARRY_SKIP_WITHIN_TOLERANCE = 5; // |balance| < 50 kcal
+}
+
+message Bank {
+  repeated BankDay days = 1; // today first, then days with a non-zero delta
+  int32 today_eaten_kcal = 2;
+  int32 today_effective_kcal = 3;
+  int32 today_left_kcal = 4;
+  int32 total_kcal = 5; // Σ delta from today on (negative = debt to work off by eating less)
+  int32 debt_kcal = 6; // Σ of the cuts only
+  CarryPlan pending_carry = 7; // yesterday not carried yet; unset otherwise
+  repeated ActivityEntry credited_now = 8; // workouts credited while reading the bank
+  repeated BurnEquivalent burn_equivalents = 9; // what clears the debt (needs the weight)
+}
+
+message GetBankRequest {
+  int32 horizon_days = 1; // 0 = default (14, or the furthest adjusted day)
+}
+
+message GetBankResponse {
+  Bank bank = 1;
+}
+
+message PreviewCarryRequest {}
+
+message PreviewCarryResponse {
+  CarryPlan plan = 1;
+}
+
+message ApplyCarryRequest {
+  int32 spread_days = 1; // 1..14, default 3
+}
+
+message ApplyCarryResponse {
+  CarryPlan plan = 1;
+  int32 per_day_kcal = 2;
+  int32 today_effective_kcal = 3;
+  repeated ActivityEntry credited = 4;
+  Bank bank = 5;
+}
+
+message SpreadOption {
+  int32 days = 1;
+  int32 per_day_kcal = 2;
+}
+
+message PreviewSpreadRequest {}
+
+message PreviewSpreadResponse {
+  int32 total_kcal = 1;
+  int32 adjusted_days = 2;
+  repeated SpreadOption options = 3; // 3, 5, 7, 10, 14 days
+}
+
+message SpreadBankRequest {
+  int32 days = 1; // 1..14
+}
+
+message SpreadBankResponse {
+  int32 total_kcal = 1;
+  int32 per_day_kcal = 2;
+  Bank bank = 3;
+}

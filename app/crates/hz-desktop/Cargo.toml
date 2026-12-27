@@ -1,0 +1,33 @@
+[package]
+name = "hz-desktop"
+description = "Desktop shell of «Хватит жрать» for development, the screen gallery and the e2e harness (macOS)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hvatit"
+path = "src/main.rs"
+
+[dependencies]
+hz-core.workspace = true
+hz-ui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+env_logger = "0.11"
+# The simulated status bar's clock in the real mode.
+jiff.workspace = true
+# PNGs of the gallery and the e2e steps; the production e2e re-encodes its fixture photos (JPEG).
+image = { workspace = true, optional = true, features = ["jpeg"] }
+serde_json = { workspace = true, optional = true }
+
+[features]
+# `hvatit --gallery <dir>` and `hvatit --e2e <dir>`: hidden windows rendered with `Window::render_to_image`
+# (gpui test-support, the macOS Metal renderer).
+e2e = ["gpui/test-support", "gpui_platform/test-support", "dep:image", "dep:serde_json"]
+# The Keycloak login of a test account without a browser (hz-core's `e2e-login`, debug builds only): the e2e runs
+# against production (`HZ_E2E=live-prod`, `live-prod-full`), and a dev window that signs in by itself when
+# HZ_E2E_USER / HZ_E2E_PASS are set.
+e2e-login = ["e2e", "hz-core/e2e-login"]

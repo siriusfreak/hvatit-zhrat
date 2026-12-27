@@ -1,0 +1,62 @@
+[workspace]
+resolver = "3"
+members = ["crates/hz-core", "crates/hz-ui", "crates/hz-desktop", "crates/hz-mobile"]
+# A plain `cargo build/test` on the Mac never builds the phone shells.
+default-members = ["crates/hz-core", "crates/hz-ui", "crates/hz-desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+hz-core = { path = "crates/hz-core" }
+hz-ui = { path = "crates/hz-ui" }
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+# hz-ui: local dates of the view-models (the same jiff as hz-core), round line caps of the plate's arc (the lyon
+# gpui tessellates with), PNG output of the desktop gallery, the font checks of the design tests.
+jiff = "0.2"
+lyon_tessellation = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+ttf-parser = "0.25"
+
+# gRPC (proto/ at the repo root, compiled by build.rs with protox: no protoc needed).
+tonic = { version = "0.14.11", default-features = false, features = ["codegen", "channel", "tls-aws-lc", "tls-webpki-roots"] }
+tonic-prost = "0.14.11"
+prost = "0.14.6"
+prost-types = "0.14.6"
+tonic-prost-build = "0.14.11"
+protox = "0.10.0"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+
+# The same gpui as ll and gpui-mobile HEAD: gpui-pre 0.3.10 (gpui-component 0.8.1 pins it).
+gpui = { package = "gpui-pre", version = "=0.3.10" }
+# default-features off: the default `multithreaded` web platform needs nightly Rust; runtime_shaders = no Xcode
+# Metal compiler needed for the desktop build.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", default-features = false, features = ["runtime_shaders", "font-kit"] }
+gpui-component = "=0.8.1"
+gpui-mobile = { package = "gpui-pre-mobile", git = "https://github.com/longbridge/gpui-mobile", rev = "7548ebc4b2", default-features = false, features = ["deeplink", "path_provider", "vibration", "share", "url_launcher", "shared_preferences"] }
+
+[patch.crates-io]
+# gpui-mobile HEAD declares an `offscreen` feature on its vendored gpui-pre-wgpu; every consumer has to use the
+# same copy (as in ll).
+gpui-pre-wgpu = { git = "https://github.com/longbridge/gpui-mobile", rev = "7548ebc4b2" }
+
+[profile.dev]
+# gpui's dependency tree is huge: no debuginfo keeps target/ (and CI caches) small.
+debug = 0
+incremental = true
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

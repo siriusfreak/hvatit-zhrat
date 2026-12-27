@@ -1,0 +1,109 @@
+# How a name reaches the API with the Gateway API (Envoy Gateway, Cilium, Istio, NGINX Gateway Fabric, Traefik…):
+# a GRPCRoute for the app's gRPC services and an HTTPRoute for the pages, on one hostname. Replace food.example.org
+# and the parentRefs with your Gateway's HTTPS listener (its certificate, e.g. from cert-manager, is the Gateway's
+# business).
+#
+# HTTP/2. The app speaks gRPC, which needs HTTP/2 from the phone to the server: the listener must offer h2 in
+# ALPN. Most do by default; some serve only HTTP/1.1 on listeners that share a certificate with other names
+# (Envoy Gateway does, against connection coalescing): then give this name a listener and a certificate of its own,
+# and allow h2 there (Envoy Gateway: a ClientTrafficPolicy with tls.alpnProtocols [h2, http/1.1]). From the
+# Gateway to the pod it is h2c: the Service port says so with appProtocol kubernetes.io/h2c (api.yaml).
+#
+# Timeouts. WatchDrafts is a stream that stays open as long as the app is, and a photo upload from a phone may
+# take a while: no request timeout for the gRPC route. A GRPCRoute has no `timeouts` field, so that is your
+# implementation's policy (Envoy Gateway: a BackendTrafficPolicy with timeout.http.requestTimeout: 0s, example at
+# the end).
+#
+# One HTTPRoute instead. Should your implementation accept only one of a GRPCRoute and an HTTPRoute on the same
+# listener and hostname, delete the GRPCRoute and put the commented rule into the HTTPRoute: requests with a gRPC
+# content type go to 9090 (with appProtocol h2c), the rest to the pages.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: hvatit-grpc
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+spec:
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - food.example.org
+  rules:
+    # Every service of proto/hvatit/v1 (a new one needs a line here). Health and reflection are not routed.
+    - matches:
+        - method: { service: hvatit.v1.AuthService }
+        - method: { service: hvatit.v1.AccountService }
+        - method: { service: hvatit.v1.AdminService }
+        - method: { service: hvatit.v1.CaptureService }
+        - method: { service: hvatit.v1.DiaryService }
+        - method: { service: hvatit.v1.WaterService }
+        - method: { service: hvatit.v1.ActivityService }
+        - method: { service: hvatit.v1.BankService }
+        - method: { service: hvatit.v1.ProfileService }
+        - method: { service: hvatit.v1.ProgressService }
+        - method: { service: hvatit.v1.ReceiptService }
+        - method: { service: hvatit.v1.RecipeService }
+      backendRefs:
+        - name: hvatit-api
+          port: 9090
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hvatit-web
+  namespace: hvatit
+  labels:
+    app.kubernetes.io/name: hvatit-zhrat
+spec:
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - food.example.org
+  rules:
+    # One HTTPRoute instead of the GRPCRoute: this rule first.
+    # - matches:
+    #     - headers:
+    #         - name: content-type
+    #           value: application/grpc
+    #   backendRefs:
+    #     - name: hvatit-api
+    #       port: 9090
+    #   timeouts:
+    #     request: 0s
+    # The pages, path by path: the two routes never match the same request (a gRPC path starts with the segment
+    # hvatit.v1.<Service>, never with a page's name). Any other path is the Gateway's own 404.
+    - matches:
+        - path: { type: Exact, value: / }
+        - path: { type: PathPrefix, value: /privacy }
+        - path: { type: PathPrefix, value: /support }
+        - path: { type: PathPrefix, value: /delete-account }
+        - path: { type: PathPrefix, value: /join }
+        - path: { type: PathPrefix, value: /link }
+        - path: { type: PathPrefix, value: /.well-known }
+        - path: { type: PathPrefix, value: /healthz }
+      backendRefs:
+        - name: hvatit-api
+          port: 8080
+      timeouts:
+        request: 30s
+# Envoy Gateway only: no request timeout on the gRPC route (Envoy's default of 15 s would cut WatchDrafts).
+# ---
+# apiVersion: gateway.envoyproxy.io/v1alpha1
+# kind: BackendTrafficPolicy
+# metadata:
+#   name: hvatit-grpc
+#   namespace: hvatit
+# spec:
+#   targetRefs:
+#     - group: gateway.networking.k8s.io
+#       kind: GRPCRoute
+#       name: hvatit-grpc
+#   timeout:
+#     http:
+#       requestTimeout: 0s
+#       streamIdleTimeout: 3600s

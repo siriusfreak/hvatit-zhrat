@@ -1,0 +1,142 @@
+package rpc
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
+	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
+	"github.com/siriusfreak/hvatit-zhrat/internal/views"
+)
+
+// waterServer implements hzv1.WaterServiceServer: glasses, bottles and imports; meals add their own
+// water (tea, soup) linked to the meal.
+type waterServer struct {
+	hzv1.UnimplementedWaterServiceServer
+	d *Deps
+}
+
+func NewWaterServer(d *Deps) hzv1.WaterServiceServer { return &waterServer{d: d} }
+
+// The bot's /water range.
+const (
+	minWaterML = 10
+	maxWaterML = 5000
+)
+
+// waterDay is the water of a calendar day of the caller.
+func waterDay(ctx context.Context, d *Deps, dc diaryCall, u postgres.AppUser, day time.Time) (*hzv1.WaterDay, error) {
+	from, to := dc.bounds(day)
+	list, err := d.Store.WaterBetween(ctx, dc.c.UserID, from, to)
+	if err != nil {
+		return nil, diaryStoreErr(ctx, d, "water day", err)
+	}
+	out := &hzv1.WaterDay{Date: protoLocalDate(day), GoalMl: int32(waterGoal(u))}
+	for _, w := range list {
+		out.Ml += int32(w.ML)
+		out.Entries = append(out.Entries, protoWaterEntry(w))
+	}
+	return out, nil
+}
+
+func (s *waterServer) GetWater(ctx context.Context, req *hzv1.GetWaterRequest) (*hzv1.GetWaterResponse, error) {
+	dc, err := beginDiaryCall(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	day, err := dc.date(req.GetDate())
+	if err != nil {
+		return nil, err
+	}
+	u, err := dc.user(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	w, err := waterDay(ctx, s.d, dc, u, day)
+	if err != nil {
+		return nil, err
+	}
+	return &hzv1.GetWaterResponse{Water: w}, nil
+}
+
+// AddWater logs a glass; with an external id it is idempotent per (source, external id), a repeat
+// answers with the stored entry and duplicate = true.
+func (s *waterServer) AddWater(ctx context.Context, req *hzv1.AddWaterRequest) (*hzv1.AddWaterResponse, error) {
+	if ml := req.GetMl(); ml < minWaterML || ml > maxWaterML {
+		return nil, diaryInvalid(fmt.Sprintf("Воду записываю от %s до %s за раз.", views.IntString(minWaterML), views.UnitString(maxWaterML, "мл")))
+	}
+	ext := strings.TrimSpace(req.GetExternalId())
+	if utf8.RuneCountInString(ext) > maxExternalIDLen {
+		return nil, diaryInvalid("Слишком длинный внешний идентификатор.")
+	}
+	dc, err := beginDiaryCall(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	at, err := dc.instant(req.GetDrunkAt())
+	if err != nil {
+		return nil, err
+	}
+	u, err := dc.user(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	e, dup, err := s.d.Store.AddWaterEntry(ctx, dc.c.UserID, int(req.GetMl()), at, dbDataSource(req.GetSource()), ext)
+	if err != nil {
+		return nil, diaryStoreErr(ctx, s.d, "add water", err)
+	}
+	today, err := waterDay(ctx, s.d, dc, u, dc.today())
+	if err != nil {
+		return nil, err
+	}
+	return &hzv1.AddWaterResponse{Entry: protoWaterEntry(e), Water: today, Duplicate: dup}, nil
+}
+
+// UndoLastWater removes the newest glass typed in today (never the water of a meal, nor an import).
+func (s *waterServer) UndoLastWater(ctx context.Context, _ *hzv1.UndoLastWaterRequest) (*hzv1.UndoLastWaterResponse, error) {
+	dc, err := beginDiaryCall(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	u, err := dc.user(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	from, to := dc.bounds(dc.today())
+	e, found, err := s.d.Store.UndoLastGlass(ctx, dc.c.UserID, from, to)
+	if err != nil {
+		return nil, diaryStoreErr(ctx, s.d, "undo water", err)
+	}
+	out := &hzv1.UndoLastWaterResponse{}
+	if found {
+		out.RemovedMl = int32(e.ML)
+	}
+	if out.Water, err = waterDay(ctx, s.d, dc, u, dc.today()); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteWater removes one entry and answers with the water of its day.
+func (s *waterServer) DeleteWater(ctx context.Context, req *hzv1.DeleteWaterRequest) (*hzv1.DeleteWaterResponse, error) {
+	dc, err := beginDiaryCall(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	u, err := dc.user(ctx, s.d)
+	if err != nil {
+		return nil, err
+	}
+	e, err := s.d.Store.DeleteWaterEntry(ctx, dc.c.UserID, req.GetWaterId())
+	if err != nil {
+		return nil, diaryStoreErr(ctx, s.d, "delete water", err)
+	}
+	w, err := waterDay(ctx, s.d, dc, u, dc.dayOf(e.DrunkAt))
+	if err != nil {
+		return nil, err
+	}
+	return &hzv1.DeleteWaterResponse{Water: w}, nil
+}

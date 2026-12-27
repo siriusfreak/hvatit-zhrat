@@ -1,0 +1,130 @@
+# XcodeGen spec of the iOS app «Хватит жрать»: `xcodegen generate` writes Hvatit.xcodeproj (not in git).
+# Build and run with ../build-ios.sh (sim|device, debug|release); README.md has the details.
+name: Hvatit
+options:
+  bundleIdPrefix: ru.siriusfrk.hvatit
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Empty until the Apple Developer account exists: device builds take it from the environment
+    # (`DEVELOPMENT_TEAM=XXXXXXXXXX ../build-ios.sh device`), simulator builds sign ad hoc.
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  Hvatit:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App
+      - path: Bridge
+      - path: Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+    scheme:
+      testTargets:
+        - HvatitUITests
+      environmentVariables:
+        HZ_LOG: info
+    settings:
+      base:
+        PRODUCT_NAME: Hvatit
+        PRODUCT_BUNDLE_IDENTIFIER: ru.siriusfrk.hvatit
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Hvatit.entitlements
+        CODE_SIGN_STYLE: Automatic
+        # Ad-hoc in the simulator: the entitlements (HealthKit) are still signed into the app.
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        SWIFT_OBJC_BRIDGING_HEADER: App/Hvatit-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The Rust staticlib is linked statically: the debug-dylib launcher of Xcode 16+ does not work with it,
+        # and dead stripping would drop the gpui-mobile C entry points Swift reaches only by name.
+        ENABLE_DEBUG_DYLIB: NO
+        DEAD_CODE_STRIPPING: NO
+        # The pre-build script writes into the cargo target directory outside the project.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ARCHS: arm64
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        # Where the Rust workspace is and where cargo puts the library; build-ios.sh overrides the target dir.
+        HZ_APP_DIR: "$(PROJECT_DIR)/../.."
+        HZ_CARGO_TARGET_DIR: "$(HZ_APP_DIR)/target"
+        HZ_RUST_PROFILE: debug
+        "HZ_RUST_TRIPLE[sdk=iphonesimulator*]": aarch64-apple-ios-sim
+        "HZ_RUST_TRIPLE[sdk=iphoneos*]": aarch64-apple-ios
+        HZ_RUST_LIB: "$(HZ_CARGO_TARGET_DIR)/$(HZ_RUST_TRIPLE)/$(HZ_RUST_PROFILE)/libhvatit_mobile.a"
+        # -force_load keeps every object of the staticlib (Swift calls into it only through C symbols).
+        # Frameworks: the Rust side's `--print native-static-libs` plus what the Swift bridges use.
+        OTHER_LDFLAGS:
+          - "-force_load"
+          - "$(HZ_RUST_LIB)"
+          - "-lobjc"
+          - "-liconv"
+          - "-framework UIKit"
+          - "-framework Foundation"
+          - "-framework CoreFoundation"
+          - "-framework CoreGraphics"
+          - "-framework CoreText"
+          - "-framework CoreVideo"
+          - "-framework CoreMedia"
+          - "-framework QuartzCore"
+          - "-framework Metal"
+          - "-framework MetalKit"
+          - "-framework Security"
+          - "-framework SystemConfiguration"
+          - "-framework AudioToolbox"
+          - "-framework AVFoundation"
+          - "-framework UniformTypeIdentifiers"
+          - "-framework CoreServices"
+          - "-framework ImageIO"
+          - "-framework Photos"
+          - "-framework PhotosUI"
+          - "-framework Vision"
+          - "-framework CoreML"
+          - "-framework HealthKit"
+          - "-framework BackgroundTasks"
+          - "-framework UserNotifications"
+          - "-framework AuthenticationServices"
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+          ONLY_ACTIVE_ARCH: YES
+        Release:
+          HZ_RUST_PROFILE: release
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+    preBuildScripts:
+      - name: Rust staticlib (hz-mobile)
+        script: '"${PROJECT_DIR}/scripts/build-rust.sh"'
+        shell: /bin/bash
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - "$(HZ_RUST_LIB)"
+
+  # Answers system dialogs (permissions, the link prompt, sheets) for the bridge selftest in the simulator;
+  # see UITests/SystemDialogsUITests.swift. Not part of the app.
+  HvatitUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Hvatit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.siriusfrk.hvatit.uitests
+        TEST_TARGET_NAME: Hvatit
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"

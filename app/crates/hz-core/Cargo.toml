@@ -1,0 +1,54 @@
+[package]
+name = "hz-core"
+description = "UI-free core of «Хватит жрать»: gRPC client, Keycloak login, photo pipeline, Health sync, reminders, background run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+# `net`: the server probe looks whether a server that answered no gRPC accepts TCP at all (`server::probe`).
+tokio = { workspace = true, features = ["net"] }
+tonic.workspace = true
+tonic-prost.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+rustls.workspace = true
+# OIDC discovery and token endpoint (tokens for the gRPC Bearer).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json", "http2"] }
+sha2 = "0.10"
+# Server addresses typed by people (`server::ServerAddr`): parsing, IDN hosts in punycode and back for display.
+# Both are in the graph through reqwest already.
+url = "2"
+idna = "1"
+base64 = "0.22"
+getrandom = "0.2"
+uuid = { version = "1", features = ["v4", "serde"] }
+# Local wall-clock maths for reminders and day boundaries (bundles tzdata where the OS has none).
+jiff = { version = "0.2", features = ["serde"] }
+# fake::FolderPhotoLibrary (desktop and tests): decode, downscale and re-encode fixture photos, read their
+# EXIF capture time. The image crate is in the graph through gpui anyway; only the codecs we need.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+kamadak-exif = "0.6"
+
+[features]
+# e2e runs of debug builds only (`e2e_login` refuses release builds): Keycloak's login form submitted with the
+# test account of HZ_E2E_USER / HZ_E2E_PASS instead of a browser (cookies kept between its pages). Off by default.
+e2e-login = ["reqwest/cookies"]
+
+[build-dependencies]
+tonic-prost-build.workspace = true
+protox.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util", "net", "io-util"] }
+tempfile = "3"
+# `testing::FakeGrpc`: a tiny gRPC server over h2 for the server probe (the crates come with tonic/hyper).
+h2 = "0.4"
+http = "1"
+bytes = "1"

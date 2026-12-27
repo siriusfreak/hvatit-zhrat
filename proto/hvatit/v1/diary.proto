@@ -1,0 +1,148 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hvatit/v1/activity.proto";
+import "hvatit/v1/common.proto";
+
+// The diary: days, saved meals and the change feed for Apple Health / Health Connect.
+service DiaryService {
+  rpc GetDay(GetDayRequest) returns (GetDayResponse);
+  // One summary per calendar day in [from, to] (inclusive), oldest first, days without entries included.
+  rpc ListDays(ListDaysRequest) returns (ListDaysResponse);
+  rpc GetMeal(GetMealRequest) returns (GetMealResponse);
+  // Structured edit from the meal screen (items, time, description). Totals are recomputed from items.
+  rpc UpdateMeal(UpdateMealRequest) returns (UpdateMealResponse);
+  rpc DeleteMeal(DeleteMealRequest) returns (DeleteMealResponse);
+  // Deletes the meal with the latest eaten_at (the bot's /undo).
+  rpc UndoLastMeal(UndoLastMealRequest) returns (UndoLastMealResponse);
+  // Meals and water changed or deleted after `after_seq` (one sequence for both), oldest first.
+  // The app mirrors them into the phone's health store; seq/change_seq is the sync version.
+  rpc ListChanges(ListChangesRequest) returns (ListChangesResponse);
+}
+
+message DayTargets {
+  int32 base_kcal = 1; // users.daily_kcal
+  int32 adjustment_kcal = 2; // the bank: carry-overs and repaid debt for this day
+  int32 effective_kcal = 3; // base + adjustment
+  int32 protein_g = 4;
+  int32 fat_g = 5;
+  int32 carbs_g = 6;
+  int32 fiber_g = 7; // fibre goal
+  int32 water_ml = 8; // water goal
+}
+
+message DayLights {
+  Light kcal = 1; // budgets: green ≤ target, yellow within the tolerance, red above
+  Light protein = 2; // goals: compared with the expected share for the time of day
+  Light fat = 3;
+  Light carbs = 4;
+  Light fiber = 5;
+  Light water = 6;
+}
+
+message Day {
+  LocalDate date = 1;
+  bool targets_set = 2;
+  Macros totals = 3;
+  DayTargets targets = 4;
+  double remaining_kcal = 5; // effective − eaten; negative = over
+  int32 water_ml = 6;
+  repeated Meal meals = 7; // oldest first
+  repeated WaterEntry water = 8;
+  repeated ActivityEntry activities = 9;
+  DayLights lights = 10;
+  double day_progress = 11; // 0..1: share of the waking day (07:00–22:00) gone, for "on track" displays
+  int32 steps = 12; // from the health store (ProgressService.ReportDailyActivity), 0 = unknown
+  int32 active_kcal = 13; // ditto; shown only, never credited (the activity factor already has it)
+  bool is_today = 14;
+}
+
+message GetDayRequest {
+  LocalDate date = 1; // unset = today in the user's zone
+}
+
+message GetDayResponse {
+  Day day = 1;
+  CarryPlan carry_offer = 2; // only for today, when yesterday can be carried over; else unset
+  int32 open_drafts = 3;
+}
+
+message DaySummary {
+  LocalDate date = 1;
+  Macros totals = 2;
+  int32 effective_kcal = 3;
+  int32 entries = 4;
+  Light kcal_light = 5;
+  int32 water_ml = 6;
+}
+
+message ListDaysRequest {
+  LocalDate from = 1;
+  LocalDate to = 2; // at most 400 days
+}
+
+message ListDaysResponse {
+  repeated DaySummary days = 1;
+}
+
+message GetMealRequest {
+  int64 meal_id = 1;
+}
+
+message GetMealResponse {
+  Meal meal = 1;
+}
+
+message UpdateMealRequest {
+  int64 meal_id = 1;
+  string description = 2; // "" = unchanged
+  google.protobuf.Timestamp eaten_at = 3; // unset = unchanged
+  repeated MealItem items = 4; // empty = unchanged; else replaces all items
+  bool items_set = 5; // true with empty items is rejected (delete the meal instead)
+}
+
+message UpdateMealResponse {
+  Meal meal = 1;
+}
+
+message DeleteMealRequest {
+  int64 meal_id = 1;
+}
+
+message DeleteMealResponse {
+  Meal deleted = 1;
+}
+
+message UndoLastMealRequest {}
+
+message UndoLastMealResponse {
+  Meal deleted = 1; // unset when there was nothing to undo
+}
+
+message ListChangesRequest {
+  int64 after_seq = 1;
+  int32 limit = 2; // default 200, max 1000
+}
+
+message MealChange {
+  int64 seq = 1;
+  int64 meal_id = 2;
+  bool deleted = 3;
+  Meal meal = 4; // unset when deleted
+}
+
+message WaterChange {
+  int64 seq = 1;
+  int64 water_id = 2;
+  bool deleted = 3;
+  WaterEntry entry = 4; // unset when deleted
+}
+
+message ListChangesResponse {
+  repeated MealChange meals = 1;
+  repeated WaterChange water = 2;
+  int64 next_seq = 3; // pass as after_seq next time
+  bool has_more = 4;
+}

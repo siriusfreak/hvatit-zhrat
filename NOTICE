@@ -1,0 +1,144 @@
+Хватит жрать (hvatit-zhrat)
+Copyright (c) 2026 The hvatit-zhrat authors
+
+hvatit-zhrat is licensed under the MIT License (see LICENSE).
+
+The source tree, the server binary and container image built from it, and the iOS and Android apps built from
+it include third-party material under its own licence. This file lists what is bundled, embedded or adapted,
+and repeats the attribution notices those licences ask redistributors to carry. The complete dependency lists
+are go.mod / go.sum (the server), app/Cargo.lock (the apps' Rust code) and
+app/mobile/android/gradle/libs.versions.toml (the Android shell).
+
+
+1. Fonts
+--------
+
+Rubik (app/crates/hz-ui/assets/fonts, embedded in the apps)
+  Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
+  SIL Open Font License, Version 1.1. Full text: app/crates/hz-ui/assets/fonts/OFL-Rubik.txt
+
+Vollkorn (app/crates/hz-ui/assets/fonts, embedded in the apps)
+  Copyright 2017 The Vollkorn Project Authors (https://github.com/FAlthausen/Vollkorn-Typeface)
+  SIL Open Font License, Version 1.1. Full text: app/crates/hz-ui/assets/fonts/OFL-Vollkorn.txt
+
+Noto Sans (internal/progress/fonts, embedded in the server for the Telegram bot's charts)
+  Copyright 2015 Google Inc. (https://github.com/notofonts/latin-greek-cyrillic)
+  SIL Open Font License, Version 1.1. Full text: internal/progress/fonts/OFL.txt
+
+The fonts are bundled with the software and are not sold on their own.
+
+
+2. Icons
+--------
+
+Lucide (app/crates/hz-ui/assets/icons, embedded in the apps)
+  Copyright (c) 2026 Lucide Icons and Contributors. ISC License.
+  The icons Lucide derived from Feather: Copyright (c) 2013-present Cole Bemis, MIT License.
+  Full text and the list of those icons: app/crates/hz-ui/assets/icons/LICENSE-LUCIDE
+
+The app icon, the illustrations (app/crates/hz-ui/assets/art, assets/mock), the design boards (docs/app/design)
+and the screenshots (docs/screenshots) were made for this project and are under its MIT License.
+
+
+3. The apps: Rust libraries (app/, linked into the iOS and Android apps and the desktop shell)
+---------------------------------------------------------------------------------------------
+
+The user interface is built on these, used unmodified:
+
+  gpui (crates gpui-pre, gpui-pre-platform, gpui-pre-wgpu 0.3.10)
+    Apache License 2.0. Copyright Zed Industries, Inc. and contributors (https://github.com/zed-industries/zed).
+  gpui-component 0.8.1
+    Apache License 2.0. Copyright Longbridge and contributors (https://github.com/longbridge/gpui-kit).
+  gpui-mobile (crate gpui-pre-mobile, git revision 7548ebc4b2, and its vendored gpui-pre-wgpu)
+    Licensed under any one of GPL-3.0-or-later, AGPL-3.0-or-later or Apache-2.0 (LICENSE-APACHE at that
+    revision); hvatit-zhrat uses it under the Apache License 2.0. Copyright Longbridge and contributors
+    (https://github.com/longbridge/gpui-mobile).
+
+The other crates in the apps' builds (about 520, app/Cargo.lock) are under permissive licences: MIT,
+Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, 0BSD, Unicode-3.0, Unlicense or CC0-1.0, mostly as a choice
+of several. Of note:
+
+  tonic, tonic-prost (gRPC): MIT. prost: Apache-2.0. tokio: MIT. rustls: Apache-2.0 OR ISC OR MIT.
+  reqwest, serde, image, lyon, wgpu, naga: MIT OR Apache-2.0. jiff: Unlicense OR MIT.
+  aws-lc-rs, aws-lc-sys (the cryptography under rustls): ISC AND (Apache-2.0 OR ISC), and for aws-lc-sys also
+    Apache-2.0, MIT, BSD-3-Clause and MIT-0 parts. AWS-LC is derived from BoringSSL and OpenSSL; their
+    notices are in the crate's LICENSE (https://github.com/aws/aws-lc-rs).
+  webpki-roots (the public certificate authorities the app trusts): CDLA-Permissive-2.0. The data is
+    Mozilla's root store, from the Common CA Database (https://github.com/rustls/webpki-roots).
+  option-ext: Mozilla Public License 2.0, used unmodified; its source is at
+    https://github.com/soc/option-ext.
+  self_cell: Apache-2.0 OR GPL-2.0-only, used under Apache-2.0.
+
+Apache-2.0 and BSD-licensed code in these crates keeps its copyright notices in the source files the build
+fetches; app/Cargo.lock pins the exact versions.
+
+
+4. The apps: native shells
+--------------------------
+
+app/mobile/android/app/src/main/java/dev/gpui/mobile (GpuiActivity, GpuiDeepLink, GpuiInputActivity,
+GpuiPlatformView)
+  Adapted from gpui-mobile's example (example/android, revision 7548ebc4b2), Apache License 2.0; the changes
+  are described at the top of each file. app/mobile/ios/App/GPUIRuntime.swift follows the logic of
+  gpui-mobile's example/ios/main.m.
+
+The Android shell depends on AndroidX (core, activity, browser, work, exifinterface, splashscreen, Health Connect
+client) and kotlinx-coroutines, under the Apache License 2.0. The `auto` flavor also uses Google ML Kit image
+labeling (com.google.mlkit:image-labeling), which is not open source: it is governed by the ML Kit Terms of
+Service (https://developers.google.com/ml-kit/terms) and is downloaded by Gradle, not included in this
+repository. The `play` flavor does not use it. The iOS shell uses Apple's system frameworks only.
+
+
+5. The server: Go modules (linked into the `foodbot` binary)
+------------------------------------------------------------
+
+The Go modules linked into cmd/foodbot (about 70, go.sum) are under the MIT, BSD-2-Clause, BSD-3-Clause and
+Apache-2.0 licences, except Freetype-Go (below). Of note: google.golang.org/adk, genai and grpc (Apache-2.0),
+github.com/anthropics/anthropic-sdk-go (MIT), github.com/jackc/pgx (MIT), github.com/minio/minio-go
+(Apache-2.0), github.com/go-jose/go-jose (Apache-2.0), github.com/pdfcpu/pdfcpu (Apache-2.0),
+github.com/ledongthuc/pdf (BSD-3-Clause), github.com/fogleman/gg (MIT), golang.org/x/* and
+google.golang.org/protobuf (BSD-3-Clause), OpenTelemetry (Apache-2.0).
+
+Freetype-Go (github.com/golang/freetype, through github.com/fogleman/gg, for the bot's charts)
+  Offered under the FreeType License or the GNU GPL version 2 or later; hvatit-zhrat uses it under the
+  FreeType License (https://freetype.org/license.html). As that licence asks:
+  This software is based in part on the work of the FreeType Team. Portions of this software are copyright
+  (c) 1996-2010 The FreeType Project (www.freetype.org). All rights reserved.
+
+Attribution notices of Apache-2.0 modules that ship a NOTICE file:
+
+  github.com/minio/minio-go/v7
+    MinIO Cloud Storage, (C) 2014-2020 MinIO, Inc.
+    This product includes software developed at MinIO, Inc. (https://min.io/).
+
+  go.yaml.in/yaml/v3, go.yaml.in/yaml/v4
+    Copyright 2011-2016 Canonical Ltd. Licensed under the Apache License, Version 2.0. Files ported from
+    libyaml remain under the MIT licence: Copyright (c) 2006-2010 Kirill Simonov.
+
+
+6. Code adapted from other projects
+-----------------------------------
+
+internal/llm/nebiusvision (the ADK model adapter for OpenAI-compatible Chat Completions APIs)
+  Forked from hackernews-summarizator's openaicompat package, an MIT-licensed project of the same author.
+
+internal/auth (checking OpenID Connect access tokens)
+  Adapted from the backend of ll, a project of the same author, contributed under this project's MIT License.
+
+
+7. The container image
+----------------------
+
+The image built by the Dockerfile (and published as ghcr.io/siriusfreak/hvatit-zhrat) is based on Alpine
+Linux. Its packages keep their own licences, among them BusyBox (GPL-2.0), musl (MIT), ca-certificates
+(MPL-2.0) and tzdata (public domain); their sources are published by the Alpine Linux project
+(https://gitlab.alpinelinux.org/alpine/aports).
+
+
+8. Services the software talks to but does not include
+------------------------------------------------------
+
+PostgreSQL, MinIO or another S3-compatible store, Caddy, the AI provider (Anthropic, or the OpenAI-compatible
+server an operator configures), the speech-to-text service, Open Food Facts, Tavily, Telegram, the OpenID
+Connect provider, Apple HealthKit and Google Health Connect are separate programs or services under their own
+terms. The compose files and manifests in deploy/ only reference their images.

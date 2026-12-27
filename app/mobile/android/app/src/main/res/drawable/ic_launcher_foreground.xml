@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of the design (a plate with a bite: the rim is what was eaten, the bite is what the bank took),
+     from design/dir-a/icon.svg scaled into the 66 dp safe zone of an adaptive icon. The bites are painted in the
+     background colour, so this layer needs the solid @color/ic_launcher_background behind it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- plate -->
+    <path android:pathData="M24,54a30,30 0 1,0 60,0a30,30 0 1,0 -60,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="24" android:startY="24" android:endX="84" android:endY="84">
+                <item android:offset="0" android:color="#FFFFFCF7" />
+                <item android:offset="1" android:color="#FFEFE2CF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- rim track -->
+    <path
+        android:pathData="M28.03,54a25.97,25.97 0 1,0 51.94,0a25.97,25.97 0 1,0 -51.94,0z"
+        android:strokeWidth="3.55"
+        android:strokeColor="#FFDCE8CF" />
+    <!-- eaten: the herb arc -->
+    <path
+        android:pathData="M78.08,44.27A25.97,25.97 0 1,1 50.39,28.28"
+        android:strokeWidth="3.55"
+        android:strokeColor="#FF3A7A3A"
+        android:strokeLineCap="round" />
+    <!-- the bite -->
+    <path
+        android:fillColor="#FFC13D1C"
+        android:pathData="M63.79,24.97a5,5 0 1,0 10,0a5,5 0 1,0 -10,0zM67.93,29.9a6.29,6.29 0 1,0 12.58,0a6.29,6.29 0 1,0 -12.58,0zM75.07,34.94a5.16,5.16 0 1,0 10.32,0a5.16,5.16 0 1,0 -10.32,0z" />
+    <!-- well -->
+    <path
+        android:pathData="M32.55,54a21.45,21.45 0 1,0 42.9,0a21.45,21.45 0 1,0 -42.9,0z"
+        android:strokeWidth="0.4"
+        android:strokeColor="#FFE0CFB7">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="75.45" android:startY="75.45" android:endX="32.55" android:endY="32.55">
+                <item android:offset="0" android:color="#FFFFFCF7" />
+                <item android:offset="1" android:color="#FFF1E5D4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- highlight -->
+    <path
+        android:pathData="M44.65,70.2A18.71,18.71 0 0,1 37.8,44.65"
+        android:strokeWidth="0.81"
+        android:strokeAlpha="0.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+</vector>

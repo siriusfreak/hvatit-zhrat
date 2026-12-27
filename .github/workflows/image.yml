@@ -1,0 +1,91 @@
+# The public server image, ghcr.io/siriusfreak/hvatit-zhrat (ADR-0002, O7): the Go backend of the Dockerfile for
+# linux/amd64 and linux/arm64, built and pushed for every release tag vX.Y.Z (tags X.Y.Z, X.Y and latest) and by
+# hand (Actions → image → Run workflow: a sha-<commit> tag, on a release tag its versions too).
+#
+# It runs only once the repository is public: the job is skipped while the repository is private, so the owner's
+# private repository never publishes anything (the owner's own image is built from it with `make image` and goes to
+# the owner's registry). A fork that is public publishes to its own ghcr.io/<owner>/<repository>.
+#
+# Actions are pinned to commits; Dependabot (.github/dependabot.yml) moves the pins.
+name: image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name and version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # GHCR wants lower case; the version is what GetServerInfo reports (-X main.version).
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >>"$GITHUB_ENV"
+          if [ "$REF_TYPE" = tag ]; then
+            case "$REF_NAME" in
+              v[0-9]*) echo "VERSION=${REF_NAME#v}" >>"$GITHUB_ENV" ;;
+              *) echo "::error::tag $REF_NAME is not a release tag vX.Y.Z"; exit 1 ;;
+            esac
+          else
+            echo "VERSION=sha-${GITHUB_SHA::7}" >>"$GITHUB_ENV"
+          fi
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=hvatit-zhrat
+            org.opencontainers.image.description=«Хватит жрать»: the server of the food-diary app (foodbot api) and its Telegram bot (foodbot)
+            org.opencontainers.image.licenses=MIT
+
+      # The Go code is cross-compiled on the runner (Dockerfile: --platform=$BUILDPLATFORM); QEMU runs only the
+      # runtime stage's `apk add` for arm64.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ env.VERSION }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

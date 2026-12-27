@@ -1,0 +1,5 @@
+# Gradle and Kotlin build state (app/.gitignore covers .gradle/, build/, local.properties, jniLibs/).
+.kotlin/
+.idea/
+*.iml
+captures/

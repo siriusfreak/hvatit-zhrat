@@ -1,0 +1,18 @@
+/.env
+/configs/.env
+/foodbot
+/bin/
+# Stray binaries from `go build ./cmd/...` — they land in the repo root
+# named after the package.
+/benchreason
+/e2ereceipt
+/preview
+# IDE settings are personal, not project state.
+/.idea/
+*.log
+.DS_Store
+# A Secret rendered from configs/.env holds live tokens: never in git.
+/k8s/secret.yaml
+# The settings file of deploy/coolify/deploy-api.sh holds the AI key: kept outside the checkout, ignored here too.
+/hvatit.env
+/deploy/coolify/hvatit.env

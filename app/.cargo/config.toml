@@ -1,0 +1,27 @@
+# Android: 16 KB page size (Google Play requires it for targetSdk 35+ from 2025-11-01 on 64-bit ABIs; Android 15+
+# devices may run with 16 KB pages). NDK r28+ clang already defaults to it for aarch64/x86_64, the flags keep it
+# true with any NDK; `app/mobile/build-android.sh` checks the LOAD segments with llvm-readelf after every build.
+# A global RUSTFLAGS env would override these: do not set one for Android builds.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384"]
+
+# The profile of debug APKs (app/mobile/build-android.sh): `dev`, except that wgpu-types is built without debug
+# assertions. With them, wgpu turns on InstanceFlags::DEBUG and names every Vulkan object through
+# VK_EXT_debug_utils, and the emulator's Vulkan driver (vulkan.ranchu.so, vk_common_SetDebugUtilsObjectNameEXT)
+# crashes on the first such call. Only builds that ask for `--profile android-dev` use it.
+[profile.android-dev]
+inherits = "dev"
+
+[profile.android-dev.package.wgpu-types]
+debug-assertions = false
+
+# The profile of release APKs and bundles: `release` (thin LTO), but the symbol table stays in the library that
+# cargo-ndk copies to jniLibs. AGP extracts it for Play Console's native crash reports (debugSymbolLevel =
+# SYMBOL_TABLE in app/build.gradle.kts) and strips the copy it packs into the APK/AAB; with the workspace's
+# `strip = true` Rust frames could not be symbolicated. Only `strip = "debuginfo"`: release builds have no DWARF.
+[profile.android-release]
+inherits = "release"
+strip = "debuginfo"

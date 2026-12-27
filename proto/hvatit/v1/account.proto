@@ -1,0 +1,207 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Works without a token: what the app needs before it can sign in.
+service AuthService {
+  // OIDC settings for the authorization-code + PKCE login in the system browser.
+  rpc GetAuthConfig(GetAuthConfigRequest) returns (GetAuthConfigResponse);
+  // Server version and the oldest app protocol revision it still serves.
+  rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+  // AUTH_MODE_LOCAL only: trades a one-time invite code (from an administrator, `foodbot invite` or
+  // AdminService.CreateInvite) for a device session token, the Bearer of every later call. The account
+  // is created approved (an admin invite makes an admin). Other modes: FAILED_PRECONDITION.
+  rpc RedeemInvite(RedeemInviteRequest) returns (RedeemInviteResponse);
+}
+
+// How the server identifies people.
+enum AuthMode {
+  AUTH_MODE_UNSPECIFIED = 0;
+  AUTH_MODE_OIDC = 1; // an OpenID Connect provider (Keycloak, Authentik, Zitadel…): authorization code + PKCE
+  AUTH_MODE_LOCAL = 2; // the server's own invites and device sessions, no identity provider
+  AUTH_MODE_OFF = 3; // local development only: every call is the dev user
+}
+
+message GetAuthConfigRequest {}
+
+message GetAuthConfigResponse {
+  bool enabled = 1; // false only in a local dev server (HZ_AUTH=off): every call is the dev user
+  string issuer = 2; // OIDC only: the provider's issuer URL
+  string client_id = 3; // OIDC only: the public client registered for the app (redirect ru.siriusfrk.hvatit:/oauth2/callback)
+  repeated string scopes = 4; // OIDC only: openid profile email offline_access
+  AuthMode mode = 5; // UNSPECIFIED from an old server means OIDC when enabled
+}
+
+message GetServerInfoRequest {
+  string app_version = 1; // e.g. "1.0.0 (42) ios"
+}
+
+message GetServerInfoResponse {
+  string server_version = 1;
+  int32 api_revision = 2; // bumped on every proto change the app can use
+  int32 min_app_revision = 3; // older apps must update
+  string privacy_url = 4;
+  string support_url = 5;
+  string telegram_bot = 6; // bot username without @, for the import hint; "" = no Telegram import here
+  string instance_name = 7; // shown on the login screen: «Хватит жрать», «Семейный дневник Ивановых»
+  string ai_provider = 8; // who recognises photos and texts, for the consent screen: «Anthropic (Claude)»
+  AuthMode auth_mode = 9;
+  string operator_name = 10; // who runs this server (the data controller of its privacy policy)
+  string contact = 11; // support contact (e-mail or URL); "" = none published
+  bool voice = 12; // voice input is configured (whisper)
+  bool web_search = 13; // receipt enrichment may search the web
+}
+
+// The signed-in person.
+service AccountService {
+  // Creates the account on the first call after a Keycloak login (pending until approved or linked).
+  rpc GetMe(GetMeRequest) returns (GetMeResponse);
+  rpc UpdateMe(UpdateMeRequest) returns (UpdateMeResponse);
+  // Binds this Keycloak account to the Telegram user who got `code` from the bot (/app).
+  // All Telegram data becomes visible in the app. Data the account already created in the app
+  // is moved into the Telegram user's diary. Nothing is bound without confirm = true: a call
+  // without it always answers FAILED_PRECONDITION with hz-reason NEEDS_CONFIRM and the preview
+  // (whose diary, what moves); the app shows it and repeats with confirm = true on «Перенести данные».
+  rpc LinkTelegram(LinkTelegramRequest) returns (LinkTelegramResponse);
+  // Explicit consent to send meal photos and texts to the AI (Anthropic Claude) for recognition.
+  rpc SetConsent(SetConsentRequest) returns (SetConsentResponse);
+  // Push token of this device (APNs or FCM); stored for later server pushes.
+  rpc RegisterDevice(RegisterDeviceRequest) returns (RegisterDeviceResponse);
+  // Deletes the diary, photos and the account mapping. Keycloak keeps the login itself.
+  rpc DeleteAccount(DeleteAccountRequest) returns (DeleteAccountResponse);
+  // News from the administrator, newest first.
+  rpc ListAnnouncements(ListAnnouncementsRequest) returns (ListAnnouncementsResponse);
+  // Ends this device's session: AUTH_MODE_LOCAL revokes the session token; OIDC answers OK (the app also
+  // revokes its tokens at the provider).
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+}
+
+enum Access {
+  ACCESS_UNSPECIFIED = 0;
+  ACCESS_PENDING = 1;
+  ACCESS_APPROVED = 2;
+  ACCESS_BLOCKED = 3;
+}
+
+message Me {
+  int64 user_id = 1; // internal id: the Telegram user id, or negative for accounts made in the app
+  string sub = 2;
+  string display_name = 3;
+  string username = 4;
+  string email = 5;
+  Access access = 6;
+  bool is_admin = 7;
+  string timezone = 8; // IANA
+  bool telegram_linked = 9;
+  string telegram_username = 10;
+  google.protobuf.Timestamp created_at = 11;
+  bool ai_consent = 12;
+  bool profile_set = 13;
+  bool targets_set = 14;
+  int32 open_drafts = 15;
+  // Confident drafts (high confidence, no question) are confirmed by the server after this many
+  // hours without a reaction; 0 = never (default). The fully automatic mode.
+  int32 auto_confirm_hours = 16;
+}
+
+message GetMeRequest {}
+
+message GetMeResponse {
+  Me me = 1;
+}
+
+message UpdateMeRequest {
+  string timezone = 1; // "" = unchanged; must be a valid IANA name
+  string display_name = 2; // "" = unchanged
+  bool auto_confirm_set = 3; // apply auto_confirm_hours
+  int32 auto_confirm_hours = 4; // 0..72
+}
+
+message UpdateMeResponse {
+  Me me = 1;
+}
+
+message LinkTelegramRequest {
+  string code = 1; // as shown by the bot, e.g. "HZ7K-3MQ9"; spaces, dashes and case are ignored
+  bool confirm = 2;
+}
+
+message LinkPreview {
+  int32 app_meals = 1; // what this account created in the app and will be moved
+  int32 app_water = 2;
+  int32 app_activities = 3;
+  int32 app_receipts = 4;
+  int32 telegram_meals = 5; // what the Telegram user already has
+  google.protobuf.Timestamp telegram_since = 6;
+  string telegram_name = 7;
+}
+
+message LinkTelegramResponse {
+  bool linked = 1;
+  LinkPreview preview = 2; // also sent (as a detail) when confirmation is needed
+  Me me = 3;
+}
+
+message SetConsentRequest {
+  bool ai_photos = 1;
+}
+
+message SetConsentResponse {
+  Me me = 1;
+}
+
+enum Platform {
+  PLATFORM_UNSPECIFIED = 0;
+  PLATFORM_IOS = 1;
+  PLATFORM_ANDROID = 2;
+  PLATFORM_DESKTOP = 3;
+}
+
+message RegisterDeviceRequest {
+  Platform platform = 1;
+  string push_token = 2; // "" = no push on this device
+  string app_version = 3;
+  string device_model = 4;
+  string installation_id = 5; // stable per install, generated by the app
+}
+
+message RegisterDeviceResponse {}
+
+message DeleteAccountRequest {
+  bool confirm = 1; // must be true
+}
+
+message DeleteAccountResponse {}
+
+message Announcement {
+  int64 id = 1;
+  google.protobuf.Timestamp created_at = 2;
+  string text = 3; // plain text, may contain line breaks
+}
+
+message ListAnnouncementsRequest {
+  int64 after_id = 1; // 0 = all recent
+}
+
+message ListAnnouncementsResponse {
+  repeated Announcement announcements = 1;
+}
+
+message RedeemInviteRequest {
+  string code = 1; // as shown, e.g. "K7QM-3XPV-9DNA"; spaces, dashes and case are ignored
+  string display_name = 2; // how the person wants to be called; "" = the invite's name
+  string installation_id = 3; // stable per install, as in RegisterDeviceRequest
+  string device_name = 4; // «iPhone Саши», shown in the admin's list of sessions
+  Platform platform = 5;
+}
+
+message RedeemInviteResponse {
+  string session_token = 1; // the Bearer of every later call; store it like a refresh token (Keychain/Keystore)
+  Me me = 2;
+}
+
+message SignOutRequest {}
+
+message SignOutResponse {}

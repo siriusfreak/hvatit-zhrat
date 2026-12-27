@@ -1,0 +1,184 @@
+// Shared types of the «Хватит жрать» API (package hvatit.v1).
+//
+// Conventions for every service in this package:
+// - The caller is identified by `authorization: Bearer <Keycloak access token>` (client `hvatit`).
+//   Only AuthService works without a token. User-scoped requests never carry a user id: the server
+//   resolves the token's `sub` to the internal user and answers NOT_FOUND for objects of other users.
+// - Errors are gRPC status codes with a Russian, user-presentable message. The machine-readable reason
+//   is in the trailing metadata key `hz-reason` (see the Reason enum below, value names without the
+//   `REASON_` prefix, e.g. `hz-reason: PENDING_APPROVAL`).
+// - Instants are google.protobuf.Timestamp. Calendar days are LocalDate in the user's time zone
+//   (users.timezone on the server; the app keeps it equal to the device zone with AccountService.UpdateMe).
+// - Energy is kcal, mass is grams (body mass in kg), volume is millilitres.
+// - Writes that the app may repeat after a network error are idempotent by a client-generated id
+//   (client_photo_id, client_group_id, external_id) and say so in their comments.
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// A calendar day in the user's time zone.
+message LocalDate {
+  int32 year = 1;
+  int32 month = 2; // 1..12
+  int32 day = 3; // 1..31
+}
+
+// Energy and macronutrients of a meal, an item, a day or a target.
+message Macros {
+  double kcal = 1;
+  double protein_g = 2;
+  double fat_g = 3;
+  double carbs_g = 4;
+  double fiber_g = 5;
+}
+
+// Machine-readable reason of an error, sent as trailing metadata `hz-reason` (name without REASON_).
+enum Reason {
+  REASON_UNSPECIFIED = 0;
+  REASON_PENDING_APPROVAL = 1; // the account waits for an administrator (or a Telegram link)
+  REASON_BLOCKED = 2; // the administrator closed the access
+  REASON_CONSENT_REQUIRED = 3; // AccountService.SetConsent(ai_photos=true) first
+  REASON_NO_TARGETS = 4; // daily targets are not set (ProfileService)
+  REASON_NO_WEIGHT = 5; // body weight is unknown (activity maths)
+  REASON_NO_PROFILE = 6; // height/weight/age/sex/goal missing (progress estimate)
+  REASON_STALE_VERSION = 7; // a draft changed since the client read it: reload and retry
+  REASON_STORAGE_UNAVAILABLE = 8; // photo storage is down: keep the upload queued and retry later
+  REASON_LIMIT = 9; // a daily or size limit was hit
+  REASON_LINK_CODE_INVALID = 10; // the Telegram key is wrong, used or expired
+  REASON_ALREADY_LINKED = 11; // this account or that Telegram user is linked elsewhere
+  REASON_NEEDS_CONFIRM = 12; // repeat with confirm = true (e.g. merging app data into Telegram data)
+  REASON_ALREADY_DONE = 13; // an idempotent operation was already applied (carry-over of a day)
+}
+
+enum Light {
+  LIGHT_UNSPECIFIED = 0;
+  LIGHT_NONE = 1; // no target to compare with
+  LIGHT_GREEN = 2;
+  LIGHT_YELLOW = 3;
+  LIGHT_RED = 4;
+}
+
+enum Confidence {
+  CONFIDENCE_UNSPECIFIED = 0;
+  CONFIDENCE_LOW = 1;
+  CONFIDENCE_MEDIUM = 2;
+  CONFIDENCE_HIGH = 3;
+}
+
+// How a meal entry was produced (meal_entries.source).
+enum MealSource {
+  MEAL_SOURCE_UNSPECIFIED = 0;
+  MEAL_SOURCE_PHOTO = 1;
+  MEAL_SOURCE_TEXT = 2;
+  MEAL_SOURCE_BARCODE = 3;
+}
+
+// Where one item's numbers came from (domain.ItemSource).
+enum ItemSource {
+  ITEM_SOURCE_UNSPECIFIED = 0;
+  ITEM_SOURCE_MODEL = 1;
+  ITEM_SOURCE_OPENFOODFACTS = 2;
+  ITEM_SOURCE_USER = 3;
+}
+
+// Derived from the local hour of eaten_at by the server (05-11 breakfast, 11-16 lunch, 16-22 dinner,
+// otherwise snack); used for Health Connect / HealthKit and the timeline.
+enum MealType {
+  MEAL_TYPE_UNSPECIFIED = 0;
+  MEAL_TYPE_BREAKFAST = 1;
+  MEAL_TYPE_LUNCH = 2;
+  MEAL_TYPE_DINNER = 3;
+  MEAL_TYPE_SNACK = 4;
+}
+
+// One component of a meal: «овсянка, 80 г, 296 ккал».
+message MealItem {
+  string name = 1;
+  double grams = 2;
+  Macros macros = 3;
+  ItemSource source = 4;
+}
+
+// A photo stored by the server. `key` is opaque to the app: pass it to CaptureService.GetPhoto.
+message Photo {
+  string key = 1;
+  int32 width = 2; // 0 = unknown
+  int32 height = 3;
+  google.protobuf.Timestamp taken_at = 4; // capture time from the phone; unset for old Telegram photos
+}
+
+// A saved meal (meal_entries).
+message Meal {
+  int64 id = 1;
+  google.protobuf.Timestamp eaten_at = 2;
+  string description = 3;
+  Macros totals = 4;
+  repeated MealItem items = 5;
+  Confidence confidence = 6;
+  MealSource source = 7;
+  repeated Photo photos = 8;
+  int32 water_ml = 9; // hydration that came with this meal (tea, soup), part of the day's water
+  MealType meal_type = 10;
+  // Bumped on every insert/update (one sequence for meals and water): the Health sync version.
+  int64 change_seq = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+// One water record (water_entries).
+message WaterEntry {
+  int64 id = 1;
+  google.protobuf.Timestamp drunk_at = 2;
+  int32 ml = 3;
+  int64 meal_id = 4; // 0 = logged directly, else came with that meal and is deleted with it
+  DataSource source = 5;
+  int64 change_seq = 6;
+}
+
+// Who produced a record that the app can also read from or write to a health store.
+enum DataSource {
+  DATA_SOURCE_UNSPECIFIED = 0;
+  DATA_SOURCE_MANUAL = 1; // typed in the app or the bot
+  DATA_SOURCE_APPLE_HEALTH = 2;
+  DATA_SOURCE_HEALTH_CONNECT = 3;
+  DATA_SOURCE_TELEGRAM = 4;
+}
+
+// A store receipt: a purchase log, never calories. The agent consults it to identify products.
+message Receipt {
+  int64 id = 1;
+  google.protobuf.Timestamp purchased_at = 2;
+  string store = 3;
+  double total = 4;
+  string currency = 5;
+  ReceiptSource source = 6;
+  repeated Photo photos = 7;
+  repeated ReceiptItem items = 8;
+  int32 edible_count = 9;
+  int32 enriched_count = 10; // edible lines that already have per-100 g figures
+}
+
+enum ReceiptSource {
+  RECEIPT_SOURCE_UNSPECIFIED = 0;
+  RECEIPT_SOURCE_PHOTO = 1;
+  RECEIPT_SOURCE_PDF = 2;
+  RECEIPT_SOURCE_TEXT = 3;
+}
+
+message ReceiptItem {
+  int32 line_no = 1;
+  string raw_name = 2; // exactly as printed
+  string name = 3; // readable Russian name
+  string brand = 4;
+  string category = 5;
+  double quantity = 6;
+  string unit = 7; // шт | кг | г | л | мл | уп
+  double pack_g = 8;
+  double price = 9;
+  bool not_food = 10;
+  Macros per_100g = 11; // zero when not enriched
+  // user | openfoodfacts | similar | web | model | "" (not found yet)
+  string enrich_source = 12;
+  string source_url = 13;
+}

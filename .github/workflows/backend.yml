@@ -1,0 +1,129 @@
+# Backend CI: the Go module (gofmt, go mod tidy, go vet, race tests against the same Postgres 16 as
+# deploy/) and the gRPC contract in proto/ (buf lint and format, breaking changes against the base
+# branch, the committed gen/go in step with the protos). Linux only. The paths cover what the Go code embeds
+# or its tests read besides .go files: templates of the web pages, the agent's prompt, fonts, testdata.
+# Actions are pinned to commits; Dependabot (.github/dependabot.yml) moves the pins.
+name: backend
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "**.go"
+      - "internal/**"
+      - "cmd/**"
+      - go.mod
+      - go.sum
+      - "proto/**"
+      - buf.yaml
+      - buf.gen.yaml
+      - "gen/**"
+      - .github/workflows/backend.yml
+  pull_request:
+    paths:
+      - "**.go"
+      - "internal/**"
+      - "cmd/**"
+      - go.mod
+      - go.sum
+      - "proto/**"
+      - buf.yaml
+      - buf.gen.yaml
+      - "gen/**"
+      - .github/workflows/backend.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        # The image of deploy/compose and deploy/kubernetes.
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: foodbot
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d foodbot -h 127.0.0.1"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      # Throwaway credentials of the CI container; the Postgres tests skip without this variable.
+      FOODBOT_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:55432/foodbot?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt -w these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        # -p 1: the packages share one database, so their test binaries run one after another.
+        run: go test -race -p 1 -timeout 20m ./...
+
+  proto:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The base branch must be present for `buf breaking`.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Only installs buf (checksum of buf-Linux-x86_64 1.76.0); the checks below run it directly.
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
+        with:
+          version: 1.76.0
+          checksum: a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8
+          setup_only: true
+      - name: buf lint
+        run: buf lint
+      - name: buf format
+        run: buf format --diff --exit-code
+      - name: buf breaking
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # The contract appeared on a branch: a base without buf.yaml has nothing to break.
+          if ! git cat-file -e "origin/${BASE_REF}:buf.yaml" 2>/dev/null; then
+            echo "::notice::origin/${BASE_REF} has no buf.yaml yet: nothing to compare with"
+            exit 0
+          fi
+          buf breaking --against ".git#ref=refs/remotes/origin/${BASE_REF}"
+      - name: buf generate is in step with gen/
+        # The plugins are `go tool` pins of go.mod (protoc-gen-go, protoc-gen-go-grpc).
+        run: |
+          buf generate
+          if [ -n "$(git status --porcelain -- gen/)" ]; then
+            echo "::error::gen/ differs from \`buf generate\`: run it and commit gen/:"
+            git status --short -- gen/
+            git diff --stat -- gen/
+            exit 1
+          fi

@@ -1,0 +1,32 @@
+# Every dependency of the Android shell, pinned. compileSdk is 36: androidx.core 1.19+/1.20 and
+# photopicker-activity need compileSdk 37, so core stays on 1.18.0 (activity 1.13.1 asks for exactly that).
+[versions]
+agp = "9.5.3"
+core = "1.18.0"
+splashscreen = "1.2.0"
+browser = "1.10.0"
+activity = "1.13.1"
+healthConnect = "1.1.0"
+work = "2.12.0"
+exifinterface = "1.4.2"
+coroutines = "1.10.2"
+mlkitLabeling = "17.0.9"
+junit = "4.13.2"
+json = "20250517"
+
+[libraries]
+androidx-core = { module = "androidx.core:core-ktx", version.ref = "core" }
+androidx-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreen" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
+androidx-activity = { module = "androidx.activity:activity", version.ref = "activity" }
+androidx-health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
+androidx-work = { module = "androidx.work:work-runtime", version.ref = "work" }
+androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+mlkit-image-labeling = { module = "com.google.mlkit:image-labeling", version.ref = "mlkitLabeling" }
+junit = { module = "junit:junit", version.ref = "junit" }
+# android.jar's org.json is a stub in JVM unit tests: the real one for the tests of the bridges' JSON code.
+json = { module = "org.json:json", version.ref = "json" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

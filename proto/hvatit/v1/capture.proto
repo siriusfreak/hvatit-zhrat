@@ -1,0 +1,364 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hvatit/v1/common.proto";
+import "hvatit/v1/diary.proto";
+
+// Getting food into the diary: photos (found in the phone's library or taken/picked by hand),
+// text and voice become DRAFTS that the AI fills in on the server; the person approves them.
+//
+// The automatic loop: the app scans the photo library, keeps the photos its on-device classifier
+// calls food or a receipt, groups them by capture time (a meal = photos less than ~30 min apart),
+// uploads each photo once (UploadPhoto, idempotent by client_photo_id), then submits the group
+// (SubmitPhotoGroup, idempotent by client_group_id). A photo of the same meal that appears later
+// joins the open draft (AddPhotosToDraft). The server processes drafts in the background and
+// publishes every change on WatchDrafts; the app notifies the person, who taps «Подтвердить»
+// (ConfirmDraft) or corrects the draft by text or voice (AmendDraft) or rejects it.
+service CaptureService {
+  // One downscaled JPEG/PNG/WebP (≤ 8 MiB; the app sends ≤ 2048 px, HEIC converted on the phone).
+  // Idempotent: the same client_photo_id (or the same bytes) returns the stored photo.
+  rpc UploadPhoto(UploadPhotoRequest) returns (UploadPhotoResponse);
+  // A JPEG of a stored photo, scaled to fit max_edge (thumbnails for lists, full size for the viewer).
+  rpc GetPhoto(GetPhotoRequest) returns (GetPhotoResponse);
+
+  rpc SubmitPhotoGroup(SubmitPhotoGroupRequest) returns (SubmitPhotoGroupResponse);
+  rpc SubmitText(SubmitTextRequest) returns (SubmitTextResponse);
+  // Transcribes the audio (whisper) and submits the text as a draft; the transcript is in draft.caption.
+  rpc SubmitVoice(SubmitVoiceRequest) returns (SubmitVoiceResponse);
+  // Only the transcript, for voice input into a correction field.
+  rpc Transcribe(TranscribeRequest) returns (TranscribeResponse);
+  // Asks the AI to change a SAVED meal ("это была индейка, а не сельдь"): the result is a draft of
+  // kind EDIT; confirming it updates the meal.
+  rpc EditMealWithText(EditMealWithTextRequest) returns (EditMealWithTextResponse);
+
+  rpc ListDrafts(ListDraftsRequest) returns (ListDraftsResponse);
+  rpc GetDraft(GetDraftRequest) returns (GetDraftResponse);
+  // First the open drafts (one event each, then one `synced`), then every change of the caller's drafts.
+  // A heartbeat comes every 30 s; the server ends the stream when the access token expires
+  // (UNAUTHENTICATED): refresh and subscribe again.
+  rpc WatchDrafts(WatchDraftsRequest) returns (stream WatchDraftsResponse);
+
+  // Text or voice correction of a ready draft; the AI re-runs with the whole draft as context.
+  rpc AmendDraft(AmendDraftRequest) returns (AmendDraftResponse);
+  rpc AnswerDraftQuestion(AnswerDraftQuestionRequest) returns (AnswerDraftQuestionResponse);
+  rpc ApplyRefinement(ApplyRefinementRequest) returns (ApplyRefinementResponse);
+  rpc AddPhotosToDraft(AddPhotosToDraftRequest) returns (AddPhotosToDraftResponse);
+  // Split one cooked batch over N days (2..14) or back to 1. No AI run.
+  rpc SetDraftSplit(SetDraftSplitRequest) returns (SetDraftSplitResponse);
+  rpc RetryDraft(RetryDraftRequest) returns (RetryDraftResponse);
+  // Saves the proposal into the diary. `version` must equal the draft's current version
+  // (FAILED_PRECONDITION + STALE_VERSION otherwise): the person approves exactly what they saw.
+  rpc ConfirmDraft(ConfirmDraftRequest) returns (ConfirmDraftResponse);
+  // «Подтвердить все»: each item is confirmed independently; failures are reported per draft.
+  rpc ConfirmDrafts(ConfirmDraftsRequest) returns (ConfirmDraftsResponse);
+  rpc RejectDraft(RejectDraftRequest) returns (RejectDraftResponse);
+}
+
+// Where the input of a draft came from.
+enum DraftOrigin {
+  DRAFT_ORIGIN_UNSPECIFIED = 0;
+  DRAFT_ORIGIN_AUTO = 1; // found in the photo library by the app, nobody asked
+  DRAFT_ORIGIN_CAMERA = 2; // taken in the app
+  DRAFT_ORIGIN_GALLERY = 3; // picked by hand
+  DRAFT_ORIGIN_SHARE = 4; // shared into the app from another app
+  DRAFT_ORIGIN_TEXT = 5;
+  DRAFT_ORIGIN_VOICE = 6;
+  DRAFT_ORIGIN_EDIT = 7; // EditMealWithText
+}
+
+enum DraftStatus {
+  DRAFT_STATUS_UNSPECIFIED = 0;
+  DRAFT_STATUS_QUEUED = 1; // waits for a worker
+  DRAFT_STATUS_PROCESSING = 2; // the AI works; status_line says what it does
+  DRAFT_STATUS_READY = 3; // proposal ready, may carry a question; can be confirmed
+  DRAFT_STATUS_NEEDS_ANSWER = 4; // a question without a proposal: answer it first
+  DRAFT_STATUS_RECEIPT = 5; // the photos were a store receipt, saved to the purchase log (receipt set)
+  DRAFT_STATUS_NOT_FOOD = 6; // nothing eaten on these photos (agent_text says why); reject to hide
+  DRAFT_STATUS_FAILED = 7; // error set; RetryDraft
+  DRAFT_STATUS_CONFIRMED = 8; // saved; meal_ids set
+  DRAFT_STATUS_REJECTED = 9;
+}
+
+// What the app's on-device classifier thought the photos were.
+enum PhotoHint {
+  PHOTO_HINT_UNSPECIFIED = 0;
+  PHOTO_HINT_FOOD = 1;
+  PHOTO_HINT_RECEIPT = 2;
+  PHOTO_HINT_SCALE = 3; // a bathroom scale display
+}
+
+message DraftQuestion {
+  string text = 1;
+  repeated string options = 2; // 0..4 short answers; free text is always allowed
+  // The option the proposal already assumes (preselected in the app; confirming without answering keeps it);
+  // -1 = the proposal assumes none of them.
+  int32 default_option = 3;
+}
+
+message DraftTurn {
+  string role = 1; // "user" | "assistant"
+  string text = 2;
+  google.protobuf.Timestamp at = 3;
+}
+
+message Draft {
+  int64 id = 1;
+  int32 version = 2; // bumped by every AI run and every change; ConfirmDraft names it
+  DraftOrigin origin = 3;
+  DraftStatus status = 4;
+  string status_line = 5; // «Смотрю фото 2 из 3…» while processing
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp captured_from = 8; // capture time of the first photo
+  google.protobuf.Timestamp captured_to = 9;
+  repeated Photo photos = 10;
+  string caption = 11; // the person's text / voice transcript / photo caption
+  string client_group_id = 12;
+
+  // READY / NEEDS_ANSWER
+  Meal proposal = 13; // id 0; eaten_at = first photo time unless the person named another time
+  repeated string refinements = 14; // one-tap clarifications («порция больше», «без сахара»)
+  int32 split_days = 15; // 0/1 = one meal, 2..14 = spread over N days
+  DraftQuestion question = 16;
+  string agent_text = 17; // the AI's short comment, plain text
+  // The server would auto-confirm this draft if the person enabled it: high confidence, no question.
+  bool confident = 18;
+
+  // RECEIPT
+  Receipt receipt = 19;
+
+  // EDIT
+  int64 edit_meal_id = 20;
+  Meal edit_before = 21;
+
+  // FAILED
+  string error = 22;
+
+  // CONFIRMED
+  repeated int64 meal_ids = 23;
+
+  repeated DraftTurn thread = 24; // corrections so far
+  PhotoHint hint = 25;
+}
+
+message UploadPhotoRequest {
+  string client_photo_id = 1; // UUID made by the app; idempotency key
+  bytes data = 2;
+  string mime = 3; // image/jpeg | image/png | image/webp
+  google.protobuf.Timestamp taken_at = 4; // EXIF DateTimeOriginal (+ offset) or the library's creation date
+  int32 width = 5;
+  int32 height = 6;
+  DraftOrigin origin = 7;
+  PhotoHint hint = 8;
+  string labels = 9; // on-device classifier labels with scores, e.g. "food:0.91,salad:0.62" (diagnostics)
+}
+
+message UploadPhotoResponse {
+  Photo photo = 1;
+  bool duplicate = 2; // already stored (same id or same bytes)
+}
+
+message GetPhotoRequest {
+  string key = 1;
+  int32 max_edge = 2; // 0 = original size; typical 320 (lists) / 1280 (viewer)
+}
+
+message GetPhotoResponse {
+  bytes data = 1;
+  string mime = 2;
+  int32 width = 3;
+  int32 height = 4;
+}
+
+message SubmitPhotoGroupRequest {
+  string client_group_id = 1; // idempotency key (the app's group id)
+  repeated string photo_keys = 2; // Photo.key from UploadPhoto, 1..10, any order (sorted by taken_at)
+  string caption = 3; // optional text from the person
+  DraftOrigin origin = 4;
+  PhotoHint hint = 5;
+}
+
+message SubmitPhotoGroupResponse {
+  Draft draft = 1;
+  bool duplicate = 2;
+}
+
+message SubmitTextRequest {
+  string text = 1; // «на обед тарелка борща и два куска хлеба»
+  google.protobuf.Timestamp eaten_at = 2; // unset = now (the AI may still read a time from the text)
+  string client_group_id = 3; // optional idempotency key
+}
+
+message SubmitTextResponse {
+  Draft draft = 1;
+}
+
+message SubmitVoiceRequest {
+  bytes audio = 1; // m4a/aac, ogg/opus, wav, mp4; ≤ 20 MiB, ≤ 15 min
+  string mime = 2;
+  string client_group_id = 3;
+}
+
+message SubmitVoiceResponse {
+  Draft draft = 1;
+  string transcript = 2;
+}
+
+message TranscribeRequest {
+  bytes audio = 1;
+  string mime = 2;
+}
+
+message TranscribeResponse {
+  string text = 1;
+}
+
+message EditMealWithTextRequest {
+  int64 meal_id = 1;
+  string text = 2;
+}
+
+message EditMealWithTextResponse {
+  Draft draft = 1;
+}
+
+message ListDraftsRequest {
+  bool include_closed = 1; // false = only queued/processing/ready/needs_answer/receipt/not_food/failed
+  int32 limit = 2; // default 50
+}
+
+message ListDraftsResponse {
+  repeated Draft drafts = 1; // newest capture first
+  int32 open_count = 2; // drafts that wait for the person (ready, needs_answer, failed)
+}
+
+message GetDraftRequest {
+  int64 draft_id = 1;
+}
+
+message GetDraftResponse {
+  Draft draft = 1;
+}
+
+message WatchDraftsRequest {}
+
+message WatchDraftsResponse {
+  oneof event {
+    Draft draft = 1; // created or changed (also confirmed/rejected: drop it from the inbox)
+    bool synced = 2; // the initial snapshot is complete
+    google.protobuf.Timestamp heartbeat = 3;
+  }
+  int32 open_count = 4;
+}
+
+message AmendDraftRequest {
+  int64 draft_id = 1;
+  int32 version = 2;
+  string text = 3;
+}
+
+message AmendDraftResponse {
+  Draft draft = 1; // status PROCESSING; the result arrives on WatchDrafts
+}
+
+message AnswerDraftQuestionRequest {
+  int64 draft_id = 1;
+  int32 version = 2;
+  int32 option_index = 3; // -1 = use text
+  string text = 4;
+}
+
+message AnswerDraftQuestionResponse {
+  Draft draft = 1;
+}
+
+message ApplyRefinementRequest {
+  int64 draft_id = 1;
+  int32 version = 2;
+  int32 index = 3; // into Draft.refinements
+}
+
+message ApplyRefinementResponse {
+  Draft draft = 1;
+}
+
+message AddPhotosToDraftRequest {
+  int64 draft_id = 1;
+  repeated string photo_keys = 2;
+}
+
+message AddPhotosToDraftResponse {
+  Draft draft = 1;
+}
+
+message SetDraftSplitRequest {
+  int64 draft_id = 1;
+  int32 version = 2;
+  int32 days = 3; // 1 = no split, 2..14
+}
+
+message SetDraftSplitResponse {
+  Draft draft = 1;
+}
+
+message RetryDraftRequest {
+  int64 draft_id = 1;
+}
+
+message RetryDraftResponse {
+  Draft draft = 1;
+}
+
+message ConfirmDraftRequest {
+  int64 draft_id = 1;
+  int32 version = 2;
+  google.protobuf.Timestamp eaten_at = 3; // optional override of the proposal's time
+}
+
+message ConfirmDraftResponse {
+  Draft draft = 1; // CONFIRMED with meal_ids
+  repeated Meal meals = 2;
+  Day day = 3; // the day of the (first) meal after saving
+}
+
+message DraftRef {
+  int64 draft_id = 1;
+  int32 version = 2;
+}
+
+message ConfirmDraftsRequest {
+  repeated DraftRef drafts = 1;
+}
+
+message ConfirmDraftResult {
+  int64 draft_id = 1;
+  bool ok = 2;
+  string error = 3; // Russian message when !ok
+  repeated int64 meal_ids = 4;
+}
+
+message ConfirmDraftsResponse {
+  repeated ConfirmDraftResult results = 1;
+  int32 open_count = 2;
+}
+
+enum RejectReason {
+  REJECT_REASON_UNSPECIFIED = 0;
+  REJECT_REASON_NOT_FOOD = 1;
+  REJECT_REASON_DUPLICATE = 2; // already logged
+  REJECT_REASON_NOT_MINE = 3; // somebody else's meal
+  REJECT_REASON_OTHER = 4;
+}
+
+message RejectDraftRequest {
+  int64 draft_id = 1;
+  RejectReason reason = 2;
+  bool delete_receipt = 3; // for RECEIPT drafts: also delete the saved receipt
+}
+
+message RejectDraftResponse {
+  Draft draft = 1;
+  int32 open_count = 2;
+}

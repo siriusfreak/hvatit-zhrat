@@ -1,0 +1,226 @@
+# Android release by hand: the signed AAB of one flavor (app/mobile/release-android.sh with the upload key from
+# the repository secrets), kept as an artifact, and uploaded to a Google Play track through the Play Developer
+# API with a service account. Without the signing secrets the run ends green with a notice and builds
+# nothing; without the service account it builds the AAB and skips the upload. Google Play takes the very
+# first AAB of an app only by hand in Play Console: run this with upload off and upload that artifact.
+# The server the app opens on is the repository variable HZ_SERVER (required; HZ_ALLOW_NO_SERVER=1 builds
+# an app that starts with the choice of a server).
+# Keys and accounts: docs/app/RELEASE.md. Actions are pinned to commits; Dependabot moves the pins.
+name: release-android
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: "play: Photo Picker, for Google Play; auto: full photo access, for sideloading (adds an APK)"
+        type: choice
+        options: [play, auto]
+        default: play
+      track:
+        description: Google Play track
+        type: choice
+        options: [internal, closed, production]
+        default: internal
+      status:
+        description: "completed: roll out now; draft: finish in Play Console (needed until the app's first release is reviewed)"
+        type: choice
+        options: [completed, draft]
+        default: completed
+      rollout:
+        description: "production only: share of users for a staged rollout, 0.01..0.99; empty = everyone"
+        type: string
+        default: ""
+      upload:
+        description: Upload to Google Play (off = only build the signed AAB)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One release at a time, and a running release is never cancelled.
+concurrency:
+  group: release-android
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      can_upload: ${{ steps.check.outputs.can_upload }}
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+      play_track: ${{ steps.check.outputs.play_track }}
+      play_status: ${{ steps.check.outputs.play_status }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: app/Cargo.toml
+          sparse-checkout-cone-mode: false
+      - name: Secrets, version, build number
+        id: check
+        env:
+          HAS_KEYSTORE: ${{ secrets.HZ_UPLOAD_KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.HZ_UPLOAD_KEYSTORE_PASSWORD != '' }}
+          HAS_PLAY: ${{ secrets.HZ_PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          BUILD_OFFSET: ${{ vars.HZ_BUILD_OFFSET || '0' }}
+          CLOSED_TRACK: ${{ vars.HZ_PLAY_CLOSED_TRACK || 'alpha' }}
+          SERVER: ${{ vars.HZ_SERVER }}
+          NO_SERVER: ${{ vars.HZ_ALLOW_NO_SERVER }}
+          FLAVOR: ${{ inputs.flavor }}
+          TRACK: ${{ inputs.track }}
+          STATUS: ${{ inputs.status }}
+          ROLLOUT: ${{ inputs.rollout }}
+          UPLOAD: ${{ inputs.upload }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          missing=""
+          [ "$HAS_KEYSTORE" = true ] || missing="$missing HZ_UPLOAD_KEYSTORE_BASE64"
+          [ "$HAS_PASSWORD" = true ] || missing="$missing HZ_UPLOAD_KEYSTORE_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::notice title=Android release skipped::No upload key in the repository secrets:$missing. docs/app/RELEASE.md, «Ключ загрузки», says how to add it."
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$SERVER" ] && [ "$NO_SERVER" != 1 ]; then
+            echo "::error::repository variable HZ_SERVER (the server the app opens on) is not set; HZ_ALLOW_NO_SERVER=1 builds an app that starts with the choice of a server. docs/app/RELEASE.md, § 2."
+            exit 1
+          fi
+          version=$(awk '/^\[workspace\.package\]/ { s = 1; next } /^\[/ { s = 0 } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' app/Cargo.toml)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::app/Cargo.toml [workspace.package] version '$version' is not X.Y.Z"
+            exit 1
+          fi
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::tag $REF_NAME does not match the app version $version"
+            exit 1
+          fi
+          if ! [[ "$BUILD_OFFSET" =~ ^[0-9]+$ ]]; then
+            echo "::error::repository variable HZ_BUILD_OFFSET must be a whole number"
+            exit 1
+          fi
+          case "$TRACK" in
+            internal) play_track=internal ;;
+            closed) play_track=$CLOSED_TRACK ;;
+            production) play_track=production ;;
+          esac
+          play_status=$STATUS
+          if [ -n "$ROLLOUT" ]; then
+            if [ "$TRACK" != production ] || ! [[ "$ROLLOUT" =~ ^0\.[0-9]*[1-9][0-9]*$ ]]; then
+              echo "::error::rollout is a share between 0 and 1 (e.g. 0.2) and only for the production track"
+              exit 1
+            fi
+            play_status=inProgress
+          fi
+          can_upload=false
+          if [ "$UPLOAD" = true ]; then
+            if [ "$HAS_PLAY" = true ]; then
+              can_upload=true
+            else
+              echo "::notice title=Google Play upload skipped::No HZ_PLAY_SERVICE_ACCOUNT_JSON secret: the signed AAB stays an artifact of this run."
+            fi
+          fi
+          {
+            echo "ready=true"
+            echo "can_upload=$can_upload"
+            echo "version=$version"
+            echo "build=$((GITHUB_RUN_NUMBER + BUILD_OFFSET))"
+            echo "play_track=$play_track"
+            echo "play_status=$play_status"
+          } >>"$GITHUB_OUTPUT"
+          echo "Android $FLAVOR $version ($((GITHUB_RUN_NUMBER + BUILD_OFFSET))) → track $play_track, status $play_status, upload $can_upload"
+
+  build:
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: NDK
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$ndk" ]; then
+            echo "::error::NDK $NDK_VERSION is not on this runner image (has: $(cd "$ANDROID_HOME/ndk" && echo *))"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >>"$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Rust toolchain of app/rust-toolchain.toml
+        working-directory: app
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+          shared-key: android-release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: cargo-ndk
+        working-directory: app
+        run: |
+          if [ "$(cargo ndk --version 2>/dev/null)" != "cargo-ndk 4.1.2" ]; then
+            cargo install --locked cargo-ndk --version 4.1.2
+          fi
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+      - name: Signed AAB
+        id: release
+        env:
+          HZ_UPLOAD_KEYSTORE_BASE64: ${{ secrets.HZ_UPLOAD_KEYSTORE_BASE64 }}
+          HZ_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.HZ_UPLOAD_KEYSTORE_PASSWORD }}
+          HZ_UPLOAD_KEY_PASSWORD: ${{ secrets.HZ_UPLOAD_KEY_PASSWORD }}
+          HZ_UPLOAD_KEY_ALIAS: ${{ secrets.HZ_UPLOAD_KEY_ALIAS }}
+          HZ_BUILD_NUMBER: ${{ needs.preflight.outputs.build }}
+          HZ_VERSION: ${{ needs.preflight.outputs.version }}
+          HZ_EXPECT_APPLICATION_ID: ru.siriusfrk.hvatit
+          HZ_SERVER: ${{ vars.HZ_SERVER }}
+          HZ_ALLOW_NO_SERVER: ${{ vars.HZ_ALLOW_NO_SERVER }}
+          FLAVOR: ${{ inputs.flavor }}
+        run: |
+          args=(--flavor "$FLAVOR")
+          # The auto flavor is for sideloading: a universal APK signed with the same key comes with it.
+          if [ "$FLAVOR" = auto ]; then args+=(--apk); fi
+          app/mobile/release-android.sh "${args[@]}"
+      # When the AAB goes to Google Play, this copy is a convenience: a full artifact storage (500 MB for the whole
+      # account on GitHub Free) must not stop the upload below. Without the upload the artifact is the result.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: ${{ needs.preflight.outputs.can_upload == 'true' }}
+        with:
+          name: hvatit-android-${{ inputs.flavor }}-${{ needs.preflight.outputs.version }}-${{ needs.preflight.outputs.build }}
+          path: app/mobile/android/build/release/
+          if-no-files-found: error
+          # Long enough to fetch the first AAB for Play Console by hand; Play keeps every uploaded bundle anyway.
+          retention-days: 14
+      - name: Upload to Google Play
+        if: needs.preflight.outputs.can_upload == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.HZ_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ steps.release.outputs.application_id }}
+          releaseFiles: ${{ steps.release.outputs.aab }}
+          releaseName: ${{ needs.preflight.outputs.version }} (${{ needs.preflight.outputs.build }})
+          track: ${{ needs.preflight.outputs.play_track }}
+          status: ${{ needs.preflight.outputs.play_status }}
+          userFraction: ${{ inputs.rollout }}
+          mappingFile: ${{ steps.release.outputs.mapping }}
+          whatsNewDirectory: docs/app/store/whatsnew
+      - name: Summary
+        if: needs.preflight.outputs.can_upload == 'true'
+        env:
+          TRACK: ${{ needs.preflight.outputs.play_track }}
+          STATUS: ${{ needs.preflight.outputs.play_status }}
+        run: |
+          echo "Uploaded to Google Play: track \`$TRACK\`, status \`$STATUS\`. Play Console → Testing / Production shows the release." >>"$GITHUB_STEP_SUMMARY"

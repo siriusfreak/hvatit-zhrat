@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The palette of the design (Кухонный стол: стол, фарфор, чернила, томат). The Rust UI draws everything
+         after the first frame; these only colour the splash, the system windows and notifications. -->
+    <color name="hz_bg">#FFF4EBDD</color>
+    <color name="hz_surface">#FFFFFAF3</color>
+    <color name="hz_ink">#FF2A2019</color>
+    <color name="hz_tomato">#FFC13D1C</color>
+    <color name="hz_herb">#FF3A7A3A</color>
+    <color name="hz_herb_tint">#FFDCE8CF</color>
+    <color name="hz_rim">#FFE0CFB7</color>
+    <color name="ic_launcher_background">#FFC13D1C</color>
+</resources>

@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+// Body profile and daily targets (internal/profile: Mifflin–St Jeor BMR × PAL × goal factor).
+service ProfileService {
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+  // Saves the profile and recomputes the targets from it (as the bot's wizard does).
+  rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
+  // Pure: the targets this profile would give. For the live wizard; saves nothing.
+  rpc PreviewTargets(PreviewTargetsRequest) returns (PreviewTargetsResponse);
+  // Manual targets, like the bot's `/profile 2200 150 70 250`. A later UpdateProfile replaces them.
+  rpc SetManualTargets(SetManualTargetsRequest) returns (SetManualTargetsResponse);
+}
+
+enum Sex {
+  SEX_UNSPECIFIED = 0;
+  SEX_MALE = 1;
+  SEX_FEMALE = 2;
+}
+
+enum Goal {
+  GOAL_UNSPECIFIED = 0;
+  GOAL_LOSE_MILD = 1; // −10 %
+  GOAL_LOSE = 2; // −15 %
+  GOAL_LOSE_HARD = 3; // −25 %
+  GOAL_MAINTAIN = 4;
+  GOAL_GAIN = 5; // +10 %
+}
+
+message Profile {
+  int32 height_cm = 1; // 100..250
+  double weight_kg = 2; // 30..300
+  int32 age = 3; // 10..100
+  Sex sex = 4;
+  Goal goal = 5;
+  double activity_pal = 6; // 1.2 | 1.4 | 1.55 | 1.725 | 1.9 (1.0..2.5 accepted)
+  // Take body weight from Apple Health / Health Connect (ProgressService.ReportWeights) and
+  // recompute the targets when it changes.
+  bool weight_from_health = 7;
+}
+
+message DailyTargets {
+  int32 kcal = 1;
+  int32 protein_g = 2;
+  int32 fat_g = 3;
+  int32 carbs_g = 4;
+}
+
+message DerivedTargets {
+  DailyTargets targets = 1;
+  int32 bmr_kcal = 2;
+  int32 tdee_kcal = 3; // maintenance
+  int32 fiber_goal_g = 4;
+  int32 water_goal_ml = 5;
+  string explanation = 6; // «BMR (Миффлин–Сан Жеор) = 1755 ⇒ TDEE = 2457 ⇒ норма 2088»
+}
+
+message ProfileView {
+  Profile profile = 1;
+  bool profile_set = 2;
+  DailyTargets targets = 3;
+  bool targets_set = 4;
+  DerivedTargets derived = 5; // from the profile; zero when the profile is not set
+  string timezone = 6;
+}
+
+message GetProfileRequest {}
+
+message GetProfileResponse {
+  ProfileView view = 1;
+}
+
+message UpdateProfileRequest {
+  Profile profile = 1; // all fields; out-of-range values → INVALID_ARGUMENT
+}
+
+message UpdateProfileResponse {
+  ProfileView view = 1;
+}
+
+message PreviewTargetsRequest {
+  Profile profile = 1;
+}
+
+message PreviewTargetsResponse {
+  DerivedTargets derived = 1;
+}
+
+message SetManualTargetsRequest {
+  DailyTargets targets = 1; // kcal > 0
+}
+
+message SetManualTargetsResponse {
+  ProfileView view = 1;
+}

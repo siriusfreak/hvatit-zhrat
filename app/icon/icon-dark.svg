@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><title>Хватит жрать</title><defs>
+    <linearGradient id="ai-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2B241F"/><stop offset="1" stop-color="#171310"/></linearGradient>
+    <linearGradient id="ai-plate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6EEE3"/><stop offset="1" stop-color="#DCCDB8"/></linearGradient>
+    <linearGradient id="ai-well" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#F6EEE3"/><stop offset="1" stop-color="#E6D8C4"/></linearGradient>
+    <filter id="ai-sh" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="26"/></filter>
+    <mask id="ai-bite" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><circle cx="678.8" cy="137.4" r="86" fill="#000"/><circle cx="774.3" cy="220.7" r="104" fill="#000"/><circle cx="865.3" cy="308.0" r="84" fill="#000"/></mask>
+  </defs><rect width="1024" height="1024" fill="url(#ai-bg)"/><g mask="url(#ai-bite)"><circle cx="512" cy="542" r="372" fill="#000000" opacity=".34" filter="url(#ai-sh)"/>
+    <circle cx="512" cy="512" r="372" fill="url(#ai-plate)"/>
+    <circle cx="512" cy="512" r="314" fill="none" stroke="#C9E0D6" stroke-width="64"/>
+    <path d="M825.2 490.1 A314 314 0 1 1 436.0 207.3" fill="none" stroke="#2F8463" stroke-width="64" stroke-linecap="round"/></g>
+  <circle cx="512" cy="512" r="254" fill="url(#ai-well)"/>
+  <circle cx="512" cy="512" r="254" fill="none" stroke="#CDBBA2" stroke-width="6"/>
+  <path d="M398.6 693.5 A214 214 0 0 1 319.7 418.2" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" opacity=".7"/></svg>

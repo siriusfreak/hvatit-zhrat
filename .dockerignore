@@ -1,0 +1,12 @@
+# The image is the Go backend only: the Rust app, docs and git history stay out of the build context, and so does
+# deploy/ (its compose .env holds a server's passwords and keys, and would rebuild the Go code on every edit), and
+# a private overlay's private/ (of a fork or of the official instance; the Makefile reads its local.mk).
+.git
+app
+docs
+deploy
+private
+**/.env
+*.log
+/foodbot
+/bin

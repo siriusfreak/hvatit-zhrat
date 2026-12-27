@@ -1,0 +1,71 @@
+{{define "head"}}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{.Title}}</title>
+{{- if .Description}}
+<meta name="description" content="{{.Description}}">
+{{- end}}
+{{- if .NoIndex}}
+<meta name="robots" content="noindex, nofollow">
+{{- end}}
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbf7f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151311" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23e4572e'/%3E%3Ccircle cx='32' cy='32' r='17' fill='none' stroke='%23fff' stroke-width='5'/%3E%3Cpath d='M20 44 44 20' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--bg:#fbf7f2;--card:#fff;--text:#1f1d1a;--muted:#6b645c;--accent:#d9481f;--accent-ink:#fff;--line:#eadfd3;--soft:#fdeee6;--ok:#23824a}
+@media (prefers-color-scheme:dark){:root{--bg:#151311;--card:#1f1c19;--text:#f2ede7;--muted:#a59c92;--accent:#ff7a50;--accent-ink:#1a0f0a;--line:#36312c;--soft:#2b1f19;--ok:#4cc27d}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+main{max-width:720px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 18px 40px}
+a{color:var(--accent);text-underline-offset:2px}
+.top{display:flex;align-items:center;justify-content:space-between;margin:4px 0 22px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700;font-size:18px}
+.logo{width:38px;height:38px;border-radius:11px;background:var(--accent);display:grid;place-items:center;font-size:20px}
+h1{font-size:30px;line-height:1.18;margin:6px 0 14px;letter-spacing:-.01em}
+h2{font-size:21px;line-height:1.3;margin:30px 0 8px}
+h3{font-size:17px;margin:18px 0 4px}
+p{margin:0 0 12px}
+ul{padding-left:22px;margin:0 0 12px}
+li{margin:4px 0}
+.lead{font-size:19px;color:var(--muted)}
+.muted{color:var(--muted)}
+.small{font-size:15px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 18px 8px;margin:18px 0}
+.card>h3:first-child{margin-top:0}
+.soft{background:var(--soft);border-color:transparent}
+.btn{display:inline-block;background:var(--accent);color:var(--accent-ink);text-decoration:none;font-weight:650;padding:14px 22px;border-radius:14px;margin:6px 0 14px}
+.btn.wide{display:block;text-align:center}
+.code{font:700 clamp(30px,10vw,46px)/1.1 ui-monospace,"SF Mono",Menlo,Consolas,monospace;letter-spacing:.08em;text-align:center;padding:20px 8px;margin:8px 0 16px;border:2px dashed var(--line);border-radius:16px;background:var(--card);-webkit-user-select:all;user-select:all;word-break:break-all}
+.meal{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.meal:first-child{border-top:0}
+.meal b{white-space:nowrap}
+.tag{display:inline-block;font-size:13px;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--accent);margin-left:6px;vertical-align:2px}
+.steps{counter-reset:s;list-style:none;padding:0}
+.steps li{counter-increment:s;position:relative;padding-left:38px;margin:10px 0}
+.steps li::before{content:counter(s);position:absolute;left:0;top:1px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:14px;font-weight:700;display:grid;place-items:center}
+code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em;background:var(--soft);padding:1px 6px;border-radius:6px}
+.en{border-top:1px solid var(--line);margin-top:30px;padding-top:6px}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+footer nav{display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<main>
+<header class="top"><a class="brand" href="/"><span class="logo" aria-hidden="true">🍽</span><span>{{.Instance}}</span></a></header>
+{{end}}
+
+{{define "foot"}}
+<footer>
+<nav aria-label="Страницы"><a href="/">О приложении</a><a href="/privacy">Конфиденциальность</a><a href="/support">Поддержка</a><a href="/delete-account">Удаление аккаунта</a></nav>
+<p>© {{.Year}} {{if .OperatorSet}}{{.Operator}}, {{end}}{{if .CustomName}}«{{.Instance}}» на приложении «Хватит жрать»{{else}}«Хватит жрать»{{end}} — дневник питания без рекламы. Сделано с любовью к еде и лёгкой неприязнью к весам.</p>
+</footer>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "contact"}}{{if .ContactMail}}<a href="{{.ContactMail}}">{{.Contact}}</a>{{else}}{{.Contact}}{{end}}{{end}}
