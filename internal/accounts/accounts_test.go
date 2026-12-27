@@ -35,7 +35,7 @@ func testService(t *testing.T, policy Policy) (*Service, *postgres.Store, contex
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	svc := New(store, nil, policy, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond) // Postgres keeps microseconds; Linux clocks have nanoseconds
 	svc.SetClock(func() time.Time { return now })
 	return svc, store, ctx, &now
 }
