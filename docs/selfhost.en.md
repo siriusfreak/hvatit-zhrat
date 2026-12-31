@@ -148,6 +148,11 @@ someone is; access is decided by the server's database: a new account waits for 
 the app, or with a button in Telegram) unless the token carries the role `OIDC_APPROVE_ROLE`; the role
 `OIDC_ADMIN_ROLE` makes an administrator.
 
+To let a group in without approval: `foodbot open-signup --slots 100 --ttl 720h` (inside the API container). The next
+100 new accounts get access at once, whoever signs in; `--close` ends it early, and without flags the command says how
+many places are taken. One link for everybody is the page `/beta`, built from `IOS_APP_URL`, `ANDROID_APP_URL` and
+`ANDROID_TESTERS_URL`.
+
 One client in the provider serves every copy of the app:
 
 | Setting | Value |

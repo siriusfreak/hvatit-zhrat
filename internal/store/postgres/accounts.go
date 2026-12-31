@@ -120,7 +120,8 @@ type NewAppAccount struct {
 
 // CreateAppAccount makes an app-only user (tg_user_id = -nextval('app_user_seq')) and its account in one
 // transaction. When the subject got an account meanwhile (two first calls at once), that one is returned
-// and created is false.
+// and created is false. An account that would wait (Access pending) takes a place of the open door when there is
+// one (OpenSignup) and is approved.
 func (s *Store) CreateAppAccount(ctx context.Context, a NewAppAccount) (row AccountRow, created bool, err error) {
 	if a.Sub == "" {
 		return AccountRow{}, false, errors.New("create account: empty subject")
@@ -151,6 +152,18 @@ func (s *Store) CreateAppAccount(ctx context.Context, a NewAppAccount) (row Acco
 		_ = tx.Rollback(ctx) // the users row goes with it; the sequence keeps its gap
 		row, err := s.AccountBySub(ctx, a.Sub)
 		return row, false, err
+	}
+	// After the account's own insert: a second first call of the same subject never takes a place.
+	if a.Access == domain.AccessPending {
+		open, err := takeOpenSlot(ctx, tx)
+		if err != nil {
+			return AccountRow{}, false, err
+		}
+		if open {
+			if _, err := tx.Exec(ctx, `UPDATE users SET access = $2 WHERE tg_user_id = $1`, id, string(domain.AccessApproved)); err != nil {
+				return AccountRow{}, false, fmt.Errorf("approve an open place: %w", err)
+			}
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AccountRow{}, false, fmt.Errorf("commit account: %w", err)

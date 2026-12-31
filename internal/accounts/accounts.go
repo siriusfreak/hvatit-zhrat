@@ -152,7 +152,7 @@ func (s *Service) Resolve(ctx context.Context, id Identity) (Account, error) {
 
 // ResolveOrCreate is Resolve that makes the account on first sight — AccountService.GetMe, "the first call
 // after a Keycloak login" of the contract: an app-only user with access pending, or approved when the token
-// carries the approve or the admin role. A subject that deleted its account gets a new one only with a
+// carries the approve or the admin role, or while the door is open (`foodbot open-signup`). A subject that deleted its account gets a new one only with a
 // token issued after the deletion (a new login or refresh), and not after recreateLimit deletions a day
 // (ErrTooManyAccounts).
 func (s *Service) ResolveOrCreate(ctx context.Context, id Identity) (Account, error) {

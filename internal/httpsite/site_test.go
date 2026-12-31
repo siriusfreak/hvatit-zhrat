@@ -549,3 +549,23 @@ func TestPagesDir(t *testing.T) {
 		t.Errorf("an empty PAGES_DIR: %v", err)
 	}
 }
+
+func TestBeta(t *testing.T) {
+	if res, _ := get(t, newSite(t, Config{}), http.MethodGet, "/beta"); res.StatusCode != http.StatusNotFound {
+		t.Errorf("without install links: %d, want 404", res.StatusCode)
+	}
+	const ios, droid, group = "https://testflight.apple.com/join/AbCd", "https://play.google.com/apps/testing/x.y", "https://groups.google.com/g/testers"
+	res, body := get(t, newSite(t, Config{IOSAppURL: ios, AndroidAppURL: droid, AndroidTestersURL: group}), http.MethodGet, "/beta")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	for _, want := range []string{`href="` + ios + `"`, `href="` + droid + `"`, `href="` + group + `"`, "доступ открывается сразу"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %s in the page", want)
+		}
+	}
+	_, body = get(t, newSite(t, Config{IOSAppURL: ios, AuthMode: AuthLocal}), http.MethodGet, "/beta")
+	if strings.Contains(body, "Android</h3>") || strings.Contains(body, "доступ открывается сразу") {
+		t.Error("a page with only iOS of a server with invites says more than it has")
+	}
+}

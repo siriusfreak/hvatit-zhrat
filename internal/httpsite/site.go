@@ -110,6 +110,12 @@ type Config struct {
 	// TELEGRAM_ADMIN_USERS); those copies stay in their chats, and the privacy policy says so.
 	FeedbackTelegram bool
 
+	// IOSAppURL, AndroidAppURL and AndroidTestersURL are the install links of /beta (IOS_APP_URL, ANDROID_APP_URL,
+	// ANDROID_TESTERS_URL); without the first two the page answers 404.
+	IOSAppURL         string
+	AndroidAppURL     string
+	AndroidTestersURL string
+
 	// PagesDir holds *.tmpl that replace the embedded templates of the same name ("" = none).
 	PagesDir string
 	Log      *slog.Logger
@@ -119,13 +125,13 @@ type Config struct {
 var templateFS embed.FS
 
 // pages are the templates the site executes; every one must be defined (an override may replace any).
-var pages = []string{"index", "privacy", "support", "delete", "link", "join", "notfound"}
+var pages = []string{"index", "privacy", "support", "delete", "link", "join", "beta", "notfound"}
 
 // pageData is what every template gets.
 type pageData struct {
 	Title       string
 	Description string
-	Page        string // which page: index, privacy, support, delete, link, join, notfound
+	Page        string // which page: index, privacy, support, delete, link, join, beta, notfound
 	Base        string // PUBLIC_BASE_URL
 	Host        string // its host, for people
 	HTTPS       bool
@@ -167,6 +173,11 @@ type pageData struct {
 	TTL        string
 	AppScheme  string      // the app's URL scheme, for the scripts
 	LinkScript template.JS // linkScript
+
+	// The install page.
+	IOSURL          string
+	AndroidURL      string
+	AndroidGroupURL string
 
 	// The join page.
 	JoinScript template.JS // joinScript
@@ -294,6 +305,10 @@ func New(cfg Config) (http.Handler, error) {
 		"Ответы на частые вопросы и как связаться с оператором сервера «"+name+"»."))
 	mux.HandleFunc("GET /delete-account", s.static("delete", "Удаление аккаунта — «"+name+"»",
 		"Как удалить аккаунт и все данные приложения «Хватит жрать» на этом сервере."))
+	if cfg.IOSAppURL != "" || cfg.AndroidAppURL != "" {
+		mux.HandleFunc("GET /beta", s.static("beta", "Установить «Хватит жрать»",
+			"Бета-версия дневника питания по фото для iPhone и Android."))
+	}
 	mux.HandleFunc("GET /link", s.link)
 	mux.HandleFunc("GET /join", s.join)
 	mux.HandleFunc("GET /.well-known/apple-app-site-association", s.wellKnown(func() []byte { return s.aasa }))
@@ -377,6 +392,7 @@ func (s *site) data(page, title, description string) pageData {
 		Voice: c.Voice, VoiceHost: c.VoiceHost, VoiceOwn: c.VoiceSelfHosted, WebSearch: c.WebSearch,
 		LogsKept: strings.TrimSpace(c.LogRetention), BackupsKept: strings.TrimSpace(c.BackupRetention),
 		FeedbackTG: c.FeedbackTelegram,
+		IOSURL:     c.IOSAppURL, AndroidURL: c.AndroidAppURL, AndroidGroupURL: c.AndroidTestersURL,
 	}
 	if c.FeedbackRetentionDays > 0 {
 		d.FeedbackKept = strings.ReplaceAll(i18n.RU.Days(c.FeedbackRetentionDays), "\u00A0", " ")

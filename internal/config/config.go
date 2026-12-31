@@ -243,7 +243,13 @@ type Config struct {
 	// Reflection (HZ_REFLECTION=1) registers gRPC reflection, for grpcurl.
 	Reflection bool
 	// Universal Links / App Links: /.well-known/* answer 404 while these are empty.
-	AppleTeamID       string
+	AppleTeamID string
+	// Where people install the app from, for the page /beta: IOS_APP_URL (TestFlight or the App Store),
+	// ANDROID_APP_URL (Google Play, a test's opt-in page or an APK) and ANDROID_TESTERS_URL (the group a closed
+	// test wants people in first). All empty = no page.
+	IOSAppURL         string
+	AndroidAppURL     string
+	AndroidTestersURL string
 	AndroidCertSHA256 []string // upper-case colon form "AB:CD:…", one per signing key
 	// TelegramBotUsername is the bot's @username without "@": the API reports a Telegram import only when it
 	// is set (the bot is optional, ADR-0002 O8).
@@ -298,6 +304,17 @@ func LoadInvite() (*CommandConfig, error) {
 func LoadSessions() (*CommandConfig, error) {
 	e := &env{}
 	cfg, err := loadCommand(e, "whose device sessions these are")
+	if err != nil {
+		return nil, err
+	}
+	cfg.Deprecated = e.deprecated
+	return cfg, nil
+}
+
+// LoadOpenSignup reads the configuration of `foodbot open-signup`: DATABASE_URL is required.
+func LoadOpenSignup() (*CommandConfig, error) {
+	e := &env{}
+	cfg, err := loadCommand(e, "whose door this is")
 	if err != nil {
 		return nil, err
 	}
@@ -633,6 +650,12 @@ func loadAPI(cfg *Config, e *env) error {
 	cfg.FakeAgent = parseBoolDefault(e.get("HZ_FAKE_AGENT"), false)
 	cfg.Reflection = parseBoolDefault(e.get("HZ_REFLECTION"), false)
 
+	for name, to := range map[string]*string{"IOS_APP_URL": &cfg.IOSAppURL, "ANDROID_APP_URL": &cfg.AndroidAppURL,
+		"ANDROID_TESTERS_URL": &cfg.AndroidTestersURL} {
+		if *to, err = parseInstallURL(name, e.get(name)); err != nil {
+			return err
+		}
+	}
 	if cfg.AppleTeamID, err = parseAppleTeamID(e.get("APPLE_TEAM_ID")); err != nil {
 		return err
 	}
@@ -942,6 +965,19 @@ func checkHTTPURL(key, raw string) error {
 }
 
 var appleTeamIDRE = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+
+// parseInstallURL validates a link of the page /beta: https only; empty is allowed.
+func parseInstallURL(name, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return "", fmt.Errorf("invalid %s %q: want an https:// link", name, raw)
+	}
+	return u.String(), nil
+}
 
 // parseAppleTeamID validates the 10-character Apple Developer Team ID; empty is allowed (no Universal Links yet).
 func parseAppleTeamID(raw string) (string, error) {

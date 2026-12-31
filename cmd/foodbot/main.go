@@ -47,7 +47,7 @@ import (
 // version is set at build time: -ldflags "-X main.version=<tag>" (Dockerfile, Makefile).
 var version = "dev"
 
-const usage = `usage: foodbot [bot|api|invite|sessions]
+const usage = `usage: foodbot [bot|api|invite|sessions|open-signup]
 
   bot       the Telegram bot (default)
   api       the app's gRPC API (GRPC_ADDR, default :9090) and web pages (HTTP_ADDR, default :8080)
@@ -57,6 +57,9 @@ const usage = `usage: foodbot [bot|api|invite|sessions]
   sessions  the device sessions of a server with HZ_AUTH=local: the live ones, or one person's
               foodbot sessions [--user ID [--revoke-all]]
             needs DATABASE_URL; --revoke-all signs that person out on every device
+  open-signup  lets the next N new people of a server with HZ_AUTH=oidc in without approval
+              foodbot open-signup [--slots N [--ttl 720h] | --close]
+            needs DATABASE_URL; without flags: how many places are taken
 
 Configuration is in environment variables: configs/.env.example, docs/app/ADR-0001-app.md, ADR-0002.
 `
@@ -85,6 +88,8 @@ func main() {
 		os.Exit(runInvite(rest, os.Stdout, os.Stderr))
 	case "sessions":
 		os.Exit(runSessions(rest, os.Stdout, os.Stderr))
+	case "open-signup":
+		os.Exit(runOpenSignup(rest, os.Stdout, os.Stderr))
 	default:
 		os.Exit(runBot())
 	}
@@ -102,7 +107,7 @@ func parseMode(args []string) (mode string, rest []string, err error) {
 			return "", nil, fmt.Errorf("unexpected arguments after %q: %q", args[0], args[1:])
 		}
 		return args[0], nil, nil
-	case "invite", "sessions":
+	case "invite", "sessions", "open-signup":
 		return args[0], args[1:], nil
 	case "help", "-h", "-help", "--help":
 		return "help", nil, nil
@@ -578,6 +583,9 @@ func siteConfig(cfg *config.Config, voice, webSearch bool, logger *slog.Logger) 
 		BackupRetention:       cfg.BackupRetention,
 		FeedbackRetentionDays: cfg.FeedbackRetentionDays,
 		FeedbackTelegram:      cfg.TelegramToken != "" && hasPositive(cfg.TelegramAdminUsers),
+		IOSAppURL:             cfg.IOSAppURL,
+		AndroidAppURL:         cfg.AndroidAppURL,
+		AndroidTestersURL:     cfg.AndroidTestersURL,
 		PagesDir:              cfg.PagesDir,
 		Log:                   logger,
 	}

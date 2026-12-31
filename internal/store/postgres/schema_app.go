@@ -253,6 +253,15 @@ var appSchema = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (tg_user_id, created_at DESC)`,
 
+	// The open door of HZ_AUTH=oidc (`foodbot open-signup`): one row at most.
+	`CREATE TABLE IF NOT EXISTS open_signup (
+		id         BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+		slots      INT NOT NULL CHECK (slots > 0),
+		used       INT NOT NULL DEFAULT 0 CHECK (used BETWEEN 0 AND slots),
+		opened_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		expires_at TIMESTAMPTZ NOT NULL
+	)`,
+
 	// The person's own water containers (docs/app/ADR-0005-water-containers.md): «Зелёная бутылка, 750 мл» with a
 	// reference photo (an uploads key) and the features the AI recognises it by. Soft delete: water already logged
 	// keeps the name. change_seq comes from a sequence of its own (the Health feed's hz_sync_seq never sees it).
