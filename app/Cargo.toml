@@ -21,7 +21,7 @@ futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
 # hz-ui: local dates of the view-models (the same jiff as hz-core), round line caps of the plate's arc (the lyon
 # gpui tessellates with), PNG output of the desktop gallery, the font checks of the design tests.
-jiff = "0.2"
+jiff = "1"
 lyon_tessellation = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 ttf-parser = "0.25"

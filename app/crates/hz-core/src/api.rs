@@ -984,7 +984,7 @@ pub fn backoff(attempt: u32) -> Duration {
 /// ±20 %.
 pub fn jitter(d: Duration) -> Duration {
     let mut b = [0u8; 2];
-    let r = if getrandom::getrandom(&mut b).is_ok() {
+    let r = if getrandom::fill(&mut b).is_ok() {
         u16::from_le_bytes(b)
     } else {
         32768

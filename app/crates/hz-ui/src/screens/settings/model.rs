@@ -566,7 +566,7 @@ pub fn zone_offset(iana: &str, day: Date) -> String {
     let Ok(tz) = jiff::tz::TimeZone::get(iana) else {
         return "UTC".into();
     };
-    let Ok(zoned) = day.at(12, 0, 0, 0).to_zoned(tz) else {
+    let Ok(zoned) = day.at(12, 0, 0, 0).to_zoned_datetime(tz) else {
         return "UTC".into();
     };
     let secs = zoned.offset().seconds();

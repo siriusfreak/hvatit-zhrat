@@ -21,16 +21,16 @@ prost-types.workspace = true
 rustls.workspace = true
 # OIDC discovery and token endpoint (tokens for the gRPC Bearer).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json", "http2"] }
-sha2 = "0.10"
+sha2 = "0.11"
 # Server addresses typed by people (`server::ServerAddr`): parsing, IDN hosts in punycode and back for display.
 # Both are in the graph through reqwest already.
 url = "2"
 idna = "1"
-base64 = "0.22"
-getrandom = "0.2"
+base64 = "0.23"
+getrandom = "0.4"
 uuid = { version = "1", features = ["v4", "serde"] }
 # Local wall-clock maths for reminders and day boundaries (bundles tzdata where the OS has none).
-jiff = { version = "0.2", features = ["serde"] }
+jiff = { version = "1", features = ["serde"] }
 # fake::FolderPhotoLibrary (desktop and tests): decode, downscale and re-encode fixture photos, read their
 # EXIF capture time. The image crate is in the graph through gpui anyway; only the codecs we need.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

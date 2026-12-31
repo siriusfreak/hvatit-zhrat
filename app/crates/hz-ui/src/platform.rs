@@ -112,12 +112,12 @@ pub fn set_zone(zone: DeviceZone, cx: &mut App) {
 }
 
 /// Now in the device zone; before the wiring installs one, in the system zone (UTC as the last resort).
-pub fn now(cx: &App) -> jiff::Zoned {
+pub fn now(cx: &App) -> jiff::ZonedDateTime {
     let tz = cx
         .try_global::<ZoneGlobal>()
         .map(|z| z.0.get())
         .unwrap_or_else(|| hz_core::time::zone(""));
-    jiff::Timestamp::now().to_zoned(tz)
+    jiff::Timestamp::now().to_zoned_datetime(tz)
 }
 
 #[cfg(test)]

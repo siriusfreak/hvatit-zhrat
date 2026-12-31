@@ -72,14 +72,14 @@ pub fn clean(s: &str) -> String {
 
 /// The local day and time of day of an instant.
 pub fn local(ms: i64, tz: &TimeZone) -> (Date, Clock) {
-    let z = timestamp(ms).to_zoned(tz.clone());
+    let z = timestamp(ms).to_zoned_datetime(tz.clone());
     (z.date(), Clock::hm(z.hour() as u16, z.minute() as u16))
 }
 
 /// The instant of a local day and time (the first one, on a DST change).
 pub fn instant(day: Date, at: Clock, tz: &TimeZone) -> Option<i64> {
     day.at(at.hour() as i8, at.minute() as i8, 0, 0)
-        .to_zoned(tz.clone())
+        .to_zoned_datetime(tz.clone())
         .ok()
         .map(|z| z.timestamp().as_millisecond())
 }

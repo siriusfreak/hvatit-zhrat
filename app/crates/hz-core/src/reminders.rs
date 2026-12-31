@@ -177,7 +177,7 @@ pub fn day_progress(t: ClockTime) -> f64 {
 /// The instant of a local wall-clock time on `day` (a time inside a DST gap moves forward, as clocks do).
 pub fn instant_of(day: Date, t: ClockTime, tz: &TimeZone) -> Option<i64> {
     let dt = day.at(t.hour() as i8, t.minute() as i8, 0, 0);
-    dt.to_zoned(tz.clone())
+    dt.to_zoned_datetime(tz.clone())
         .ok()
         .map(|z| z.timestamp().as_millisecond())
 }

@@ -225,7 +225,7 @@ fn b64(bytes: &[u8]) -> String {
 
 fn random(n: usize) -> String {
     let mut buf = vec![0u8; n];
-    getrandom::getrandom(&mut buf).expect("system randomness");
+    getrandom::fill(&mut buf).expect("system randomness");
     b64(&buf)
 }
 

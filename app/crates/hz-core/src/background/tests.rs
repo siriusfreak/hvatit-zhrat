@@ -704,7 +704,7 @@ fn the_device_zone_is_reread_and_the_account_follows() {
         .iter()
         .find(|x| x.id.starts_with("summary-"))
         .unwrap();
-    let local = crate::time::timestamp(summary.at_ms).to_zoned(tokyo.clone());
+    let local = crate::time::timestamp(summary.at_ms).to_zoned_datetime(tokyo.clone());
     assert_eq!((local.hour(), local.minute()), (21, 30));
     // The photo loop's first day too: switched on now, it starts at Tokyo's midnight.
     let p = r.core.photos.clone();

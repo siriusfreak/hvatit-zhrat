@@ -114,7 +114,7 @@ pub fn run(dir: PathBuf, live: LiveArgs, full: bool) -> i32 {
         .run(move |cx: &mut App| {
             hz_ui::init(platform, cx);
             design::set_reduce_motion(true, cx);
-            let z = jiff::Zoned::now();
+            let z = jiff::ZonedDateTime::now();
             cx.set_global(hz_ui::platform::SimulatedChrome {
                 time: format!("{}:{:02}", z.hour(), z.minute()),
             });
@@ -154,7 +154,7 @@ fn prepare_library(food: &Path, lib: &Path, now: i64) -> io::Result<Vec<Planned>
     let tz = TimeZone::system();
     let midnight = Timestamp::from_millisecond(now)
         .map_err(io::Error::other)?
-        .to_zoned(tz.clone())
+        .to_zoned_datetime(tz.clone())
         .start_of_day()
         .map_err(io::Error::other)?
         .timestamp()
@@ -190,7 +190,7 @@ fn prepare_library(food: &Path, lib: &Path, now: i64) -> io::Result<Vec<Planned>
         .ok_or_else(|| io::Error::other(format!("no photo of {dish} in {}", food.display())))?;
         let at = Timestamp::from_millisecond(taken_ms)
             .map_err(io::Error::other)?
-            .to_zoned(tz.clone());
+            .to_zoned_datetime(tz.clone());
         let local = at.strftime("%Y:%m:%d %H:%M:%S").to_string();
         let offset = at.strftime("%:z").to_string();
         let jpeg = with_exif(&unique(&fs::read(&src)?, taken_ms)?, &local, &offset)?;
@@ -645,7 +645,7 @@ fn tell(line: &str) {
     let Some(path) = std::env::var_os("HZ_E2E_SHARED_NOTE") else {
         return;
     };
-    let z = jiff::Zoned::now();
+    let z = jiff::ZonedDateTime::now();
     if let Ok(mut f) = fs::OpenOptions::new().append(true).open(path) {
         let _ = writeln!(f, "- {:02}:{:02} desktop: {line}", z.hour(), z.minute());
     }
@@ -722,7 +722,7 @@ async fn whole(
                     "file": p.file,
                     "dish": p.dish,
                     "taken": Timestamp::from_millisecond(p.taken_ms)
-                        .map(|t| t.to_zoned(TimeZone::system()).strftime("%H:%M").to_string())
+                        .map(|t| t.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string())
                         .unwrap_or_default(),
                 }))
                 .collect::<Vec<_>>()
@@ -900,7 +900,7 @@ async fn whole(
         let at = |ms: i64| {
             Timestamp::from_millisecond(ms)
                 .ok()
-                .map(|t| t.to_zoned(TimeZone::system()))
+                .map(|t| t.to_zoned_datetime(TimeZone::system()))
                 .map(|z| hz_ui::fmt::Clock::hm(z.hour() as u16, z.minute() as u16))
         };
         let (b, pe, sy) = (

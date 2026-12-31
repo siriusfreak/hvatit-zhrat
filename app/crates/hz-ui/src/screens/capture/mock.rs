@@ -175,7 +175,7 @@ fn next_id() -> i64 {
 }
 
 fn now_clock() -> Clock {
-    let z = jiff::Zoned::now();
+    let z = jiff::ZonedDateTime::now();
     Clock::hm(z.hour() as u16, z.minute() as u16)
 }
 

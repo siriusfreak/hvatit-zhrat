@@ -131,7 +131,7 @@ impl LiveArgs {
 
 /// The simulated status bar shows the time of day (refreshed every minute).
 fn status_time() -> String {
-    let z = jiff::Zoned::now();
+    let z = jiff::ZonedDateTime::now();
     format!("{}:{:02}", z.hour(), z.minute())
 }
 

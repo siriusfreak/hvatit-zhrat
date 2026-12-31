@@ -454,7 +454,7 @@ func decrypted(data []byte) (out []byte, err error) {
 	// validation technicality would help nobody.
 	conf.ValidationMode = model.ValidationRelaxed
 	var buf bytes.Buffer
-	if err := api.Decrypt(bytes.NewReader(data), &buf, conf); err != nil {
+	if err := api.Decrypt(context.Background(), bytes.NewReader(data), &buf, conf); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "password") {
 			return nil, errNeedsPassword
 		}

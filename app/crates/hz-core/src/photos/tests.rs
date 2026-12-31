@@ -1294,7 +1294,7 @@ fn photos_by_hand_with_a_capture_time_join_the_draft_of_their_meal() {
     let at = |h: i8, m: i8| {
         jiff::civil::date(2026, 12, 26)
             .at(h, m, 0, 0)
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .unwrap()
             .timestamp()
             .as_millisecond()

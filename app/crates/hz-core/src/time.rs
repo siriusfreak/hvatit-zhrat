@@ -119,12 +119,12 @@ pub fn timestamp(ms: i64) -> Timestamp {
 
 /// The local calendar day of an instant.
 pub fn local_date(ms: i64, tz: &TimeZone) -> Date {
-    timestamp(ms).to_zoned(tz.clone()).date()
+    timestamp(ms).to_zoned_datetime(tz.clone()).date()
 }
 
 /// The instant of the start of a local day (DST-safe: the first instant of that date in `tz`).
 pub fn day_start_ms(d: Date, tz: &TimeZone) -> i64 {
-    d.to_zoned(tz.clone())
+    d.to_zoned_datetime(tz.clone())
         .map(|z| z.timestamp().as_millisecond())
         .unwrap_or(0)
 }

@@ -452,7 +452,7 @@ pub fn exif_taken_ms(path: &Path, tz: &TimeZone) -> Option<i64> {
             .ok()
             .map(|t| t.as_millisecond()),
         None => civil
-            .to_zoned(tz.clone())
+            .to_zoned_datetime(tz.clone())
             .ok()
             .map(|z| z.timestamp().as_millisecond()),
     }

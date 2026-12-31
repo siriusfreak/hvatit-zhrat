@@ -505,7 +505,7 @@ pub fn run_live(dir: PathBuf, mut live: LiveArgs) -> i32 {
         .run(move |cx: &mut App| {
             hz_ui::init(platform, cx);
             hz_ui::design::set_reduce_motion(true, cx);
-            let z = jiff::Zoned::now();
+            let z = jiff::ZonedDateTime::now();
             cx.set_global(hz_ui::platform::SimulatedChrome {
                 time: format!("{}:{:02}", z.hour(), z.minute()),
             });

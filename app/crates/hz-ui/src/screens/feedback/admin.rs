@@ -52,7 +52,7 @@ pub fn when_line(ms: i64, cx: &App) -> String {
     let tz = now.time_zone().clone();
     let z = jiff::Timestamp::from_millisecond(ms)
         .unwrap_or_default()
-        .to_zoned(tz);
+        .to_zoned_datetime(tz);
     let day = hz_core::format::day_label(z.date(), now.date());
     format!("{day}, {}", hz_core::format::clock(z.hour(), z.minute()))
 }

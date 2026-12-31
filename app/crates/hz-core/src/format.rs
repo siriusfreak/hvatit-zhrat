@@ -409,7 +409,7 @@ pub fn clock(hour: i8, minute: i8) -> String {
 
 /// Local time of an instant: «13:05».
 pub fn time(ts: Timestamp, tz: &TimeZone) -> String {
-    let z = ts.to_zoned(tz.clone());
+    let z = ts.to_zoned_datetime(tz.clone());
     clock(z.hour(), z.minute())
 }
 
