@@ -136,13 +136,14 @@ func (s *Store) UploadsByKeys(ctx context.Context, userID int64, keys []string) 
 	return out, rows.Err()
 }
 
-// PhotoKeyReferenced reports whether any row of anybody still names the object key: an upload, a meal,
-// a receipt, a draft or a meal's correction thread. Keys are opaque here (a merged account's rows keep the
+// PhotoKeyReferenced reports whether any row of anybody still names the object key: an upload, a report's
+// screenshot, a meal, a receipt, a draft or a meal's correction thread. Keys are opaque here (a merged account's rows keep the
 // old prefix), so nothing is assumed from the key itself.
 func (s *Store) PhotoKeyReferenced(ctx context.Context, key string) (bool, error) {
 	var used bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM uploads WHERE object_key = $1)
+		    OR EXISTS (SELECT 1 FROM feedback WHERE screenshot_key = $1)
 		    OR EXISTS (SELECT 1 FROM meal_entries WHERE jsonb_typeof(image_keys) = 'array' AND image_keys @> jsonb_build_array($1::text))
 		    OR EXISTS (SELECT 1 FROM receipts WHERE jsonb_typeof(image_keys) = 'array' AND image_keys @> jsonb_build_array($1::text))
 		    OR EXISTS (SELECT 1 FROM meal_drafts WHERE jsonb_typeof(image_keys) = 'array' AND image_keys @> jsonb_build_array($1::text))

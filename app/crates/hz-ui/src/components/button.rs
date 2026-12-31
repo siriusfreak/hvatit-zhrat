@@ -1,5 +1,5 @@
 //! Buttons (DESIGN.md §9.1): primary, secondary, tertiary, tint, water, danger outline and danger text, the
-//! icon button and the tab bar's «+» key; pressed, disabled and busy states. A destructive action never sits
+//! icon button and the tab bar's «+» key; all pills, flat (no shadow); pressed (a shade darker and about 96 %), disabled and busy states. A destructive action never sits
 //! next to a tint button, is the last item of its group and always carries the trash icon.
 
 use std::rc::Rc;
@@ -10,18 +10,19 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::{hit_pad, row, spinner};
+use super::{col, hit_pad, row, spinner};
 use crate::{
-    design::{BUTTON_L, BUTTON_M, BUTTON_S, Look, look, sh_btn},
+    design::{BUTTON_L, BUTTON_M, BUTTON_S, Look, look},
     icons::{Ic, icon_w},
-    marks,
+    keyboard::KeepsKeyboard as _,
+    marks, motion,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BtnKind {
     /// `accent` fill: the screen's main action.
     Primary,
-    /// `surface` with a 1,5 px `line_strong` edge: «Поправить», «Повторить», «Открыть».
+    /// `surface` with a 1,5 px `line` edge: «Поправить», «Повторить», «Открыть».
     Secondary,
     /// No fill, `ink2`: «Не еда», «Не сейчас».
     Tertiary,
@@ -29,6 +30,8 @@ pub enum BtnKind {
     Tint,
     /// `water_tint` / `water_ink`: «+250 мл».
     Water,
+    /// The same over the water itself: on `surface`.
+    OnWater,
     /// `bad_ink` outline with the trash icon.
     DangerOutline,
     /// `bad_ink` text with the trash icon.
@@ -37,31 +40,31 @@ pub enum BtnKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BtnSize {
-    /// 56 / radius 16 / 17 pt.
+    /// 56 tall, 17 pt.
     L,
-    /// 48 / 14 / 16 pt.
+    /// 48 / 16 pt.
     M,
-    /// 40 / 12 / 15 pt (44 tall inside cards: see [`Btn::height`]).
+    /// 40 / 15 pt (44 tall inside cards: see [`Btn::height`]).
     S,
-    /// The dock's full-width primary: 52 / 16 / 17 pt.
+    /// The dock's full-width primary: 52 / 17 pt.
     Dock,
 }
 
 impl BtnSize {
-    fn metrics(self) -> (f32, f32, crate::design::Role, f32, f32, f32) {
-        // (height, radius, role, padding x, icon size, gap)
+    fn metrics(self) -> (f32, crate::design::Role, f32, f32, f32) {
+        // (height, role, padding x, icon size, gap)
         match self {
-            BtnSize::L => (56., 16., BUTTON_L, 20., 20., 8.),
-            BtnSize::M => (48., 14., BUTTON_M, 20., 20., 8.),
-            BtnSize::S => (40., 12., BUTTON_S, 14., 18., 6.),
-            BtnSize::Dock => (52., 16., BUTTON_L, 20., 20., 8.),
+            BtnSize::L => (56., BUTTON_L, 20., 20., 8.),
+            BtnSize::M => (48., BUTTON_M, 20., 20., 8.),
+            BtnSize::S => (40., BUTTON_S, 16., 18., 6.),
+            BtnSize::Dock => (52., BUTTON_L, 20., 20., 8.),
         }
     }
 }
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// A button. `Btn::new("confirm", BtnKind::Primary, BtnSize::S).label("Подтвердить").icon(Ic::Check)`.
+/// A button. `Btn::new("confirm", BtnKind::Primary, BtnSize::S).label("Записать").icon(Ic::Check)`.
 #[derive(IntoElement)]
 pub struct Btn {
     id: ElementId,
@@ -74,6 +77,8 @@ pub struct Btn {
     pressed: bool,
     block: bool,
     grow: bool,
+    nowrap: bool,
+    shrink: bool,
     height: Option<f32>,
     pad_x: Option<f32>,
     color: Option<Hsla>,
@@ -95,6 +100,8 @@ impl Btn {
             pressed: false,
             block: false,
             grow: false,
+            nowrap: false,
+            shrink: false,
             height: None,
             pad_x: None,
             color: None,
@@ -120,18 +127,13 @@ impl Btn {
         self
     }
 
-    pub fn icon_stroke(mut self, ic: Ic, stroke: f32) -> Self {
-        self.icon = Some((ic, stroke));
-        self
-    }
-
     /// The label is replaced by a spinning `loader-circle`; the width stays.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
         self
     }
 
-    /// `subtle` + `ink_disabled`, no shadow, no clicks.
+    /// `subtle` + `ink_disabled`, no clicks.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -152,6 +154,19 @@ impl Btn {
     /// Takes the free space of its row.
     pub fn grow(mut self) -> Self {
         self.grow = true;
+        self
+    }
+
+    /// The label stays on one line and the button never gets narrower than it: in a row that wraps
+    /// (`flex_wrap`) such buttons move to the next line instead of stacking their label letter by letter.
+    pub fn nowrap(mut self) -> Self {
+        self.nowrap = true;
+        self
+    }
+
+    /// May get narrower than its label, which then wraps (the other side of a [`Btn::nowrap`] neighbour).
+    pub fn shrink(mut self) -> Self {
+        self.shrink = true;
         self
     }
 
@@ -195,8 +210,8 @@ fn colours(l: &Look, kind: BtnKind) -> (Option<Hsla>, Hsla, Hsla, Option<Hsla>) 
     let p = &l.p;
     match kind {
         BtnKind::Primary => (Some(p.accent), p.accent_pressed, p.accent_on, None),
-        BtnKind::Secondary => (Some(p.surface), p.subtle_strong, p.ink, Some(p.line_strong)),
-        BtnKind::Tertiary => (None, p.subtle_strong, p.ink2, None),
+        BtnKind::Secondary => (Some(p.surface), p.subtle, p.ink, Some(p.line)),
+        BtnKind::Tertiary => (None, p.subtle, p.ink2, None),
         BtnKind::Tint => (
             Some(p.accent_tint),
             p.accent_tint_strong,
@@ -204,15 +219,27 @@ fn colours(l: &Look, kind: BtnKind) -> (Option<Hsla>, Hsla, Hsla, Option<Hsla>) 
             None,
         ),
         BtnKind::Water => (Some(p.water_tint), p.subtle_strong, p.water_ink, None),
+        BtnKind::OnWater => (Some(p.surface), p.subtle, p.water_ink, None),
         BtnKind::DangerOutline => (None, p.bad_tint, p.bad_ink, Some(p.bad_ink)),
         BtnKind::DangerText => (None, p.bad_tint, p.bad_ink, None),
     }
 }
 
 impl RenderOnce for Btn {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let l = look(cx);
-        let (h0, radius, role, pad0, icon_size, gap) = self.size.metrics();
+        // A finger's tap comes as down and up in one go, with no frame between them: the press plays after it.
+        let tapped =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "tapped")), cx, |_, _| {
+                None::<std::time::Instant>
+            });
+        let down = tapped
+            .read(cx)
+            .is_some_and(|t| t.elapsed() < crate::design::PRESS);
+        if down {
+            motion::ask_frame(window);
+        }
+        let (h0, role, pad0, icon_size, gap) = self.size.metrics();
         let h = self.height.unwrap_or(h0);
         let pad = self.pad_x.unwrap_or(match self.kind {
             BtnKind::Tertiary | BtnKind::DangerText => 12.,
@@ -240,8 +267,10 @@ impl RenderOnce for Btn {
         } else {
             0.
         };
+        let nowrap = self.nowrap;
+        let bleed = if nowrap { 0. } else { bleed };
         let content = row()
-            .min_w_0()
+            .when(!nowrap, |d| d.min_w_0())
             .mx(px(-bleed))
             .gap(px(gap))
             .justify_center()
@@ -250,10 +279,22 @@ impl RenderOnce for Btn {
                 d.child(div().flex_none().child(icon_w(ic, icon_size, w, fg)))
             })
             .when_some(self.label.clone(), |d, s| {
-                d.child(div().min_w_0().text_center().child(s))
+                d.child(
+                    div()
+                        .text_center()
+                        .when(nowrap, |d| d.whitespace_nowrap())
+                        .when(!nowrap, |d| d.min_w_0())
+                        .child(s),
+                )
             });
         let v_pad = hit_pad(h);
         let id = self.id.clone();
+        // The board's edge is an inset shadow that takes no space; a gpui border does.
+        let pad_in = if edge.is_some() && !disabled {
+            pad - 1.5
+        } else {
+            pad
+        };
         let visual = l
             .role(row(), role)
             .id(ElementId::from((id.clone(), "visual")))
@@ -261,21 +302,22 @@ impl RenderOnce for Btn {
             .justify_center()
             .min_h(px(h))
             .py(px(6.))
-            // The board's edge is an inset shadow that takes no space; a gpui border does.
-            .px(px(if edge.is_some() && !disabled {
-                pad - 1.5
-            } else {
-                pad
-            }))
-            .rounded(px(radius))
+            .flex_none()
+            .px(px(pad_in))
+            .rounded(px(h / 2.))
             .text_color(fg)
             .when(disabled, |d| d.bg(l.p.subtle))
             .when(!disabled, |d| {
                 d.when_some(fill, |d, f| d.bg(f))
                     .when(self.pressed, |d| d.bg(pressed))
                     .when_some(edge, |d, e| d.border(px(1.5)).border_color(e))
-                    .when(self.kind == BtnKind::Primary, |d| d.shadow(sh_btn(&l.p)))
-                    .when(!self.busy, |d| d.active(move |s| s.bg(pressed)))
+                    .when(!self.busy, |mut d| {
+                        if down {
+                            let s = std::mem::take(d.style());
+                            *d.style() = motion::pressed(s.bg(pressed), h, pad_in);
+                        }
+                        d.active(move |s| motion::pressed(s.bg(pressed), h, pad_in))
+                    })
             })
             .child(content)
             .when(self.busy, |d| {
@@ -296,21 +338,33 @@ impl RenderOnce for Btn {
             });
         let a11y = self.a11y.or(self.label).unwrap_or_default();
         let on_click = self.on_click;
-        div()
+        // A column stretches the visual to its width: a pressed one gives some of it to its margins.
+        col()
             .id(self.id)
+            .keeps_keyboard()
             .relative()
             .flex_grow_0()
             .flex_shrink_1()
             .when(self.block, |d| d.w_full())
-            .when(self.grow, |d| d.flex_1().min_w_0())
+            .when(self.shrink, |d| d.min_w_0())
+            .when(self.grow && !nowrap, |d| d.flex_1().min_w_0())
+            // Basis = the label's width, never shrinking: a wrapping row moves the button down instead.
+            .when(nowrap, |d| d.flex_shrink_0().max_w_full())
+            .when(self.grow && nowrap, |d| d.flex_grow(1.))
             .py(px(v_pad))
             .my(px(-v_pad))
             .role(Role::Button)
             .aria_label(a11y)
-            .child(visual.when(self.block || self.grow, |d| d.w_full()))
+            .child(visual)
             .when(!disabled && !self.busy, |d| {
                 d.cursor_pointer().when_some(on_click, |d, f| {
-                    d.on_click(move |ev, window, cx| f(ev, window, cx))
+                    d.on_click(move |ev, window, cx| {
+                        tapped.update(cx, |t, cx| {
+                            *t = Some(std::time::Instant::now());
+                            cx.notify();
+                        });
+                        f(ev, window, cx)
+                    })
                 })
             })
             .when_some(self.mark, |d, m| d.child(marks::mark(m)))
@@ -329,6 +383,7 @@ pub fn icon_button(
     let p = l.p;
     div()
         .id(id)
+        .keeps_keyboard()
         .size(px(44.))
         .flex_none()
         .rounded(px(22.))
@@ -344,7 +399,7 @@ pub fn icon_button(
         .on_click(on_click)
 }
 
-/// The flat «+» key of the tab bar: 56 × 40, radius 14, `accent`, `plus` 24 stroke 2,4.
+/// The «+» key inside the tab bar: a 58 × 46 pill, `accent`, `plus` 24 stroke 2,4.
 pub fn add_key(
     l: &Look,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -353,18 +408,17 @@ pub fn add_key(
     div()
         .id("tab-add")
         .relative()
-        .w(px(56.))
-        .h(px(40.))
-        .rounded(px(14.))
+        .w(px(58.))
+        .h(px(46.))
+        .rounded(px(23.))
         .bg(p.accent)
-        .shadow(sh_btn(&p))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .active(move |s| s.bg(p.accent_pressed))
+        .active(move |s| s.bg(p.accent_pressed).m(px(1.)).w(px(56.)).h(px(44.)))
         .role(Role::Button)
-        .aria_label("Добавить")
+        .aria_label(t!("Добавить", "Add"))
         .child(icon_w(Ic::Plus, 24., 2.4, p.accent_on))
         .child(marks::mark("tab-add"))
         .on_click(on_click)

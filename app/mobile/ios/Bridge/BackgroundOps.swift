@@ -93,11 +93,11 @@ enum BackgroundOps {
         switch BGTaskScheduler.Error.Code(rawValue: ns.code) {
         case .unavailable:
             // The Simulator, Background App Refresh switched off, or Low Power Mode.
-            return BridgeError.unavailable("Фоновое обновление недоступно (выключено в настройках или это симулятор)")
+            return BridgeError.unavailable(L10n.tr("Фоновое обновление недоступно (выключено в настройках или это симулятор)", "Background refresh is unavailable (off in Settings, or this is a simulator)"))
         case .tooManyPendingTaskRequests:
-            return BridgeError.internal("Слишком много фоновых задач в очереди")
+            return BridgeError.internal(L10n.tr("Слишком много фоновых задач в очереди", "Too many background tasks in the queue"))
         case .notPermitted:
-            return BridgeError.internal("Идентификатор фоновой задачи не разрешён в Info.plist")
+            return BridgeError.internal(L10n.tr("Идентификатор фоновой задачи не разрешён в Info.plist", "The background task identifier isn't allowed in Info.plist"))
         default:
             return error
         }

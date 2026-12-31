@@ -149,29 +149,42 @@ pub fn kind_icon(kind: &str) -> Ic {
     }
 }
 
+/// The credit word of `kind` in the current language: «прогулка» / «walk».
 pub fn credit_word(kind: &str) -> (&'static str, Gender) {
-    match kind {
-        "walk" | "walk_fast" => ("прогулка", Gender::Feminine),
-        "run" => ("пробежка", Gender::Feminine),
-        "bike" => ("велосипед", Gender::Masculine),
-        "swim" => ("плавание", Gender::Neuter),
-        "stairs" => ("лестница", Gender::Feminine),
-        "elliptical" => ("эллипс", Gender::Masculine),
-        _ => ("тренировка", Gender::Feminine),
-    }
+    credit_word_in(crate::i18n::current(), kind)
+}
+
+/// The credit word of `kind` in `l` (the gender is the Russian word's; English has none).
+pub fn credit_word_in(l: crate::i18n::Locale, kind: &str) -> (&'static str, Gender) {
+    let (ru, en, g) = match kind {
+        "walk" | "walk_fast" => ("прогулка", "walk", Gender::Feminine),
+        "run" => ("пробежка", "run", Gender::Feminine),
+        "bike" => ("велосипед", "bike ride", Gender::Masculine),
+        "swim" => ("плавание", "swim", Gender::Neuter),
+        "stairs" => ("лестница", "stairs", Gender::Feminine),
+        "elliptical" => ("эллипс", "elliptical", Gender::Masculine),
+        _ => ("тренировка", "workout", Gender::Feminine),
+    };
+    (l.pick(ru, en), g)
 }
 
 /// The activity kinds of the bot (`ListActivityKinds`), named as the chips of S28 name them.
 pub fn activity_kinds() -> Vec<ActivityKind> {
     vec![
-        ActivityKind::new("walk", "Ходьба", 3.5, 5., false),
-        ActivityKind::new("walk_fast", "Быстрая ходьба", 5., 6.5, false),
-        ActivityKind::new("run", "Бег", 9., 9., false),
-        ActivityKind::new("bike", "Велосипед", 6.8, 18., false),
-        ActivityKind::new("swim", "Плавание", 7., 2., false),
-        ActivityKind::new("stairs", "Лестница", 9., 0., true),
-        ActivityKind::new("elliptical", "Эллипс", 5., 0., false),
-        ActivityKind::new("strength", "Силовая", 5., 0., false),
+        ActivityKind::new("walk", t!("Ходьба", "Walking"), 3.5, 5., false),
+        ActivityKind::new(
+            "walk_fast",
+            t!("Быстрая ходьба", "Brisk walking"),
+            5.,
+            6.5,
+            false,
+        ),
+        ActivityKind::new("run", t!("Бег", "Running"), 9., 9., false),
+        ActivityKind::new("bike", t!("Велосипед", "Cycling"), 6.8, 18., false),
+        ActivityKind::new("swim", t!("Плавание", "Swimming"), 7., 2., false),
+        ActivityKind::new("stairs", t!("Лестница", "Stairs"), 9., 0., true),
+        ActivityKind::new("elliptical", t!("Эллипс", "Elliptical"), 5., 0., false),
+        ActivityKind::new("strength", t!("Силовая", "Strength"), 5., 0., false),
     ]
 }
 
@@ -183,11 +196,12 @@ pub fn round1(x: f64) -> f64 {
 
 /// Distance as the bank rows print it: one decimal under 10 km, whole kilometres from 10 (data.py `km`).
 pub fn km_label(km: f64) -> String {
-    if km < 10. {
-        format!("{}{NBSP}км", fmt::decimal(round1(km), 1))
+    let n = if km < 10. {
+        fmt::decimal(round1(km), 1)
     } else {
-        format!("{}{NBSP}км", fmt::int(km.round() as i64))
-    }
+        fmt::int(km.round() as i64)
+    };
+    format!("{n}{NBSP}{}", fmt::units::km())
 }
 
 /// «2 ч 50 мин», «53 мин».
@@ -195,9 +209,12 @@ pub fn duration(minutes: u32) -> String {
     hz_core::format::duration_min(minutes as i64)
 }
 
-/// «20 этажей».
+/// «этаж» / «floor».
+pub const FLOORS: fmt::Forms = fmt::forms(["этаж", "этажа", "этажей"], ["floor", "floors"]);
+
+/// «20 этажей» / «20 floors».
 pub fn floors_label(n: u32) -> String {
-    fmt::count(n as i64, fmt::forms("этаж", "этажа", "этажей"))
+    fmt::count(n as i64, FLOORS)
 }
 
 /// One day the bank touches (`BankDay`).
@@ -233,14 +250,17 @@ impl BankDay {
             fmt::capitalize(fmt::weekday_full(self.date.weekday())),
             fmt::date_long(self.date, today.year())
         );
-        let mut s = format!("{day}: норма {}", fmt::int(self.effective()));
+        let norm = fmt::int(self.effective());
+        let mut s = tf!("{day}: норма {norm}", "{day}: target {norm}");
         if self.carried < 0 {
-            s.push_str(&format!(", банк минус {}", fmt::int(-self.carried)));
+            let v = fmt::int(-self.carried);
+            s.push_str(&tf!(", банк минус {v}", ", bank minus {v}"));
         } else if self.carried > 0 {
-            s.push_str(&format!(", банк плюс {}", fmt::int(self.carried)));
+            let v = fmt::int(self.carried);
+            s.push_str(&tf!(", банк плюс {v}", ", bank plus {v}"));
         }
         for (t, k) in &self.credits {
-            let verb = Gender::of(t).past("вернул");
+            let verb = Gender::gave_back(t);
             s.push_str(&format!(", {t} {verb} {}", fmt::int(*k)));
         }
         s
@@ -268,12 +288,15 @@ impl SpreadOption {
         )
     }
 
-    /// «Разложить на 5 дней · −106 в день».
+    /// «Разложить на 5 дней · −106 в день» / «Spread over 5 days · −106 a day».
     pub fn action(&self) -> String {
-        format!(
-            "Разложить на {} · {} в день",
+        let (days, per) = (
             fmt::count(self.days as i64, fmt::words::DAYS),
-            fmt::signed(self.per_day)
+            fmt::signed(self.per_day),
+        );
+        tf!(
+            "Разложить на {days} · {per} в день",
+            "Spread over {days} · {per} a day"
         )
     }
 }
@@ -318,9 +341,10 @@ impl Credit {
         if self.km > 0. {
             parts.push(km_label(self.km));
         }
+        let at = self.at.list();
         parts.push(match self.source {
-            CreditSource::Health => format!("из Здоровья, {}", self.at.list()),
-            CreditSource::Manual => format!("вручную, {}", self.at.list()),
+            CreditSource::Health => tf!("из Здоровья, {at}", "from Health, {at}"),
+            CreditSource::Manual => tf!("вручную, {at}", "added by hand, {at}"),
         });
         parts.join(" · ")
     }
@@ -432,8 +456,9 @@ impl Bank {
             })
             .collect();
         // The per-day figure the option showed (`EvenSharePreview`: round(total / n)).
-        self.story = Some(format!(
+        self.story = Some(tf!(
             "Разложили поровну на {}: по {} в день.",
+            "Spread evenly over {}: {} a day.",
             fmt::count(n, fmt::words::DAYS),
             fmt::signed((total as f64 / n as f64).round() as i64)
         ));
@@ -509,36 +534,42 @@ pub fn carry_story(
     credits: &[Credit],
 ) -> String {
     let span = fmt::count(days as i64, fmt::words::DAYS);
+    let (amount, per) = (fmt::int(amount), fmt::int(per_day));
+    let minus = fmt::MINUS;
     let mut s = if deficit {
-        format!(
-            "Вчера недобор {} — добавили на {span} по +{}",
-            fmt::int(amount),
-            fmt::int(per_day)
+        tf!(
+            "Вчера недобор {amount} — добавили на {span} по +{per}",
+            "Yesterday you were {amount} under — added +{per} a day for {span}"
         )
     } else {
-        format!(
-            "Вчера перебор {} — бывает. Разложили на {span} по {}{}",
-            fmt::int(amount),
-            fmt::MINUS,
-            fmt::int(per_day)
+        tf!(
+            "Вчера перебор {amount} — бывает. Разложили на {span} по {minus}{per}",
+            "Yesterday you went {amount} over — it happens. Spread over {span} at {minus}{per} a day"
         )
     };
     let repaid: i64 = credits.iter().map(|c| c.repaid).sum();
     if repaid > 0 {
-        let (word, gender, health) = match credits {
-            [one] => {
-                let (w, g) = credit_word(&one.kind);
-                (w, g, one.source == CreditSource::Health)
-            }
+        let (word, health) = match credits {
+            [one] => (credit_word(&one.kind).0, one.source == CreditSource::Health),
             many => (
-                "движение",
-                Gender::Neuter,
+                t!("движение", "activity"),
                 many.iter().all(|c| c.source == CreditSource::Health),
             ),
         };
-        let verb = gender.past("вернул");
-        let from = if health { " из Здоровья" } else { "" };
-        s.push_str(&format!(", {word}{from} уже {verb} {}", fmt::int(repaid)));
+        let repaid = fmt::int(repaid);
+        s.push_str(&match (crate::i18n::current(), health) {
+            (crate::i18n::Locale::Ru, _) => {
+                let verb = Gender::gave_back(word);
+                let from = if health { " из Здоровья" } else { "" };
+                format!(", {word}{from} уже {verb} {repaid}")
+            }
+            (crate::i18n::Locale::En, true) => {
+                format!(", and a {word} from Health already gave back {repaid}")
+            }
+            (crate::i18n::Locale::En, false) => {
+                format!(", and a {word} already gave back {repaid}")
+            }
+        });
     }
     s.push('.');
     s
@@ -546,26 +577,29 @@ pub fn carry_story(
 
 /// The answer to a logged workout in the bot's words (`views.ActivityMessage`, without the emoji).
 pub fn activity_message(earned: i64, repaid: i64, debt_before: i64) -> String {
+    let earned_kcal = fmt::kcal(earned as f64);
     if debt_before <= 0 {
-        return format!(
-            "Записал {} движения. Долга нет, так что норма не меняется, но в расчёт веса это войдёт.",
-            fmt::kcal(earned as f64)
+        return tf!(
+            "Записал {earned_kcal} движения. Долга нет, так что норма не меняется, но в расчёт веса это войдёт.",
+            "Logged {earned_kcal} of activity. No debt, so the target stays the same, but it counts toward your weight estimate."
         );
     }
     let left = debt_before - repaid;
     // DESIGN.md §10 S28: «−330 долга. Осталось долга 198 ккал.» (the bot's message has the unit twice).
-    let mut msg = format!("{}{} долга.", fmt::MINUS, fmt::int(repaid));
+    let (minus, repaid_n) = (fmt::MINUS, fmt::int(repaid));
+    let mut msg = tf!("{minus}{repaid_n} долга.", "{minus}{repaid_n} of debt.");
     if repaid < earned {
-        msg.push_str(&format!(
-            " Насчитал {}, но долга оставалось только {} — остальное в норму не добавляю, в расчёт веса оно войдёт.",
-            fmt::kcal(earned as f64),
-            fmt::kcal(repaid as f64)
+        let repaid_kcal = fmt::kcal(repaid as f64);
+        msg.push_str(&tf!(
+            " Насчитал {earned_kcal}, но долга оставалось только {repaid_kcal} — остальное в норму не добавляю, в расчёт веса оно войдёт.",
+            " Counted {earned_kcal}, but only {repaid_kcal} of debt was left — the rest doesn't go into the target, it counts toward your weight estimate."
         ));
     }
     if left > 0 {
-        msg.push_str(&format!(" Осталось долга {}.", fmt::kcal(left as f64)));
+        let left = fmt::kcal(left as f64);
+        msg.push_str(&tf!(" Осталось долга {left}.", " {left} of debt left."));
     } else {
-        msg.push_str(" Долг закрыт.");
+        msg.push_str(t!(" Долг закрыт.", " Debt cleared."));
     }
     msg
 }
@@ -716,5 +750,53 @@ mod tests {
             "Вчера перебор 600 — бывает. Разложили на 3\u{00A0}дня по \u{2212}200, прогулка из Здоровья уже вернула 72."
         );
         assert_eq!(walk.sub(), "2,1\u{00A0}км · из Здоровья, 10:05");
+    }
+
+    #[test]
+    fn the_bank_reads_in_english() {
+        use crate::i18n::{Locale, with_locale};
+        with_locale(Locale::En, || {
+            let today = date(2026, 12, 26);
+            let b = mock_bank();
+            assert_eq!(
+                b.default_spread().unwrap().action(),
+                "Spread over 5\u{00A0}days · \u{2212}106 a day"
+            );
+            assert_eq!(
+                b.days[1].a11y(today),
+                "Sunday, December\u{00A0}27: target 1,900, bank minus 200"
+            );
+            assert_eq!(kind("run").name, "Running");
+            assert_eq!(km_label(7.94), "7.9\u{00A0}km");
+            assert_eq!(floors_label(1), "1\u{00A0}floor");
+            assert_eq!(
+                activity_message(330, 330, 528),
+                "\u{2212}330 of debt. 198\u{00A0}kcal of debt left."
+            );
+            assert_eq!(
+                activity_message(90, 0, 0),
+                "Logged 90\u{00A0}kcal of activity. No debt, so the target stays the same, but it counts toward your weight estimate."
+            );
+            let walk = Credit {
+                id: 1,
+                kind: "walk".into(),
+                title: "Walk 25\u{00A0}min".into(),
+                km: 2.1,
+                repaid: 72,
+                source: CreditSource::Health,
+                external_id: None,
+                at: Clock::hm(10, 5),
+            };
+            assert_eq!(
+                carry_story(600, false, 3, 200, std::slice::from_ref(&walk)),
+                "Yesterday you went 600 over — it happens. Spread over 3\u{00A0}days at \u{2212}200 a day, and a walk from Health already gave back 72."
+            );
+            assert_eq!(
+                carry_story(300, true, 2, 150, &[]),
+                "Yesterday you were 300 under — added +150 a day for 2\u{00A0}days."
+            );
+            assert_eq!(walk.sub(), "2.1\u{00A0}km · from Health, 10:05");
+            assert_eq!(credit_word("bike").0, "bike ride");
+        });
     }
 }

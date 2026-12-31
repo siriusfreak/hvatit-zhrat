@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Confidence is how sure the agent is about a meal estimate.
 type Confidence string
@@ -10,6 +13,24 @@ const (
 	ConfidenceMedium Confidence = "medium"
 	ConfidenceLow    Confidence = "low"
 )
+
+// Confidences lists the values in the order the model is offered them.
+var Confidences = []Confidence{ConfidenceHigh, ConfidenceMedium, ConfidenceLow}
+
+// ParseConfidence reads a confidence as a model writes it: any case, stray
+// spaces, the Russian words of the scale. Anything else is "" (unknown), so
+// the caller decides the default instead of storing a value nobody maps.
+func ParseConfidence(s string) Confidence {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "high", "высокая", "уверенно":
+		return ConfidenceHigh
+	case "medium", "med", "средняя", "примерно":
+		return ConfidenceMedium
+	case "low", "низкая", "наугад":
+		return ConfidenceLow
+	}
+	return ""
+}
 
 // Source describes how a meal entry was produced.
 type Source string
@@ -40,6 +61,9 @@ type MealItem struct {
 	CarbsG   float64    `json:"carbs_g"`
 	FiberG   float64    `json:"fiber_g"` // dietary fibre; 0 for older rows
 	Source   ItemSource `json:"source"`
+	// Key is the item's stable id inside a draft's proposal ("i1", "i2", …; EnsureItemKeys, ADR-0004): patches
+	// name items by it. It rides along into a saved meal's items JSON, where nothing reads it.
+	Key string `json:"key,omitempty"`
 }
 
 // MealEntry is one logged meal — what the user ate at a given moment.
@@ -69,6 +93,24 @@ type MealEntry struct {
 	// store/postgres/schema_app.go). Zero when the query did not select them.
 	ChangeSeq int64
 	UpdatedAt time.Time
+	// NextKey (a draft's proposal only, ADR-0004) is the number of the next new item key: ApplyPatch keeps it
+	// past every key the proposal ever had, so the key of a removed item is never given to a new one (a stored
+	// chip patch naming it must not hit the newcomer). 0 = one past the largest key there is.
+	NextKey int `json:",omitempty"`
+	// Water (a draft's proposal only, ADR-0005) is where WaterML came from when it is from one of the person's
+	// containers, or when water is all the draft is; WaterML stays the amount (always equal). nil = a meal's
+	// tea or soup the old way.
+	Water *MealWater `json:",omitempty"`
+}
+
+// MealWater is the water of a proposal from one of the person's containers (ADR-0005).
+type MealWater struct {
+	ContainerID int64   `json:"container_id,omitempty"` // 0 = water without a known container
+	Name        string  `json:"name,omitempty"`         // the container's name when proposed (the view shows the current one)
+	Fraction    float64 `json:"fraction,omitempty"`     // 1 = full, 0.5 = half; 0 = the ml were given directly
+	// WaterOnly: nothing eaten. The proposal is one zero-kcal item «Вода · <name>» of WaterML grams, and
+	// confirming it writes only a water entry.
+	WaterOnly bool `json:"water_only,omitempty"`
 }
 
 // SumTotals fills the Total* fields from Items. Use when the agent only gives

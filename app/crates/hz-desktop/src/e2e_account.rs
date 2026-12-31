@@ -138,7 +138,12 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
             let t = r.read(cx, toast);
             r.check(
                 "toast «Готово: 412 приёмов здесь»",
-                opened && t.as_deref() == Some("Готово: 412\u{00A0}приёмов здесь"),
+                opened
+                    && t.as_deref()
+                        == Some(hz_core::t!(
+                            "Готово: 412\u{00A0}приёмов здесь",
+                            "Done: 412\u{00A0}meals moved over"
+                        )),
                 format!("{t:?}"),
             );
         }
@@ -277,7 +282,7 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
             let t = r.read(cx, toast);
             r.check(
                 "toast «Аккаунт удалён»",
-                out && t.as_deref() == Some("Аккаунт удалён"),
+                out && t.as_deref() == Some(hz_core::t!("Аккаунт удалён", "Account deleted")),
                 format!("{t:?}"),
             );
         }
@@ -314,7 +319,9 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
                 let t = r.read(cx, toast);
                 r.check(
                     "S35: Лена approved at once, with an undo",
-                    n == 1 && t.as_deref() == Some("Лена: доступ открыт"),
+                    n == 1
+                        && t.as_deref()
+                            == Some(hz_core::t!("Лена: доступ открыт", "Lena: access granted")),
                     format!("{n} waiting, {t:?}"),
                 );
                 if r.click("toast-action", cx).await {
@@ -333,7 +340,10 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
                     let sent = r
                         .wait("the announcement is sent", 5, cx, |env, cx| {
                             toast(env, cx).as_deref()
-                                == Some("Отправил: 14 в приложении, 8 в Telegram")
+                                == Some(hz_core::t!(
+                                    "Отправил: 14 в приложении, 8 в Telegram",
+                                    "Sent: 14 in the app, 8 in Telegram"
+                                ))
                         })
                         .await;
                     let back = r.read(cx, |env, cx| route(env, cx) == Route::AdminUsers);
@@ -344,8 +354,8 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
                     );
                 }
             }
-            // Both requests approved one after the other: the second toast waits for the first, and its undo
-            // still works once it shows.
+            // Both requests approved one after the other: the second toast takes the place of the first, each
+            // keeps its own window, and the second can be undone after the first went out.
             let sent = |env: &Env, cx: &App, id: i64| {
                 env.stores
                     .account
@@ -355,19 +365,22 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
                     .and_then(|a| a.users.iter().find(|u| u.id == id))
                     .map(|u| u.access)
             };
-            if r.click("admin-users-approve-901", cx).await
-                && r.click("admin-users-approve--902", cx).await
-            {
-                let first = r.read(cx, toast);
-                let second = r
-                    .wait("the second undo toast", 9, cx, |env, cx| {
-                        toast(env, cx).as_deref() == Some("Дима: доступ открыт")
-                    })
-                    .await;
+            let mut both = r.click("admin-users-approve-901", cx).await;
+            let first = r.read(cx, toast);
+            r.pause(2500, cx).await;
+            both = both && r.click("admin-users-approve--902", cx).await;
+            if both {
+                r.wait("the first window ends", 9, cx, move |env, cx| {
+                    sent(env, cx, 901) == Some(Access::Approved)
+                })
+                .await;
                 let lena = r.read(cx, |env, cx| sent(env, cx, 901));
+                let second = r.read(cx, toast).as_deref()
+                    == Some(hz_core::t!("Дима: доступ открыт", "Dima: access granted"));
                 r.check(
-                    "two approvals: one toast at a time, Лена sent when hers ended",
-                    first.as_deref() == Some("Лена: доступ открыт")
+                    "two approvals: a toast each, Лена sent when her window ended while Дима still waits",
+                    first.as_deref()
+                        == Some(hz_core::t!("Лена: доступ открыт", "Lena: access granted"))
                         && second
                         && lena == Some(Access::Approved),
                     format!("{first:?}, Лена {lena:?}"),
@@ -392,7 +405,8 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
                 let t = r.read(cx, toast);
                 r.check(
                     "leaving S35 sends the held approval and takes its toast away",
-                    held.as_deref() == Some("Дима: доступ открыт")
+                    held.as_deref()
+                        == Some(hz_core::t!("Дима: доступ открыт", "Dima: access granted"))
                         && dima == Some(Access::Approved)
                         && t.is_none(),
                     format!("{held:?} → Дима {dima:?}, toast {t:?}"),

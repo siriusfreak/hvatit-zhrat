@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The mark of the design (a plate with a bite: the rim is what was eaten, the bite is what the bank took),
-     from design/dir-a/icon.svg scaled into the 66 dp safe zone of an adaptive icon. The bites are painted in the
+     the plate of icon/splash-mark.svg scaled into the 66 dp safe zone of an adaptive icon. The bites are painted in the
      background colour, so this layer needs the solid @color/ic_launcher_background behind it. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -12,35 +12,40 @@
     <path android:pathData="M24,54a30,30 0 1,0 60,0a30,30 0 1,0 -60,0z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear" android:startX="24" android:startY="24" android:endX="84" android:endY="84">
-                <item android:offset="0" android:color="#FFFFFCF7" />
-                <item android:offset="1" android:color="#FFEFE2CF" />
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFEEF3F8" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- rim track -->
+    <!-- the cobalt rim -->
+    <path
+        android:pathData="M24.4,54a29.6,29.6 0 1,0 59.2,0a29.6,29.6 0 1,0 -59.2,0z"
+        android:strokeWidth="0.8"
+        android:strokeColor="#FF223E94" />
+    <!-- track -->
     <path
         android:pathData="M28.03,54a25.97,25.97 0 1,0 51.94,0a25.97,25.97 0 1,0 -51.94,0z"
         android:strokeWidth="3.55"
-        android:strokeColor="#FFDCE8CF" />
+        android:strokeColor="#FFD9E2EB" />
     <!-- eaten: the herb arc -->
     <path
         android:pathData="M78.08,44.27A25.97,25.97 0 1,1 50.39,28.28"
         android:strokeWidth="3.55"
-        android:strokeColor="#FF3A7A3A"
+        android:strokeColor="#FF298C61"
         android:strokeLineCap="round" />
     <!-- the bite -->
     <path
-        android:fillColor="#FFC13D1C"
+        android:fillColor="#FFD9381E"
         android:pathData="M63.79,24.97a5,5 0 1,0 10,0a5,5 0 1,0 -10,0zM67.93,29.9a6.29,6.29 0 1,0 12.58,0a6.29,6.29 0 1,0 -12.58,0zM75.07,34.94a5.16,5.16 0 1,0 10.32,0a5.16,5.16 0 1,0 -10.32,0z" />
     <!-- well -->
     <path
         android:pathData="M32.55,54a21.45,21.45 0 1,0 42.9,0a21.45,21.45 0 1,0 -42.9,0z"
         android:strokeWidth="0.4"
-        android:strokeColor="#FFE0CFB7">
+        android:strokeColor="#59223E94">
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear" android:startX="75.45" android:startY="75.45" android:endX="32.55" android:endY="32.55">
-                <item android:offset="0" android:color="#FFFFFCF7" />
-                <item android:offset="1" android:color="#FFF1E5D4" />
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFF1F5F9" />
             </gradient>
         </aapt:attr>
     </path>

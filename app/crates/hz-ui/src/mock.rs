@@ -26,7 +26,10 @@ use crate::{
 };
 
 pub const TODAY: Date = date(2026, 12, 26);
-pub const NAME: &str = "Саша";
+/// The mock person: «Саша» / «Sasha».
+pub fn name() -> &'static str {
+    t!("Саша", "Sasha")
+}
 
 // The bot's formulas (data.py).
 pub const NORM: i64 = 2100;
@@ -40,26 +43,118 @@ pub const CUT: i64 = 200;
 pub const WALK_CREDIT: i64 = 72;
 pub const TARGET: i64 = NORM - CUT + WALK_CREDIT; // 1 972
 
-/// (name, grams, kcal, protein, fat, carbs, fiber)
-type Row = (&'static str, f64, i64, f64, f64, f64, f64);
+/// ((name in Russian, in English), grams, kcal, protein, fat, carbs, fiber): the gallery shows Russian food in
+/// Russian and English food in English.
+type Row = ((&'static str, &'static str), f64, i64, f64, f64, f64, f64);
 
 const BREAKFAST: [Row; 3] = [
-    ("Сырники", 180., 364, 25., 17., 28., 1.),
-    ("Сметана 15\u{00A0}%", 30., 48, 1., 4.5, 1., 0.),
-    ("Малина", 40., 18, 0.5, 0.3, 2., 1.5),
+    (("Сырники", "Syrniki"), 180., 364, 25., 17., 28., 1.),
+    (
+        ("Сметана 15\u{00A0}%", "Sour cream 15%"),
+        30.,
+        48,
+        1.,
+        4.5,
+        1.,
+        0.,
+    ),
+    (("Малина", "Raspberries"), 40., 18, 0.5, 0.3, 2., 1.5),
 ];
-const COFFEE: [Row; 1] = [("Капучино", 300., 120, 6., 6., 10., 0.)];
+const COFFEE: [Row; 1] = [(("Капучино", "Cappuccino"), 300., 120, 6., 6., 10., 0.)];
 const LUNCH: [Row; 5] = [
-    ("Борщ с говядиной", 350., 245, 14., 11., 22., 4.),
-    ("Сметана 15\u{00A0}%", 30., 48, 1., 4.5, 1., 0.),
-    ("Хлеб бородинский", 60., 125, 4., 1., 24., 3.5),
-    ("Индейка запечённая", 50., 72, 13., 2., 0., 0.),
-    ("Огурцы и помидоры", 140., 27, 1., 0., 5., 2.),
+    (
+        ("Борщ с говядиной", "Beef borscht"),
+        350.,
+        245,
+        14.,
+        11.,
+        22.,
+        4.,
+    ),
+    (
+        ("Сметана 15\u{00A0}%", "Sour cream 15%"),
+        30.,
+        48,
+        1.,
+        4.5,
+        1.,
+        0.,
+    ),
+    (
+        ("Хлеб бородинский", "Borodinsky rye bread"),
+        60.,
+        125,
+        4.,
+        1.,
+        24.,
+        3.5,
+    ),
+    (
+        ("Индейка запечённая", "Roast turkey"),
+        50.,
+        72,
+        13.,
+        2.,
+        0.,
+        0.,
+    ),
+    (
+        ("Огурцы и помидоры", "Cucumbers and tomatoes"),
+        140.,
+        27,
+        1.,
+        0.,
+        5.,
+        2.,
+    ),
 ];
-const HERRING: Row = ("Сельдь слабосолёная", 50., 108, 9.5, 7.5, 0., 0.);
+const HERRING: Row = (
+    ("Сельдь слабосолёная", "Lightly salted herring"),
+    50.,
+    108,
+    9.5,
+    7.5,
+    0.,
+    0.,
+);
 
 fn items(rows: &[Row]) -> Vec<Item> {
-    rows.iter().map(|r| Item::new(r.0, r.1, r.2)).collect()
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut it = Item::new(crate::i18n::current().pick(r.0.0, r.0.1), r.1, r.2);
+            it.macros = Macros::new(r.3, r.4, r.5, r.6);
+            it.key = format!("i{}", i + 1);
+            it
+        })
+        .collect()
+}
+
+/// A chip or an answer of the mock that applies at once (ADR-0004): its patch on `pr` and the total after it.
+pub fn instant(
+    pr: &Proposal,
+    id: &str,
+    label: &str,
+    ops: Vec<hz_core::pb::PatchOp>,
+) -> Option<crate::model::draft::Instant> {
+    let meal = pr.meal_pb();
+    let kcal_after = if ops.is_empty() {
+        pr.kcal
+    } else {
+        hz_core::patch::apply_ops(&meal, &ops)
+            .ok()?
+            .totals
+            .map(|t| t.kcal.round() as i64)?
+    };
+    Some(crate::model::draft::Instant {
+        patch: hz_core::pb::DraftPatch {
+            id: id.into(),
+            label: label.into(),
+            ops,
+            totals: None,
+        },
+        kcal_after,
+    })
 }
 
 fn kcal(rows: &[Row]) -> i64 {
@@ -85,6 +180,7 @@ fn base(id: i64, status: Status, meal: MealType, from: Clock, to: Clock, photos:
         meal,
         from,
         to,
+        split_days: 0,
         just_now: false,
         photos: photos.iter().map(|p| mock_key(p)).collect(),
         photo_count: photos.len() as u32,
@@ -97,6 +193,10 @@ fn base(id: i64, status: Status, meal: MealType, from: Clock, to: Clock, photos:
         added_photos: 0,
         recounted: false,
         confirm_error: None,
+        refinement_patches: vec![],
+        joins: vec![],
+        can_undo: false,
+        water: None,
     }
 }
 
@@ -111,7 +211,12 @@ pub fn syrniki() -> Draft {
         &["syrniki"],
     );
     d.proposal = Some(Proposal {
-        title: "Сырники со сметаной и\u{00A0}малиной".into(),
+        raw: None,
+        title: t!(
+            "Сырники со сметаной и\u{00A0}малиной",
+            "Syrniki with sour cream and\u{00A0}raspberries"
+        )
+        .into(),
         items: items(&BREAKFAST),
         kcal: kcal(&BREAKFAST),
         kcal_pm: Some(90),
@@ -119,12 +224,36 @@ pub fn syrniki() -> Draft {
         confidence: Confidence::Medium,
     });
     d.question = Some(Question {
-        text: "Сырники жарили на масле или пекли в\u{00A0}духовке? От этого ±90\u{00A0}ккал."
-            .into(),
-        options: vec!["На масле".into(), "В духовке".into()],
+        text: t!(
+            "Сырники жарили на масле или пекли в\u{00A0}духовке? От этого ±90\u{00A0}ккал.",
+            "Were the syrniki pan-fried in oil or baked in the\u{00A0}oven? That's ±90\u{00A0}kcal."
+        )
+        .into(),
+        options: vec![
+            t!("На масле", "Pan-fried").into(),
+            t!("В духовке", "Baked").into(),
+        ],
         default_option: Some(0),
         chosen: None,
+        option_patches: vec![],
     });
+    // «В духовке»: the syrniki without the oil they would have soaked up, at once.
+    let pr = d.proposal.clone().expect("set above");
+    let q = d.question.as_mut().expect("set above");
+    q.option_patches = vec![
+        instant(&pr, "q0", &q.options[0], vec![]),
+        instant(
+            &pr,
+            "q1",
+            &q.options[1],
+            vec![hz_core::patch::op(hz_core::pb::patch_op::Op::Scale(
+                hz_core::pb::ItemScale {
+                    keys: vec!["i1".into()],
+                    factor: 0.75,
+                },
+            ))],
+        ),
+    ];
     d
 }
 
@@ -140,7 +269,12 @@ pub fn lunch() -> Draft {
         &["borscht", "bread", "salad"],
     );
     d.proposal = Some(Proposal {
-        title: "Борщ, бутерброд с\u{00A0}сельдью, салат".into(),
+        raw: None,
+        title: t!(
+            "Борщ, бутерброд с\u{00A0}сельдью, салат",
+            "Borscht, herring\u{00A0}sandwich, salad"
+        )
+        .into(),
         items: items(&rows),
         kcal: kcal(&rows),
         kcal_pm: None,
@@ -155,7 +289,11 @@ pub fn eclair_processing() -> Draft {
     let mut d = base(
         103,
         Status::Processing {
-            status_line: "Смотрю фото 2 из\u{00A0}2…".into(),
+            status_line: t!(
+                "Смотрю фото 2 из\u{00A0}2…",
+                "Looking at photo 2 of\u{00A0}2…"
+            )
+            .into(),
             eta_s: 40,
         },
         MealType::Snack,
@@ -178,13 +316,14 @@ pub fn mug_needs_answer() -> Draft {
         Clock::hm(16, 40),
         &["mug"],
     );
-    d.headline = Some("Что в кружке?".into());
+    d.headline = Some(t!("Что в кружке?", "What's in the mug?").into());
     d.question = Some(Question {
-        text: "По фото не понять: кофе с\u{00A0}молоком или какао? Без ответа не\u{00A0}посчитаю."
+        text: t!("По фото не понять: кофе с\u{00A0}молоком или какао? Без ответа не\u{00A0}посчитаю.", "Can't tell from the photo: coffee with\u{00A0}milk or cocoa? I won't count it without\u{00A0}an answer.")
             .into(),
-        options: vec!["Кофе с молоком".into(), "Какао".into()],
+        options: vec![t!("Кофе с молоком", "Coffee with milk").into(), t!("Какао", "Cocoa").into()],
         default_option: None,
         chosen: None,
+        option_patches: vec![],
     });
     d
 }
@@ -200,6 +339,19 @@ pub fn dinner_failed() -> Draft {
         &["buckwheat"],
     );
     d.photo_count = 2;
+    d
+}
+
+/// S15: the dinner that was the last to be saved.
+pub fn dinner() -> Draft {
+    let mut d = lunch();
+    d.id = 119;
+    d.meal = MealType::Dinner;
+    (d.from, d.to) = (Clock::hm(19, 52), Clock::hm(19, 52));
+    if let Some(p) = d.proposal.as_mut() {
+        p.kcal = 640;
+        p.kcal_pm = None;
+    }
     d
 }
 
@@ -231,7 +383,7 @@ pub fn waiting_network() -> Draft {
     d
 }
 
-/// S15: the REWE receipt and the restaurant menu.
+/// S14c: the REWE receipt and the restaurant menu.
 pub fn receipt() -> Draft {
     let mut d = base(
         108,
@@ -239,7 +391,7 @@ pub fn receipt() -> Draft {
             store: "REWE".into(),
             positions: 23,
             total: "41,80\u{00A0}€".into(),
-            when: "вчера, 18:12".into(),
+            when: t!("вчера, 18:12", "yesterday, 18:12").into(),
         },
         MealType::Dinner,
         Clock::hm(18, 12),
@@ -254,13 +406,86 @@ pub fn not_food() -> Draft {
     base(
         109,
         Status::NotFood {
-            agent_text: "На фото меню ресторана, а не блюдо".into(),
+            agent_text: t!(
+                "На фото меню ресторана, а не блюдо",
+                "That's a restaurant menu, not a dish"
+            )
+            .into(),
         },
         MealType::Dinner,
         Clock::hm(20, 15),
         Clock::hm(20, 15),
         &["menu"],
     )
+}
+
+/// S14b: a photo of the green bottle the gallery search found (ADR-0005 §6.5): water only, 750 ml, with the
+/// chips «Половина · 375 мл» and «Это «Синий стакан» · 250 мл».
+pub fn water_bottle() -> Draft {
+    let mut d = base(
+        110,
+        Status::Ready,
+        MealType::Snack,
+        Clock::hm(13, 10),
+        Clock::hm(13, 10),
+        &["bottle"],
+    );
+    let green = t!("Зелёная бутылка", "Green bottle");
+    let item = tf!("Вода · {}", "Water · {}", green);
+    let mut it = Item::new(&item, 750., 0).ml();
+    it.key = "i1".into();
+    d.proposal = Some(Proposal {
+        raw: None,
+        title: tf!(
+            "Вода · {} · 750\u{00A0}мл",
+            "Water · {} · 750\u{00A0}ml",
+            green
+        ),
+        items: vec![it],
+        kcal: 0,
+        kcal_pm: None,
+        macros: Macros::new(0., 0., 0., 0.),
+        confidence: Confidence::High,
+    });
+    d.water = Some(crate::model::draft::DraftWater {
+        container_id: crate::screens::water::mock::GREEN,
+        name: green.into(),
+        ml: 750,
+        water_only: true,
+    });
+    let pour = |id: i64, f: f64, ml: i32| {
+        vec![hz_core::patch::op(hz_core::pb::patch_op::Op::SetWater(
+            hz_core::pb::WaterPour {
+                container_id: id,
+                fraction: f,
+                ml,
+            },
+        ))]
+    };
+    d.refinements = vec![
+        t!("Половина · 375\u{00A0}мл", "Half · 375\u{00A0}ml").into(),
+        tf!(
+            "Это «{}» · 250\u{00A0}мл",
+            "It's “{}” · 250\u{00A0}ml",
+            t!("Синий стакан", "Blue glass")
+        ),
+    ];
+    let pr = d.proposal.clone().expect("set above");
+    d.refinement_patches = vec![
+        instant(
+            &pr,
+            "r0",
+            &d.refinements[0],
+            pour(crate::screens::water::mock::GREEN, 0.5, 375),
+        ),
+        instant(
+            &pr,
+            "r1",
+            &d.refinements[1],
+            pour(crate::screens::water::mock::BLUE, 1., 250),
+        ),
+    ];
+    d
 }
 
 /// «Сегодня» at 13:40: the plate 905 left of 1 972, the eclair draft, three meals.
@@ -274,8 +499,8 @@ pub fn today() -> Today {
         .collect();
     let m = macros(&eaten);
     Today {
-        date_label: "сб, 26 декабря".into(),
-        letter: "С".into(),
+        date_label: t!("сб, 26 декабря", "Sat, December 26").into(),
+        letter: t!("С", "S").into(),
         announcement: None,
         plate: Plate {
             base: NORM,
@@ -285,7 +510,7 @@ pub fn today() -> Today {
         formula: Some(Formula {
             base: NORM,
             bank_cut: CUT,
-            credits: vec![("прогулка".into(), WALK_CREDIT)],
+            credits: vec![(t!("прогулка", "walk").into(), WALK_CREDIT)],
             result: TARGET,
         }),
         drafts: vec![DayDraft {
@@ -293,11 +518,13 @@ pub fn today() -> Today {
             version: 4,
             meal: MealType::Snack,
             at: Clock::hm(13, 25),
-            title: "Эклер и чай с лимоном".into(),
+            title: t!("Эклер и чай с лимоном", "Eclair and tea with lemon").into(),
             kcal: 290,
             approximate: true,
             needs_answer: false,
             photo: Some(mock_key("eclair")),
+            days: 1,
+            macros: Macros::new(4., 14., 33., 1.),
         }],
         more_drafts: 0,
         macros: vec![
@@ -312,13 +539,16 @@ pub fn today() -> Today {
         },
         movement: Some(Movement {
             steps: 6480,
-            credit: Some(("Прогулка 25\u{00A0}мин".into(), WALK_CREDIT)),
-            source: "из Здоровья, 10:05".into(),
+            credit: Some((
+                t!("Прогулка 25\u{00A0}мин", "Walk 25\u{00A0}min").into(),
+                WALK_CREDIT,
+            )),
+            source: t!("из Здоровья, 10:05", "from Health, 10:05").into(),
         }),
         meals: vec![
             MealRow {
                 id: 1,
-                title: "Сырники со сметаной".into(),
+                title: t!("Сырники со сметаной", "Syrniki with sour cream").into(),
                 at: Clock::hm(8, 40),
                 meal: MealType::Breakfast,
                 kcal: kcal(&BREAKFAST),
@@ -326,7 +556,7 @@ pub fn today() -> Today {
             },
             MealRow {
                 id: 2,
-                title: "Капучино".into(),
+                title: t!("Капучино", "Cappuccino").into(),
                 at: Clock::hm(11, 15),
                 meal: MealType::Snack,
                 kcal: kcal(&COFFEE),
@@ -334,7 +564,11 @@ pub fn today() -> Today {
             },
             MealRow {
                 id: 3,
-                title: "Борщ, бутерброд с индейкой, салат".into(),
+                title: t!(
+                    "Борщ, бутерброд с индейкой, салат",
+                    "Borscht, turkey sandwich, salad"
+                )
+                .into(),
                 at: Clock::hm(13, 5),
                 meal: MealType::Lunch,
                 kcal: kcal(&LUNCH),
@@ -418,11 +652,11 @@ pub fn calories_month() -> CaloriesChart {
         maintenance: MAINTENANCE,
         norm: NORM,
         ticks: vec![
-            (0, "27 ноя".into()),
-            (7, "4 дек".into()),
-            (14, "11 дек".into()),
-            (21, "18 дек".into()),
-            (29, "сегодня".into()),
+            (0, t!("27 ноя", "Nov 27").into()),
+            (7, t!("4 дек", "Dec 4").into()),
+            (14, t!("11 дек", "Dec 11").into()),
+            (21, t!("18 дек", "Dec 18").into()),
+            (29, t!("сегодня", "today").into()),
         ],
     }
 }
@@ -450,9 +684,9 @@ pub fn weight_month() -> WeightChart {
         weigh_ins: WEIGH_INS.to_vec(),
         y_ticks: vec![84., 85., 86.],
         ticks: vec![
-            (0, "27 ноя".into()),
-            (14, "11 дек".into()),
-            (29, "сегодня".into()),
+            (0, t!("27 ноя", "Nov 27").into()),
+            (14, t!("11 дек", "Dec 11").into()),
+            (29, t!("сегодня", "today").into()),
         ],
     }
 }
@@ -491,8 +725,8 @@ impl Moment {
             | ScreenId::S01l
             | ScreenId::S01m => Moment::SignedOut,
             ScreenId::S13 => Moment::Noon,
-            ScreenId::S14 => Moment::Evening,
-            ScreenId::S15 => Moment::Night,
+            ScreenId::S14 | ScreenId::S14d => Moment::Evening,
+            ScreenId::S14c | ScreenId::S15 => Moment::Night,
             ScreenId::S18 => Moment::Morning,
             // «Графики» at 21:05: the day's drafts are confirmed, nothing waits in «Нашлось».
             ScreenId::S25 | ScreenId::S26 => Moment::Night,
@@ -567,6 +801,7 @@ impl Backend for MockBackend {
             Intent::CheckAccess => crate::screens::settings::mock::check_access(&stores, cx),
             Intent::Server(s) => crate::screens::entry::mock::answer(s, &stores, cx),
             Intent::Account(a) => crate::screens::settings::mock::answer(a, &stores, cx),
+            Intent::Feedback(f) => crate::screens::feedback::mock::answer(f, &stores, cx),
             // The day's numbers: «Сегодня», history, charts, the bank, water (S17/S18, S23–S28, S31).
             other if day_answers(&other, &stores, cx) => {}
             // Capture, drafts, meals and receipts (S16, S19–S22, S29, S30); it ignores the rest.
@@ -582,6 +817,7 @@ fn day_answers(intent: &Intent, stores: &WeakStores, cx: &mut App) -> bool {
         || crate::screens::charts::mock::answer(intent, stores, cx)
         || crate::screens::bank::mock::answer(intent, stores, cx)
         || crate::screens::water::mock::answer(intent, stores, cx)
+        || crate::screens::recipe::mock::answer_intent(intent, stores, cx)
 }
 
 /// The inbox of a moment.
@@ -607,7 +843,7 @@ impl MockStores {
         let stores = stores::build(backend.clone(), gate, TODAY, today(), cx);
         backend.attach(&stores);
         stores.session.update(cx, |s, _| {
-            s.name = NAME.into();
+            s.name = name().into();
             s.account = "sasha@… · Google".into();
         });
         Self::apply(moment, &stores, cx);
@@ -619,7 +855,7 @@ impl MockStores {
         let inbox = match moment {
             Moment::Noon | Moment::SignedOut | Moment::Afternoon => InboxMock {
                 drafts: vec![syrniki(), lunch(), eclair_processing()],
-                open: 3,
+                open: 2,
                 scan: Some((11, 6)),
                 checked: None,
                 banners: vec![],
@@ -669,10 +905,11 @@ impl MockStores {
                 eclair.status = Status::Ready;
                 eclair.just_now = false;
                 eclair.proposal = Some(Proposal {
-                    title: "Эклер и чай с лимоном".into(),
+                    raw: None,
+                    title: t!("Эклер и чай с лимоном", "Eclair and tea with lemon").into(),
                     items: vec![
-                        Item::new("Эклер", 80., 262),
-                        Item::new("Чай с лимоном", 250., 28).ml(),
+                        Item::new(t!("Эклер", "Eclair"), 80., 262),
+                        Item::new(t!("Чай с лимоном", "Tea with lemon"), 250., 28).ml(),
                     ],
                     kcal: 290,
                     kcal_pm: Some(40),
@@ -697,6 +934,7 @@ impl MockStores {
         crate::screens::charts::mock::apply(moment, stores, cx);
         crate::screens::bank::mock::apply(moment, stores, cx);
         crate::screens::water::mock::apply(moment, stores, cx);
+        crate::screens::feedback::mock::apply(stores, cx);
         crate::screens::capture::mock::fill(moment, stores, cx);
         let gate = if moment == Moment::SignedOut {
             Gate::SignedOut
@@ -714,6 +952,10 @@ pub fn stage(screen: ScreenId, stores: &Stores, nav: &Entity<Nav>, cx: &mut App)
     crate::screens::settings::mock::stage(screen, stores, cx);
     crate::screens::charts::mock::stage(screen, stores, cx);
     crate::screens::capture::mock::stage(screen, stores, cx);
+    crate::screens::today::mock::stage(screen, stores, cx);
+    crate::screens::recipe::mock::stage(screen, stores, cx);
+    crate::screens::water::mock::stage(screen, stores, cx);
+    crate::screens::feedback::mock::stage(screen, stores, cx);
     let (_, sheet) = screen.place();
     let (tab, stack) = screen.stack();
     nav.update(cx, |n, cx| n.reset(tab, stack, sheet, cx));
@@ -742,22 +984,48 @@ pub fn stage(screen: ScreenId, stores: &Stores, nav: &Entity<Nav>, cx: &mut App)
         while let Some(id) = t.current().map(|c| c.id) {
             t.dismiss(id, cx);
         }
-        if screen == ScreenId::S15 {
-            // The dinner just confirmed: its undo window is still open.
+    });
+    // What the toasts of the screen before sent does not count on this one's day.
+    stores.today.update(cx, |t, _| t.forget_logged());
+    stores.toasts.update(cx, |t, cx| {
+        if screen == ScreenId::S16b {
+            // The chip «Сметаны 50 г» was applied at once: its undo window.
             let act = crate::stores::ToastAction {
-                label: "Отменить".into(),
+                label: t!("Отменить", "Undo").into(),
                 run: Rc::new(|_, _| {}),
             };
+            let kcal = crate::screens::inbox::mock::lunch_instant()
+                .proposal
+                .map(|p| p.kcal)
+                .unwrap_or(0);
             t.show(
                 crate::icons::Ic::Check,
-                "Записал ужин · 640\u{00A0}ккал",
+                tf!(
+                    "Учёл: сметаны 50\u{00A0}г · {}",
+                    "Applied: sour cream 50\u{00A0}g · {}",
+                    crate::fmt::kcal(kcal as f64)
+                ),
                 Some(act),
-                Some(crate::design::UNDO_ALL),
+                Some(crate::design::UNDO_ONE),
                 true,
                 cx,
             );
         }
     });
+    match screen {
+        ScreenId::S14d => stores.inbox.update(cx, |s, cx| {
+            s.set_drafts(vec![dinner_collecting(), waiting_network()], 0, cx)
+        }),
+        // The dinner was just saved, the last of them: its undo window is still open.
+        ScreenId::S15 => stores.inbox.update(cx, |s, cx| {
+            let dinner = dinner();
+            let id = dinner.id;
+            s.scan = Some((11, 6));
+            s.set_drafts(vec![dinner], 1, cx);
+            s.confirm(id, cx);
+        }),
+        _ => {}
+    }
     cx.set_global(crate::platform::SimulatedChrome {
         time: screen.time().to_string(),
     });

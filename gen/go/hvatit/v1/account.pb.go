@@ -336,22 +336,26 @@ func (x *GetServerInfoRequest) GetAppVersion() string {
 }
 
 type GetServerInfoResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	ServerVersion  string                 `protobuf:"bytes,1,opt,name=server_version,json=serverVersion,proto3" json:"server_version,omitempty"`
-	ApiRevision    int32                  `protobuf:"varint,2,opt,name=api_revision,json=apiRevision,proto3" json:"api_revision,omitempty"`            // bumped on every proto change the app can use
-	MinAppRevision int32                  `protobuf:"varint,3,opt,name=min_app_revision,json=minAppRevision,proto3" json:"min_app_revision,omitempty"` // older apps must update
-	PrivacyUrl     string                 `protobuf:"bytes,4,opt,name=privacy_url,json=privacyUrl,proto3" json:"privacy_url,omitempty"`
-	SupportUrl     string                 `protobuf:"bytes,5,opt,name=support_url,json=supportUrl,proto3" json:"support_url,omitempty"`
-	TelegramBot    string                 `protobuf:"bytes,6,opt,name=telegram_bot,json=telegramBot,proto3" json:"telegram_bot,omitempty"`    // bot username without @, for the import hint; "" = no Telegram import here
-	InstanceName   string                 `protobuf:"bytes,7,opt,name=instance_name,json=instanceName,proto3" json:"instance_name,omitempty"` // shown on the login screen: «Хватит жрать», «Семейный дневник Ивановых»
-	AiProvider     string                 `protobuf:"bytes,8,opt,name=ai_provider,json=aiProvider,proto3" json:"ai_provider,omitempty"`       // who recognises photos and texts, for the consent screen: «Anthropic (Claude)»
-	AuthMode       AuthMode               `protobuf:"varint,9,opt,name=auth_mode,json=authMode,proto3,enum=hvatit.v1.AuthMode" json:"auth_mode,omitempty"`
-	OperatorName   string                 `protobuf:"bytes,10,opt,name=operator_name,json=operatorName,proto3" json:"operator_name,omitempty"` // who runs this server (the data controller of its privacy policy)
-	Contact        string                 `protobuf:"bytes,11,opt,name=contact,proto3" json:"contact,omitempty"`                               // support contact (e-mail or URL); "" = none published
-	Voice          bool                   `protobuf:"varint,12,opt,name=voice,proto3" json:"voice,omitempty"`                                  // voice input is configured (whisper)
-	WebSearch      bool                   `protobuf:"varint,13,opt,name=web_search,json=webSearch,proto3" json:"web_search,omitempty"`         // receipt enrichment may search the web
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ServerVersion   string                 `protobuf:"bytes,1,opt,name=server_version,json=serverVersion,proto3" json:"server_version,omitempty"`
+	ApiRevision     int32                  `protobuf:"varint,2,opt,name=api_revision,json=apiRevision,proto3" json:"api_revision,omitempty"`            // bumped on every proto change the app can use
+	MinAppRevision  int32                  `protobuf:"varint,3,opt,name=min_app_revision,json=minAppRevision,proto3" json:"min_app_revision,omitempty"` // older apps must update
+	PrivacyUrl      string                 `protobuf:"bytes,4,opt,name=privacy_url,json=privacyUrl,proto3" json:"privacy_url,omitempty"`
+	SupportUrl      string                 `protobuf:"bytes,5,opt,name=support_url,json=supportUrl,proto3" json:"support_url,omitempty"`
+	TelegramBot     string                 `protobuf:"bytes,6,opt,name=telegram_bot,json=telegramBot,proto3" json:"telegram_bot,omitempty"`    // bot username without @, for the import hint; "" = no Telegram import here
+	InstanceName    string                 `protobuf:"bytes,7,opt,name=instance_name,json=instanceName,proto3" json:"instance_name,omitempty"` // shown on the login screen: «Хватит жрать», «Семейный дневник Ивановых»
+	AiProvider      string                 `protobuf:"bytes,8,opt,name=ai_provider,json=aiProvider,proto3" json:"ai_provider,omitempty"`       // who recognises photos and texts, for the consent screen: «Anthropic (Claude)»
+	AuthMode        AuthMode               `protobuf:"varint,9,opt,name=auth_mode,json=authMode,proto3,enum=hvatit.v1.AuthMode" json:"auth_mode,omitempty"`
+	OperatorName    string                 `protobuf:"bytes,10,opt,name=operator_name,json=operatorName,proto3" json:"operator_name,omitempty"`           // who runs this server (the data controller of its privacy policy)
+	Contact         string                 `protobuf:"bytes,11,opt,name=contact,proto3" json:"contact,omitempty"`                                         // support contact (e-mail or URL); "" = none published
+	Voice           bool                   `protobuf:"varint,12,opt,name=voice,proto3" json:"voice,omitempty"`                                            // voice input is configured (whisper)
+	WebSearch       bool                   `protobuf:"varint,13,opt,name=web_search,json=webSearch,proto3" json:"web_search,omitempty"`                   // receipt enrichment may search the web
+	WaterContainers bool                   `protobuf:"varint,14,opt,name=water_containers,json=waterContainers,proto3" json:"water_containers,omitempty"` // WaterService's containers (ADR-0005) are there; false = old server, hide them
+	// FeedbackService and the admin's report list (ADR-0006) are there; false = old server: «Сообщить о проблеме»
+	// opens the support contact (`contact`, else `support_url`) and shake-to-report stays off.
+	Feedback      bool `protobuf:"varint,15,opt,name=feedback,proto3" json:"feedback,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetServerInfoResponse) Reset() {
@@ -475,6 +479,20 @@ func (x *GetServerInfoResponse) GetWebSearch() bool {
 	return false
 }
 
+func (x *GetServerInfoResponse) GetWaterContainers() bool {
+	if x != nil {
+		return x.WaterContainers
+	}
+	return false
+}
+
+func (x *GetServerInfoResponse) GetFeedback() bool {
+	if x != nil {
+		return x.Feedback
+	}
+	return false
+}
+
 type Me struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	UserId           int64                  `protobuf:"varint,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"` // internal id: the Telegram user id, or negative for accounts made in the app
@@ -495,8 +513,11 @@ type Me struct {
 	// Confident drafts (high confidence, no question) are confirmed by the server after this many
 	// hours without a reaction; 0 = never (default). The fully automatic mode.
 	AutoConfirmHours int32 `protobuf:"varint,16,opt,name=auto_confirm_hours,json=autoConfirmHours,proto3" json:"auto_confirm_hours,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The language the server writes in for this person when no call names one (draft status lines, texts made
+	// in the background): "ru" or "en" (ADR-0003); "" = never set, Russian.
+	Locale        string `protobuf:"bytes,17,opt,name=locale,proto3" json:"locale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Me) Reset() {
@@ -641,6 +662,13 @@ func (x *Me) GetAutoConfirmHours() int32 {
 	return 0
 }
 
+func (x *Me) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
 type GetMeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -727,6 +755,7 @@ type UpdateMeRequest struct {
 	DisplayName      string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`                   // "" = unchanged
 	AutoConfirmSet   bool                   `protobuf:"varint,3,opt,name=auto_confirm_set,json=autoConfirmSet,proto3" json:"auto_confirm_set,omitempty"`       // apply auto_confirm_hours
 	AutoConfirmHours int32                  `protobuf:"varint,4,opt,name=auto_confirm_hours,json=autoConfirmHours,proto3" json:"auto_confirm_hours,omitempty"` // 0..72
+	Locale           string                 `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`                                                // "" = unchanged; "ru" | "en" (anything else: INVALID_ARGUMENT)
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -787,6 +816,13 @@ func (x *UpdateMeRequest) GetAutoConfirmHours() int32 {
 		return x.AutoConfirmHours
 	}
 	return 0
+}
+
+func (x *UpdateMeRequest) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
 }
 
 type UpdateMeResponse struct {
@@ -1679,7 +1715,7 @@ const file_hvatit_v1_account_proto_rawDesc = "" +
 	"\x04mode\x18\x05 \x01(\x0e2\x13.hvatit.v1.AuthModeR\x04mode\"7\n" +
 	"\x14GetServerInfoRequest\x12\x1f\n" +
 	"\vapp_version\x18\x01 \x01(\tR\n" +
-	"appVersion\"\xdc\x03\n" +
+	"appVersion\"\xa3\x04\n" +
 	"\x15GetServerInfoResponse\x12%\n" +
 	"\x0eserver_version\x18\x01 \x01(\tR\rserverVersion\x12!\n" +
 	"\fapi_revision\x18\x02 \x01(\x05R\vapiRevision\x12(\n" +
@@ -1698,7 +1734,9 @@ const file_hvatit_v1_account_proto_rawDesc = "" +
 	"\acontact\x18\v \x01(\tR\acontact\x12\x14\n" +
 	"\x05voice\x18\f \x01(\bR\x05voice\x12\x1d\n" +
 	"\n" +
-	"web_search\x18\r \x01(\bR\twebSearch\"\xa7\x04\n" +
+	"web_search\x18\r \x01(\bR\twebSearch\x12)\n" +
+	"\x10water_containers\x18\x0e \x01(\bR\x0fwaterContainers\x12\x1a\n" +
+	"\bfeedback\x18\x0f \x01(\bR\bfeedback\"\xbf\x04\n" +
 	"\x02Me\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x10\n" +
 	"\x03sub\x18\x02 \x01(\tR\x03sub\x12!\n" +
@@ -1721,15 +1759,17 @@ const file_hvatit_v1_account_proto_rawDesc = "" +
 	"targetsSet\x12\x1f\n" +
 	"\vopen_drafts\x18\x0f \x01(\x05R\n" +
 	"openDrafts\x12,\n" +
-	"\x12auto_confirm_hours\x18\x10 \x01(\x05R\x10autoConfirmHours\"\x0e\n" +
+	"\x12auto_confirm_hours\x18\x10 \x01(\x05R\x10autoConfirmHours\x12\x16\n" +
+	"\x06locale\x18\x11 \x01(\tR\x06locale\"\x0e\n" +
 	"\fGetMeRequest\".\n" +
 	"\rGetMeResponse\x12\x1d\n" +
-	"\x02me\x18\x01 \x01(\v2\r.hvatit.v1.MeR\x02me\"\xa8\x01\n" +
+	"\x02me\x18\x01 \x01(\v2\r.hvatit.v1.MeR\x02me\"\xc0\x01\n" +
 	"\x0fUpdateMeRequest\x12\x1a\n" +
 	"\btimezone\x18\x01 \x01(\tR\btimezone\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12(\n" +
 	"\x10auto_confirm_set\x18\x03 \x01(\bR\x0eautoConfirmSet\x12,\n" +
-	"\x12auto_confirm_hours\x18\x04 \x01(\x05R\x10autoConfirmHours\"1\n" +
+	"\x12auto_confirm_hours\x18\x04 \x01(\x05R\x10autoConfirmHours\x12\x16\n" +
+	"\x06locale\x18\x05 \x01(\tR\x06locale\"1\n" +
 	"\x10UpdateMeResponse\x12\x1d\n" +
 	"\x02me\x18\x01 \x01(\v2\r.hvatit.v1.MeR\x02me\"C\n" +
 	"\x13LinkTelegramRequest\x12\x12\n" +

@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/agent"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/pdftext"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
@@ -75,11 +75,11 @@ func requireAIConsent(ctx context.Context, c Caller) error {
 		return nil
 	}
 	return StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_CONSENT_REQUIRED,
-		"Сначала разрешите отправлять фото и тексты ИИ — это в настройках, без этого разбирать нечем.")
+		i18n.Tr(ctx, "Сначала разрешите отправлять фото и тексты ИИ — это в настройках, без этого разбирать нечем.", "First allow sending photos and texts to the AI — it's in Settings; without it there's nothing to analyze with."))
 }
 
-func aiUnavailable() error {
-	return status.Error(codes.Unavailable, "ИИ сейчас не отвечает — попробуйте чуть позже.")
+func aiUnavailable(ctx context.Context) error {
+	return status.Error(codes.Unavailable, i18n.Tr(ctx, "ИИ сейчас не отвечает — попробуйте чуть позже.", "The AI isn't answering right now — try a bit later."))
 }
 
 // aiError maps a failed agent call: the caller's own deadline or cancellation as such, the rest is
@@ -89,19 +89,19 @@ func aiError(ctx context.Context, d *Deps, what string, err error) error {
 		return status.FromContextError(ctx.Err()).Err()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return status.Error(codes.DeadlineExceeded, "ИИ думал слишком долго — попробуйте ещё раз.")
+		return status.Error(codes.DeadlineExceeded, i18n.Tr(ctx, "ИИ думал слишком долго — попробуйте ещё раз.", "The AI took too long — please try again."))
 	}
 	diaryLog(d).ErrorContext(ctx, "rpc: "+what, "err", err)
-	return aiUnavailable()
+	return aiUnavailable(ctx)
 }
 
 func (s *receiptServer) ListReceipts(ctx context.Context, req *hzv1.ListReceiptsRequest) (*hzv1.ListReceiptsResponse, error) {
 	days, limit := int(req.GetDays()), int(req.GetLimit())
 	switch {
 	case days < 0 || days > maxReceiptDays:
-		return nil, diaryInvalid("Чеки показываю за 1–" + views.DaysString(maxReceiptDays) + ".")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Чеки показываю за 1–%s.", "Receipts are shown for 1–%s.", i18n.From(ctx).Days(maxReceiptDays)))
 	case limit < 0 || limit > maxReceipts:
-		return nil, diaryInvalid("Не больше " + views.IntString(maxReceipts) + " чеков за раз.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Не больше %s чеков за раз.", "No more than %s receipts at once.", i18n.From(ctx).Int(maxReceipts)))
 	}
 	if days == 0 {
 		days = defaultReceiptDays
@@ -141,34 +141,34 @@ func receiptText(ctx context.Context, req *hzv1.AddReceiptRequest) (string, doma
 	switch in := req.GetInput().(type) {
 	case *hzv1.AddReceiptRequest_Pdf:
 		if len(in.Pdf) == 0 {
-			return "", "", diaryInvalid("Файл пустой.")
+			return "", "", diaryInvalid(i18n.Tr(ctx, "Файл пустой.", "The file is empty."))
 		}
 		if len(in.Pdf) > pdftext.MaxBytes {
-			return "", "", diaryInvalid(fmt.Sprintf("Файл великоват: не больше %d МБ. Сфотографируйте чек.", pdftext.MaxBytes>>20))
+			return "", "", diaryInvalid(i18n.Trf(ctx, "Файл великоват: не больше %d МБ. Сфотографируйте чек.", "The file is too big: %d MB at most. Take a photo of the receipt instead.", pdftext.MaxBytes>>20))
 		}
 		text, err := pdftext.ExtractContext(ctx, in.Pdf)
 		switch {
 		case ctx.Err() != nil:
 			return "", "", status.FromContextError(ctx.Err()).Err()
 		case errors.Is(err, pdftext.ErrNoTextLayer):
-			return "", "", diaryInvalid("В этом PDF нет текстового слоя — внутри картинка (скан или фото). Сфотографируйте чек, разберу его по фото.")
+			return "", "", diaryInvalid(i18n.Tr(ctx, "В этом PDF нет текстового слоя — внутри картинка (скан или фото). Сфотографируйте чек, разберу его по фото.", "This PDF has no text layer — it's an image inside (a scan or a photo). Take a photo of the receipt and I'll read it from that."))
 		case errors.Is(err, pdftext.ErrTooComplex):
-			return "", "", diaryInvalid("Этот PDF слишком сложный для чека. Сфотографируйте чек, разберу его по фото.")
+			return "", "", diaryInvalid(i18n.Tr(ctx, "Этот PDF слишком сложный для чека. Сфотографируйте чек, разберу его по фото.", "This PDF is too complex for a receipt. Take a photo of the receipt and I'll read it from that."))
 		case err != nil:
-			return "", "", diaryInvalid("Не смог прочитать этот PDF. Сфотографируйте чек, разберу его по фото.")
+			return "", "", diaryInvalid(i18n.Tr(ctx, "Не смог прочитать этот PDF. Сфотографируйте чек, разберу его по фото.", "Couldn't read this PDF. Take a photo of the receipt and I'll read it from that."))
 		}
 		return text, domain.ReceiptSourcePDF, nil
 	case *hzv1.AddReceiptRequest_Text:
 		text := strings.TrimSpace(in.Text)
 		if text == "" {
-			return "", "", diaryInvalid("Напишите, что купили — построчно, с ценами, если они есть.")
+			return "", "", diaryInvalid(i18n.Tr(ctx, "Напишите, что купили — построчно, с ценами, если они есть.", "Write what you bought — one item per line, with prices if you have them."))
 		}
 		if utf8.RuneCountInString(text) > maxReceiptTextLen {
-			return "", "", diaryInvalid("Слишком длинный текст: не больше " + views.IntString(maxReceiptTextLen) + " символов.")
+			return "", "", diaryInvalid(i18n.Trf(ctx, "Слишком длинный текст: не больше %s символов.", "The text is too long: %s characters at most.", i18n.From(ctx).Int(maxReceiptTextLen)))
 		}
 		return text, domain.ReceiptSourceText, nil
 	}
-	return "", "", diaryInvalid("Пришлите PDF чека или список покупок текстом.")
+	return "", "", diaryInvalid(i18n.Tr(ctx, "Пришлите PDF чека или список покупок текстом.", "Send the receipt's PDF or a shopping list as text."))
 }
 
 // AddReceipt reads a PDF or a typed receipt with the agent, which saves it (save_receipt), answers
@@ -184,7 +184,7 @@ func (s *receiptServer) AddReceipt(ctx context.Context, req *hzv1.AddReceiptRequ
 		return nil, err
 	}
 	if s.ai == nil {
-		return nil, aiUnavailable()
+		return nil, aiUnavailable(ctx)
 	}
 	release, err := s.d.inlineAI(ctx, dc.c)
 	if err != nil {
@@ -226,7 +226,7 @@ func (s *receiptServer) AddReceipt(ctx context.Context, req *hzv1.AddReceiptRequ
 		diaryLog(s.d).WarnContext(ctx, "rpc: receipt turn failed after the receipt was stored", "receipt", out.id, "err", err)
 	}
 	if out.id == 0 {
-		return nil, diaryInvalid("Не нашёл здесь покупок. Пришлите чек целиком или перечислите покупки построчно.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Не нашёл здесь покупок. Пришлите чек целиком или перечислите покупки построчно.", "Found no purchases here. Send the whole receipt or list the items one per line."))
 	}
 	r, err := s.d.Store.GetReceipt(ctx, out.id, uid)
 	if err != nil {
@@ -358,13 +358,13 @@ func (s *receiptServer) FixReceiptsByText(ctx context.Context, req *hzv1.FixRece
 	text := strings.TrimSpace(req.GetText())
 	switch {
 	case len(ids) == 0:
-		return nil, diaryInvalid("Укажите, какой чек поправить.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Укажите, какой чек поправить.", "Say which receipt to fix."))
 	case len(ids) > maxFixReceipts:
-		return nil, diaryInvalid("Не больше " + views.IntString(maxFixReceipts) + " чеков за раз.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Не больше %s чеков за раз.", "No more than %s receipts at once.", i18n.From(ctx).Int(maxFixReceipts)))
 	case text == "":
-		return nil, diaryInvalid("Напишите, что не так: например, «сельди — это индейка, 120 ккал на 100 г».")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Напишите, что не так: например, «сельди — это индейка, 120 ккал на 100 г».", "Say what's wrong: for example, “the herring is turkey, 120 kcal per 100 g”."))
 	case utf8.RuneCountInString(text) > maxFixTextLen:
-		return nil, diaryInvalid("Слишком длинное исправление: не больше " + views.IntString(maxFixTextLen) + " символов.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Слишком длинное исправление: не больше %s символов.", "The fix is too long: %s characters at most.", i18n.From(ctx).Int(maxFixTextLen)))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -374,7 +374,7 @@ func (s *receiptServer) FixReceiptsByText(ctx context.Context, req *hzv1.FixRece
 		return nil, err
 	}
 	if s.ai == nil {
-		return nil, aiUnavailable()
+		return nil, aiUnavailable(ctx)
 	}
 	release, err := s.d.inlineAI(ctx, dc.c)
 	if err != nil {
@@ -396,7 +396,7 @@ func (s *receiptServer) FixReceiptsByText(ctx context.Context, req *hzv1.FixRece
 	}
 	if res.NotAFix {
 		return &hzv1.FixReceiptsByTextResponse{NotAFix: true,
-			Message: "Это не похоже на исправление чека. Напишите, например: «сельди — это индейка, 120 ккал на 100 г» или «пакет — не еда»."}, nil
+			Message: i18n.Tr(ctx, "Это не похоже на исправление чека. Напишите, например: «сельди — это индейка, 120 ккал на 100 г» или «пакет — не еда».", "That doesn't look like a receipt fix. Write, for example: “the herring is turkey, 120 kcal per 100 g” or “the bag isn't food”.")}, nil
 	}
 	out := &hzv1.FixReceiptsByTextResponse{}
 	for _, c := range res.Changes {
@@ -406,9 +406,10 @@ func (s *receiptServer) FixReceiptsByText(ctx context.Context, req *hzv1.FixRece
 		})
 	}
 	if len(out.Fixes) == 0 {
-		out.Message = "🤔 Не понял, какую строку поправить. Напишите, например: «сельди — это индейка, 120 ккал на 100 г» или «пакет — не еда»."
+		out.Message = i18n.Tr(ctx, "🤔 Не понял, какую строку поправить. Напишите, например: «сельди — это индейка, 120 ккал на 100 г» или «пакет — не еда».", "🤔 I didn't get which line to fix. Write, for example: “the herring is turkey, 120 kcal per 100 g” or “the bag isn't food”.")
 	} else {
-		out.Message = "✍️ Поправил " + views.LinesString(len(out.Fixes)) + ". Такой же товар в следующих чеках посчитаю так же."
+		out.Message = i18n.Trf(ctx, "✍️ Поправил %s. Такой же товар в следующих чеках посчитаю так же.", "✍️ Fixed %s. I'll count the same product the same way in future receipts.",
+			i18n.From(ctx).Count(len(out.Fixes), "строку", "строки", "строк", "line", "lines"))
 	}
 	return out, nil
 }
@@ -416,7 +417,7 @@ func (s *receiptServer) FixReceiptsByText(ctx context.Context, req *hzv1.FixRece
 // EditReceiptItem is the structured fix of one line, held to the rules of the text fix.
 func (s *receiptServer) EditReceiptItem(ctx context.Context, req *hzv1.EditReceiptItemRequest) (*hzv1.EditReceiptItemResponse, error) {
 	if req.GetLineNo() <= 0 {
-		return nil, diaryInvalid("Укажите строку чека.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Укажите строку чека.", "Say which receipt line."))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -434,7 +435,7 @@ func (s *receiptServer) EditReceiptItem(ctx context.Context, req *hzv1.EditRecei
 	after, err := views.ApplyItemFix(before, fix)
 	var ferr *views.ReceiptFixError
 	if errors.As(err, &ferr) {
-		return nil, diaryInvalid(ferr.Msg)
+		return nil, diaryInvalid(pickEn(ctx, ferr.Msg, ferr.En))
 	} else if err != nil {
 		return nil, diaryInvalid(err.Error())
 	}
@@ -461,5 +462,5 @@ func (s *receiptServer) receiptLine(ctx context.Context, dc diaryCall, receiptID
 			return it, nil
 		}
 	}
-	return domain.ReceiptItem{}, status.Error(codes.NotFound, "В этом чеке нет такой строки.")
+	return domain.ReceiptItem{}, status.Error(codes.NotFound, i18n.Tr(ctx, "В этом чеке нет такой строки.", "This receipt has no such line."))
 }

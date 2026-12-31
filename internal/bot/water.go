@@ -2,11 +2,15 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
 	"github.com/siriusfreak/hvatit-zhrat/internal/profile"
+	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/telegram"
 )
 
@@ -20,10 +24,29 @@ func fmtWater(ml int) string {
 	return s + " л"
 }
 
-// waterKeyboard — quick-add buttons under the water status message.
-func waterKeyboard() *telegram.InlineKeyboardMarkup {
+// maxWaterButtons is how many of the person's containers /water offers as buttons (ADR-0005 §5).
+const maxWaterButtons = 3
+
+// waterKeyboard — quick-add buttons under the water status message: the person's first containers
+// («Зелёная бутылка · 750», and «½» of the first one), then the plain amounts.
+func waterKeyboard(containers ...postgres.Container) *telegram.InlineKeyboardMarkup {
+	var rows [][]telegram.InlineKeyboardButton
+	if len(containers) > 0 {
+		var row []telegram.InlineKeyboardButton
+		for i, c := range containers {
+			if i == maxWaterButtons {
+				break
+			}
+			row = append(row, telegram.InlineKeyboardButton{Text: buttonName(c.Name, 24) + " · " + strconv.Itoa(c.VolumeML),
+				CallbackData: "water:c:" + strconv.FormatInt(c.ID, 10)})
+		}
+		if c := containers[0]; len(row) > 0 {
+			row = append(row, telegram.InlineKeyboardButton{Text: "½", CallbackData: "water:c:" + strconv.FormatInt(c.ID, 10) + ":0.5"})
+		}
+		rows = append(rows, row)
+	}
 	return &telegram.InlineKeyboardMarkup{
-		InlineKeyboard: [][]telegram.InlineKeyboardButton{
+		InlineKeyboard: append(rows, [][]telegram.InlineKeyboardButton{
 			{
 				{Text: "+250", CallbackData: "water:add:250"},
 				{Text: "+330", CallbackData: "water:add:330"},
@@ -33,8 +56,57 @@ func waterKeyboard() *telegram.InlineKeyboardMarkup {
 				{Text: "↩️ Убрать последний", CallbackData: "water:undo"},
 				{Text: "🔄", CallbackData: "water:show"},
 			},
-		},
+		}...),
 	}
+}
+
+// buttonName cuts a name for a button.
+func buttonName(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+// waterContainers are the person's live containers, the default first (an error leaves the buttons out).
+func (s *Service) waterContainers(ctx context.Context, userID int64) []postgres.Container {
+	list, _, err := s.store.Containers(ctx, userID, false)
+	if err != nil {
+		s.logger.Warn("water: containers", "user", userID, "err", err)
+		return nil
+	}
+	out := make([]postgres.Container, 0, len(list))
+	for _, c := range list {
+		if c.IsDefault {
+			out = append(out, c)
+		}
+	}
+	for _, c := range list {
+		if !c.IsDefault {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// parseContainerCallback reads water:c:<id>[:<fraction>].
+func parseContainerCallback(data string) (id int64, fraction float64, ok bool) {
+	parts := strings.Split(strings.TrimPrefix(data, "water:c:"), ":")
+	if len(parts) == 0 || len(parts) > 2 {
+		return 0, 0, false
+	}
+	id, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || id <= 0 {
+		return 0, 0, false
+	}
+	fraction = 1
+	if len(parts) == 2 {
+		if fraction, err = strconv.ParseFloat(parts[1], 64); err != nil || fraction < domain.MinPourFraction || fraction > domain.MaxPourFraction {
+			return 0, 0, false
+		}
+	}
+	return id, fraction, true
 }
 
 // formatWaterHTML — classic-HTML status (no rich tags on purpose: this message
@@ -103,7 +175,7 @@ func (s *Service) cmdWater(ctx context.Context, chatID, replyTo, userID int64, a
 	}
 	if _, err := s.tg.SendHTML(ctx, chatID, html, telegram.SendMessageOptions{
 		ReplyToMessageID: replyTo,
-		ReplyMarkup:      waterKeyboard(),
+		ReplyMarkup:      waterKeyboard(s.waterContainers(ctx, userID)...),
 	}); err != nil {
 		s.logger.Warn("send water status failed", "err", err)
 	}
@@ -119,6 +191,28 @@ func (s *Service) handleWaterCallback(ctx context.Context, cb *CallbackQuery) {
 	userID := cb.From.ID
 	note := ""
 	switch {
+	case strings.HasPrefix(cb.Data, "water:c:"):
+		id, fraction, ok := parseContainerCallback(cb.Data)
+		if !ok {
+			_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, "")
+			return
+		}
+		c, err := s.store.LiveContainer(ctx, userID, id)
+		if errors.Is(err, postgres.ErrContainerNotFound) {
+			_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, "Ёмкости больше нет")
+			break
+		}
+		if err != nil {
+			_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, "Ошибка")
+			return
+		}
+		ml := domain.PourML(c.VolumeML, fraction)
+		if _, _, err := s.store.AddWaterFrom(ctx, userID, ml, time.Now(), "manual", "", postgres.WaterFrom{ContainerID: c.ID, Fraction: fraction}); err != nil {
+			_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, "Ошибка записи")
+			return
+		}
+		_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, fmt.Sprintf("+%d мл", ml))
+		note = fmt.Sprintf("➕ %s · %s записал.", fmtWater(ml), telegram.EscapeHTML(c.Name))
 	case strings.HasPrefix(cb.Data, "water:add:"):
 		ml, err := strconv.Atoi(strings.TrimPrefix(cb.Data, "water:add:"))
 		if err != nil || ml <= 0 || ml > 5000 {
@@ -151,7 +245,7 @@ func (s *Service) handleWaterCallback(ctx context.Context, cb *CallbackQuery) {
 		s.logger.Warn("water status failed", "user", userID, "err", err)
 		return
 	}
-	if err := s.tg.EditMessageText(ctx, cb.Message.Chat.ID, cb.Message.MessageID, html, waterKeyboard()); err != nil {
+	if err := s.tg.EditMessageText(ctx, cb.Message.Chat.ID, cb.Message.MessageID, html, waterKeyboard(s.waterContainers(ctx, userID)...)); err != nil {
 		// "message is not modified" is harmless (same text); anything else, log.
 		if !strings.Contains(err.Error(), "not modified") {
 			s.logger.Debug("water edit failed", "err", err)

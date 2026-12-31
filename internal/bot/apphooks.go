@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
@@ -23,6 +24,10 @@ type AppHooks struct {
 	store    *postgres.Store
 	logger   *slog.Logger
 	gap      time.Duration // between broadcast messages
+
+	// fb bounds the notices of reports (feedback.go), made on first use.
+	fbOnce sync.Once
+	fb     *feedbackGate
 }
 
 // NewAppHooks builds the hooks over a send-only Telegram client.

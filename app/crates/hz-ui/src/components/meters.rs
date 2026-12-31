@@ -1,25 +1,28 @@
-//! Meters (DESIGN.md §9.15–§9.17): the generic meter, the macro meters of «Сегодня», the water and movement
-//! cards, and the bank day bar (the plate's bite unrolled).
+//! Meters (DESIGN.md §9.15–§9.17): the generic meter, the macro meters of «Сегодня», the water strip and the movement
+//! row, and the bank day bar (the plate's hatched share unrolled).
+
+use std::rc::Rc;
 
 use gpui::{
-    Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, prelude::FluentBuilder as _, px,
-    relative,
+    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathBuilder, RenderOnce, Role, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 
-use super::{Btn, BtnKind, BtnSize, col, row, text};
+use super::{Btn, BtnKind, BtnSize, col, nowrap, row, text};
 use crate::{
-    design::{BODY_M, CAPTION, CAPTION_M, LABEL, Look, NUM_M},
+    design::{BODY_M, CAPTION, LABEL, Look, NUM, NUM_S, POUR, R_CARD, look},
     icons::{Ic, icon},
     model::{
         Light,
         day::{MacroMeter, Movement, Water},
     },
+    motion::{self, Odometer},
 };
 
-/// A meter: `height` tall, radius 4 (5 for 10 tall), a track and a fill of `fraction`.
+/// A meter: `height` tall, round ends, a track and a fill of `fraction`.
 pub fn meter(fraction: f32, height: f32, track: Hsla, fill: Hsla) -> Div {
-    let r = (height / 2.).min(4.);
+    let r = height / 2.;
     div()
         .relative()
         .w_full()
@@ -39,204 +42,253 @@ pub fn meter(fraction: f32, height: f32, track: Hsla, fill: Hsla) -> Div {
         )
 }
 
-/// (fill, track, word colour) of a status light.
+/// (fill, track, word colour) of a status light: every track is `subtle`, the fill and the word say the status.
 pub fn light_colours(l: &Look, light: Light) -> (Hsla, Hsla, Hsla) {
     let p = &l.p;
     match light {
-        Light::Good => (p.good, p.good_tint, p.good_ink),
-        Light::Warn => (p.warn, p.warn_tint, p.warn_ink),
-        Light::Bad => (p.bad, p.bad_tint, p.bad_ink),
+        Light::Good => (p.good, p.subtle, p.good_ink),
+        Light::Warn => (p.warn, p.subtle, p.warn_ink),
+        Light::Bad => (p.bad, p.subtle, p.bad_ink),
     }
 }
 
-/// One macro meter of the four columns: the full name in `CAPTION_M` `ink2`, «66 / 151 г» in `LABEL`, a 6 tall
-/// bar in the status colour, and when there is something to say the word («маловато», «чуть больше», «перебор»)
-/// under the bar in the status ink with `triangle-alert` 14 (DESIGN.md §9.16). The icon goes with the word: next
-/// to the value it covered the unit of «388 / 232 г», which already fills a column of a 402-wide phone.
+/// What a day came to, «перебор 600» or «в норме», the same everywhere a day has a line: its word in the ink of its
+/// light, no pill and no icon.
+pub fn verdict(l: &Look, word: impl Into<gpui::SharedString>, light: Option<Light>) -> Div {
+    let ink = light.map_or(l.p.ink3, |li| light_colours(l, li).2);
+    crate::components::nowrap(l, crate::design::CAPTION_M, ink, word)
+}
+
+/// One macro meter of the four columns: the full name in `CAPTION` `ink2`, «66 / 151» in `NUM`, a 6 tall bar in the
+/// status colour, and when there is something to say the word («маловато», «чуть больше», «перебор») under the bar in
+/// the status ink with `triangle-alert` 14 (DESIGN.md §9.16).
 pub fn macro_cell(l: &Look, m: &MacroMeter) -> gpui::Stateful<Div> {
     let p = l.p;
     let (fill, track, ink) = light_colours(l, m.light);
+    let (value, goal) = m.parts();
     col()
         .id(ElementId::Name(format!("macro-{}", m.kind.name()).into()))
+        // No `min_w_0`: a column is never narrower than its name and value, the row wraps instead.
         .flex_1()
-        .min_w_0()
-        .gap(px(5.))
         .role(Role::ProgressIndicator)
         .aria_label(m.kind.name())
         .aria_numeric_value(m.value)
         .aria_max_numeric_value(m.goal)
         .aria_value(m.a11y())
-        .child(text(l, CAPTION_M, p.ink2, m.kind.name()).whitespace_nowrap())
-        .child(text(l, LABEL, p.ink, m.value_text()).whitespace_nowrap())
-        .child(meter(m.fraction(), 6., track, fill))
+        .child(text(l, CAPTION, p.ink2, m.kind.name()).whitespace_nowrap())
+        .child(
+            row()
+                .items_baseline()
+                .child(nowrap(l, NUM, p.ink, value))
+                .child(nowrap(l, CAPTION, p.ink3, goal)),
+        )
+        .child(div().mt(px(5.)).child(meter(m.fraction(), 6., track, fill)))
         .when(m.notable(), |d| {
             d.child(
                 row()
+                    .mt(px(4.))
                     .gap(px(4.))
-                    .items_center()
-                    .child(icon(Ic::TriangleAlert, 14., ink).flex_none())
-                    .child(text(l, CAPTION, ink, m.word).whitespace_nowrap()),
+                    .items_start()
+                    .child(
+                        div()
+                            .pt(px(2.))
+                            .flex_none()
+                            .child(icon(Ic::TriangleAlert, 14., ink)),
+                    )
+                    .child(text(l, CAPTION, ink, m.word)),
             )
         })
 }
 
-/// The macro meters as rows (component sheet, wide layouts): name, bar, «66 / 151 г», the word — «по графику» too.
-pub fn macro_rows(l: &Look, meters: &[MacroMeter]) -> Div {
-    let p = l.p;
-    super::surface::card(l)
-        .px(px(14.))
-        .py(px(12.))
-        .gap(px(10.))
-        .children(meters.iter().map(|m| {
-            let (fill, track, ink) = light_colours(l, m.light);
+/// The macros of «Сегодня»: four columns straight on the table, a 2 × 2 grid from text scale 1,2.
+pub fn macro_row(l: &Look, meters: &[MacroMeter]) -> Div {
+    let mut cells = meters.iter().map(|m| macro_cell(l, m));
+    // Two pairs that wrap: four columns where they fit, a 2 × 2 grid on a narrow phone (320 pt) where «290 / 232»
+    // would not fit a quarter of the row.
+    let mut pairs = Vec::new();
+    while let (Some(a), b) = (cells.next(), cells.next()) {
+        pairs.push(
             row()
-                .gap(px(12.))
-                .child(
-                    text(l, CAPTION_M, p.ink, m.kind.name())
-                        .w(px(76.))
-                        .whitespace_nowrap(),
-                )
-                .child(div().flex_1().child(meter(m.fraction(), 6., track, fill)))
-                .child(
-                    text(l, LABEL, p.ink, m.value_text())
-                        .whitespace_nowrap()
-                        .min_w(px(64.))
-                        .text_right(),
-                )
-                .child(text(l, CAPTION, ink, m.word).whitespace_nowrap().w(px(84.)))
-        }))
+                .flex_1()
+                .items_start()
+                .gap(px(14.))
+                .when(l.large_text(), |d| d.w_full().flex_none())
+                .child(a)
+                .children(b),
+        );
+    }
+    row().flex_wrap().items_start().gap(px(14.)).children(pairs)
 }
 
-/// The macro card of «Сегодня»: four columns, a 2 × 2 grid from text scale 1,2.
-pub fn macro_card(l: &Look, meters: &[MacroMeter]) -> Div {
-    let cells: Vec<_> = meters.iter().map(|m| macro_cell(l, m)).collect();
-    let card = super::surface::card(l).px(px(14.)).py(px(12.));
-    if l.large_text() {
-        let mut it = cells.into_iter();
-        let mut rows = Vec::new();
-        while let (Some(a), b) = (it.next(), it.next()) {
-            rows.push(row().items_start().gap(px(12.)).child(a).children(b));
+/// The outline of a vessel `w` × `h` with corners `r`, filled from the left up to `x` (gpui clips a child to its
+/// parent's rectangle only, so the level follows the corners itself).
+fn level_outline((w, h): (f32, f32), r: f32, x: f32) -> Vec<(f32, f32)> {
+    let r = r.min(w / 2.).min(h / 2.);
+    let x = x.clamp(0., w);
+    // How far the edge lies from the top (and from the bottom) at `x`.
+    let round = |x: f32| {
+        let d = (r - x.min(w - x)).max(0.);
+        r - (r * r - d * d).max(0.).sqrt()
+    };
+    // Fine steps along the corners only.
+    let mut xs: Vec<f32> = (0..=12).map(|i| r * i as f32 / 12.).collect();
+    xs.extend((0..=12).map(|i| w - r + r * i as f32 / 12.));
+    xs.retain(|v| *v < x);
+    xs.push(x);
+    let mut v: Vec<(f32, f32)> = xs.iter().map(|&x| (x, round(x))).collect();
+    v.extend(xs.iter().rev().map(|&x| (x, h - round(x))));
+    v
+}
+
+type Tap = Rc<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+/// The water of the day in one strip that is the vessel itself: `glass-water`, «1 250 из 2 700 мл» over the level,
+/// and the quick button with what one tap pours (a container's «750», else «250»).
+#[derive(IntoElement)]
+pub struct WaterStrip {
+    water: Water,
+    add_ml: i64,
+    add_a11y: String,
+    on_add: Tap,
+}
+
+impl WaterStrip {
+    pub fn new(
+        water: Water,
+        add_ml: i64,
+        add_a11y: String,
+        on_add: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            water,
+            add_ml,
+            add_a11y,
+            on_add: Rc::new(on_add),
         }
-        card.gap(px(12.)).children(rows)
-    } else {
-        card.flex_row().items_start().gap(px(12.)).children(cells)
     }
 }
 
-/// The water card: `glass-water` 16 + «Вода», «1,25» `NUM_M` + « из 2,7 л», a 6 tall meter, «+250 мл».
-pub fn water_card(
-    l: &Look,
-    w: Water,
-    on_add: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> gpui::Stateful<Div> {
-    let p = l.p;
-    let (num, rest) = w.parts();
-    super::surface::card(l)
-        .id("water-card")
-        .flex_1()
-        .min_w_0()
-        .px(px(14.))
-        .py(px(12.))
-        .gap(px(6.))
-        .child(
-            row()
-                .gap(px(6.))
-                .child(icon(Ic::GlassWater, 16., p.water_ink))
-                .child(text(l, CAPTION_M, p.water_ink, "Вода")),
-        )
-        .child(
-            row()
-                .items_end()
-                .child(text(l, NUM_M, p.ink, num))
-                .child(text(l, CAPTION, p.ink3, rest).pb(px(2.))),
-        )
-        .child(
-            div()
-                .id("water-meter")
-                .role(Role::ProgressIndicator)
-                .aria_label(format!(
-                    "Вода, {} литра из {}",
-                    crate::fmt::liters_number(w.ml, 2),
-                    crate::fmt::liters_number(w.goal_ml, 2)
-                ))
-                .child(meter(w.fraction(), 6., p.water_tint, p.water)),
-        )
-        .child(
-            div().mt(px(2.)).child(
-                Btn::new("water-add", BtnKind::Water, BtnSize::S)
-                    .label("+250\u{00A0}мл")
-                    .icon(Ic::Plus)
-                    .block()
-                    .mark("today-water-add")
-                    .on_click(on_add),
-            ),
-        )
-}
-
-/// The movement card: `heart-pulse` 16 + «Движение», steps, what a workout repaid, where it came from.
-pub fn movement_card(l: &Look, m: &Movement) -> Div {
-    let p = l.p;
-    let steps = crate::fmt::int(m.steps);
-    super::surface::card(l)
-        .flex_1()
-        .min_w_0()
-        .px(px(14.))
-        .py(px(12.))
-        .gap(px(6.))
-        .child(
-            row()
-                .gap(px(6.))
-                .child(icon(Ic::HeartPulse, 16., p.ink2))
-                .child(text(l, CAPTION_M, p.ink2, "Движение")),
-        )
-        .child(
-            row().items_end().child(text(l, NUM_M, p.ink, steps)).child(
-                text(
-                    l,
-                    CAPTION,
-                    p.ink3,
-                    format!(" {}", crate::fmt::plural(m.steps, crate::fmt::words::STEPS)),
+impl RenderOnce for WaterStrip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let l = look(cx);
+        let p = l.p;
+        let w = self.water;
+        let level = motion::spring_to("water-strip-level", w.fraction(), None, POUR, window, cx);
+        let (num, rest) = w.ml_parts();
+        let on_add = self.on_add;
+        row()
+            .id("water-strip")
+            .relative()
+            .min_h(px(56.))
+            .pl(px(16.))
+            .pr(px(6.))
+            .py(px(6.))
+            .gap(px(10.))
+            .rounded(px(R_CARD))
+            .bg(p.water_tint)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, _| {
+                        let (w, h) = (b.size.width.as_f32(), b.size.height.as_f32());
+                        let x = w * level.clamp(0., 1.);
+                        if x < 0.5 {
+                            return;
+                        }
+                        let pts: Vec<_> = level_outline((w, h), R_CARD, x)
+                            .into_iter()
+                            .map(|(x, y)| b.origin + gpui::point(px(x), px(y)))
+                            .collect();
+                        let mut path = PathBuilder::fill();
+                        path.add_polygon(&pts, true);
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, p.water_level);
+                        }
+                    },
                 )
-                .pb(px(2.)),
-            ),
-        )
-        .when_some(m.credit.clone(), |d, (title, kcal)| {
-            let verb = crate::model::Gender::of(&title).past("погасил");
-            d.child(
-                l.role(div(), CAPTION.sized(13., 17.))
-                    .text_color(p.ink2)
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                row()
+                    .id("water-meter")
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .role(Role::ProgressIndicator)
+                    .aria_label(tf!(
+                        "Вода, {} литра из {}",
+                        "Water, {} of {} liters",
+                        crate::fmt::liters_number(w.ml, 2),
+                        crate::fmt::liters_number(w.goal_ml, 2)
+                    ))
                     .child(
-                        gpui::StyledText::new(format!(
-                            "{title} {verb} {}\u{00A0}ккал долга",
-                            crate::fmt::int(kcal)
-                        ))
-                        .with_highlights(credit_highlight(
-                            l,
-                            &format!("{title} {verb} "),
-                            kcal,
-                        )),
+                        div()
+                            .flex_none()
+                            .child(icon(Ic::GlassWater, 20., p.water_ink)),
+                    )
+                    .child(
+                        row()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_baseline()
+                            .gap_x(px(5.))
+                            .child(Odometer::new("water-strip-ml", num, NUM_S, p.water_ink))
+                            .child(nowrap(
+                                &l,
+                                LABEL.face(crate::design::Face::Text),
+                                p.water_ink,
+                                rest,
+                            )),
                     ),
             )
-        })
-        .child(text(l, CAPTION, p.ink3, m.source.clone()))
+            .child(
+                Btn::new("water-add", BtnKind::OnWater, BtnSize::S)
+                    .label(crate::fmt::int(self.add_ml))
+                    .icon(Ic::Plus)
+                    .height(44.)
+                    .pad_x(18.)
+                    .a11y(self.add_a11y)
+                    .mark("today-water-add")
+                    .on_click(move |ev, w, cx| on_add(ev, w, cx)),
+            )
+    }
 }
 
-/// «72 ккал» of «Прогулка 25 мин погасила 72 ккал долга» in `good_ink` Medium; `prefix` is the text before it.
-fn credit_highlight(
-    l: &Look,
-    prefix: &str,
-    kcal: i64,
-) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
-    let num = format!("{}\u{00A0}ккал", crate::fmt::int(kcal));
-    let start = prefix.len();
-    vec![(
-        start..start + num.len(),
-        gpui::HighlightStyle {
-            color: Some(l.p.good_ink),
-            font_weight: Some(gpui::FontWeight::MEDIUM),
-            ..Default::default()
-        },
-    )]
+/// Movement from Health in one quiet row: the steps and where they came from; what a workout gave back of the bank's
+/// cut at the right. Steps and active energy never raise the norm.
+pub fn movement_row(l: &Look, m: &Movement) -> gpui::Stateful<Div> {
+    let p = l.p;
+    let steps = crate::fmt::count(m.steps, crate::fmt::words::STEPS);
+    let mut said = format!("{steps}, {}", m.source);
+    let credit = m.credit.as_ref().map(|(title, kcal)| {
+        let verb = crate::model::Gender::gave_back(title);
+        let kcal_s = crate::fmt::kcal(*kcal as f64);
+        said = format!("{said}. {title} {verb} {kcal_s}");
+        col()
+            .items_end()
+            .child(nowrap(
+                l,
+                NUM.sized(14., 18.),
+                p.good_ink,
+                format!("+{kcal_s}"),
+            ))
+            .child(nowrap(l, CAPTION, p.ink2, title.clone()))
+    });
+    row()
+        .id("today-movement")
+        .gap(px(12.))
+        .role(Role::Label)
+        .aria_label(said)
+        .child(div().flex_none().child(icon(Ic::Footprints, 20., p.ink2)))
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .when(m.steps > 0, |d| d.child(text(l, LABEL, p.ink, steps)))
+                .child(text(l, CAPTION, p.ink3, m.source.clone())),
+        )
+        .children(credit)
 }
 
 /// One day of the bank (§9.15): the date in `BODY_M` and «−200 +72 прогулка = 1 972» at the right; 7 under it
@@ -302,7 +354,8 @@ pub fn bank_day(
                                 top_right: px(5.),
                                 bottom_right: px(5.),
                             };
-                            window.paint_quad(gpui::fill(b, p.warn_tint).corner_radii(corners));
+                            let (ground, ink) = super::plate::bank_colours(&p);
+                            window.paint_quad(gpui::fill(b, ground).corner_radii(corners));
                             // The cut's end is round like the bar: the stripes are clipped to the same shape.
                             let (x1, y0, y1) = (
                                 b.origin.x + b.size.width,
@@ -320,11 +373,32 @@ pub fn bank_day(
                                 ));
                             }
                             region.push(gpui::point(x0, px(y1)));
-                            super::plate::paint_hatch_rising(window, &region, p.warn, 2., 6.);
+                            super::plate::paint_hatch_rising(window, &region, ink, 2., 6.);
                         },
                     )
                     .absolute()
                     .inset_0(),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_level_follows_the_strips_corners() {
+        for x in [1., 10., 160., 345., 358.] {
+            let v = level_outline((358., 56.), 20., x);
+            assert!(
+                v.iter()
+                    .all(|&(px, py)| (0. ..=x).contains(&px) && (0. ..=56.).contains(&py))
+            );
+            assert_eq!(v[0], (0., 20.));
+        }
+        // In the middle the edge is straight, at the full level it is the vessel's own.
+        let v = level_outline((358., 56.), 20., 160.);
+        assert!(v.contains(&(160., 0.)) && v.contains(&(160., 56.)));
+        assert!(level_outline((358., 56.), 20., 358.).contains(&(358., 20.)));
+    }
 }

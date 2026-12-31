@@ -37,9 +37,9 @@ data class LocalNotification(
 
         fun fromJson(o: JSONObject): LocalNotification {
             val category = o.optString("category", "reminder")
-            if (category !in CATEGORIES) throw BridgeError.invalidArgs("Неизвестная категория уведомления: $category")
+            if (category !in CATEGORIES) throw BridgeError.invalidArgs(L10n.tr("Неизвестная категория уведомления: $category", "Unknown notification category: $category"))
             val id = o.requireString("id")
-            if (id.isBlank()) throw BridgeError.invalidArgs("Пустой id уведомления")
+            if (id.isBlank()) throw BridgeError.invalidArgs(L10n.tr("Пустой id уведомления", "Empty notification id"))
             return LocalNotification(
                 id = id,
                 atMs = o.optLong("at_ms", 0L),

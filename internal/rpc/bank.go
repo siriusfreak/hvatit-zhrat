@@ -7,6 +7,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
 )
@@ -179,7 +180,7 @@ func bankCall(ctx context.Context, d *Deps) (diaryCall, postgres.AppUser, error)
 
 func (s *bankServer) GetBank(ctx context.Context, req *hzv1.GetBankRequest) (*hzv1.GetBankResponse, error) {
 	if h := req.GetHorizonDays(); h < 0 || h > views.BankMaxHorizon {
-		return nil, diaryInvalid("Горизонт банка — от 1 до 60 дней (0 — по умолчанию).")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Горизонт банка — от 1 до 60 дней (0 — по умолчанию).", "The bank's horizon is 1 to 60 days (0 = the default)."))
 	}
 	dc, u, err := bankCall(ctx, s.d)
 	if err != nil {
@@ -224,7 +225,7 @@ func (s *bankServer) ApplyCarry(ctx context.Context, req *hzv1.ApplyCarryRequest
 		days = views.CarryDefaultDays
 	}
 	if days < 1 || days > views.CarryMaxDays {
-		return nil, diaryInvalid("Разнести можно на 1–14 дней.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Разнести можно на 1–14 дней.", "It can be spread over 1–14 days."))
 	}
 	dc, u, err := bankCall(ctx, s.d)
 	if err != nil {
@@ -236,9 +237,9 @@ func (s *bankServer) ApplyCarry(ctx context.Context, req *hzv1.ApplyCarryRequest
 	}
 	switch {
 	case plan.Skip == views.CarrySkipAlreadyCarried:
-		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_ALREADY_DONE, plan.SkipMessage())
+		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_ALREADY_DONE, plan.SkipMessageIn(i18n.From(ctx)))
 	case !plan.Possible():
-		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_UNSPECIFIED, plan.SkipMessage())
+		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_UNSPECIFIED, plan.SkipMessageIn(i18n.From(ctx)))
 	}
 	today := dc.today()
 	var rows []postgres.DayDelta
@@ -246,7 +247,7 @@ func (s *bankServer) ApplyCarry(ctx context.Context, req *hzv1.ApplyCarryRequest
 		rows = append(rows, postgres.DayDelta{Day: today.AddDate(0, 0, r.Offset), DeltaKcal: r.Delta})
 	}
 	if err := s.d.Store.ApplyCarry(ctx, dc.c.UserID, plan.Reason, rows); errors.Is(err, postgres.ErrAlreadyCarried) {
-		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_ALREADY_DONE, "Вчерашний баланс уже перенесён.")
+		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_ALREADY_DONE, i18n.Tr(ctx, "Вчерашний баланс уже перенесён.", "Yesterday's balance has already been carried over."))
 	} else if err != nil {
 		return nil, diaryStoreErr(ctx, s.d, "apply carry", err)
 	}
@@ -296,7 +297,7 @@ func (s *bankServer) PreviewSpread(ctx context.Context, _ *hzv1.PreviewSpreadReq
 func (s *bankServer) SpreadBank(ctx context.Context, req *hzv1.SpreadBankRequest) (*hzv1.SpreadBankResponse, error) {
 	days := int(req.GetDays())
 	if days < 1 || days > views.SpreadMaxDays {
-		return nil, diaryInvalid("Разложить банк можно на 1–14 дней.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Разложить банк можно на 1–14 дней.", "The bank can be spread over 1–14 days."))
 	}
 	dc, u, err := bankCall(ctx, s.d)
 	if err != nil {

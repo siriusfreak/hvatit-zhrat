@@ -86,7 +86,7 @@ func TestPages(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"Хватит жрать", "Подтвердить", "/app", "https://t.me/hvatit_bot", "Apple Health", "1\u2009436 ккал",
+		{"/", []string{"Хватит жрать", "Записать", "/app", "https://t.me/hvatit_bot", "Apple Health", "1\u2009436 ккал",
 			"Голосом и текстом", "получает ИИ — Anthropic (Claude) — только", "на сервере оператора (Германия)", "© ", "Павел Петров"}},
 		{"/privacy", []string{
 			"Политика конфиденциальности", "имя, имя пользователя, адрес e-mail", "Anthropic", "явного согласия",
@@ -178,6 +178,31 @@ func TestPagesOfAGenericServer(t *testing.T) {
 		"Оператор подтверждает", "Этот сервер работает без HTTPS", "on the operator’s own servers"} {
 		if !strings.Contains(body, w) {
 			t.Errorf("own model, plain HTTP: missing %q", w)
+		}
+	}
+	// Reports from the app (ADR-0006): what they hold and, with FEEDBACK_RETENTION_DAYS, how long the done ones stay.
+	if !strings.Contains(body, "Сообщения о проблемах") || strings.Contains(body, "удаляются через") {
+		t.Error("the reports paragraph, without a retention period")
+	}
+	cfg = generic()
+	cfg.FeedbackRetentionDays = 180
+	_, body = get(t, newSite(t, cfg), http.MethodGet, "/privacy")
+	for _, w := range []string{"удаляются через 180 дней после получения", "removed 180 days after they came", "в ИИ они не отправляются"} {
+		if !strings.Contains(body, w) {
+			t.Errorf("reports retention: missing %q", w)
+		}
+	}
+	if strings.Contains(body, "остаётся в их чатах") {
+		t.Error("no Telegram notices on this server, yet the page speaks of their copies")
+	}
+	// With Telegram notices the page says their copies stay in the administrators' chats (account deletion and
+	// retention do not reach Telegram).
+	cfg.FeedbackTelegram = true
+	_, body = get(t, newSite(t, cfg), http.MethodGet, "/privacy")
+	for _, w := range []string{"в приложении и в Telegram", "остаётся в их чатах с ботом", "после получения (кроме копий в Telegram администраторов",
+		"сообщения о проблемах (кроме их копий в Telegram администраторов)", "stays in their chats until they delete it"} {
+		if !strings.Contains(body, w) {
+			t.Errorf("reports with Telegram notices: missing %q", w)
 		}
 	}
 	// Security regression (major): a gateway in the operator's network (LiteLLM, one-api) was taken for the

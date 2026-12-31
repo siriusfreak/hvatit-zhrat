@@ -10,12 +10,18 @@ import (
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/agent"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
 
 // fakeAgent (HZ_FAKE_AGENT=1) answers deterministically without any model,
 // for end-to-end runs of the app and for tests:
 //   - every new photo adds «Тестовое блюдо N», 250 г, 350 ккал; the draft is
-//     confident and offers two refinements;
+//     confident and offers two refinements that carry their corrections
+//     (ADR-0004): «Порция больше» ×1.5, «Без соуса» removes the last item
+//     (with a single item it has no correction and asks the AI again);
+//   - "#question" in the text gets a proposal with a question inside it:
+//     «Сколько съели?» — «Всё (~N ккал)» (the default), «Половину (~N/2 ккал)»
+//     (×0.5) and «Другое количество» (no correction);
 //   - a photo group hinted as a receipt becomes NOT_FOOD with a note;
 //   - a text without photos becomes one item named after the text, 350 ккал;
 //   - a correction of a draft adds «Поправка: …», 50 ккал;
@@ -23,6 +29,10 @@ import (
 //   - a first text with "?" gets a question («Сколько съели?») instead;
 //   - tea, coffee, soup, juice, compote or water in the text («с чаем», «воды») bring 250 мл,
 //     «на N дня/дней» splits the proposal over N days;
+//   - a text without photos naming a bottle or a glass («выпил бутылку», «стакан») while the person has a
+//     container of that kind (the default one if it is, else the only one) is a water-only draft of it, full;
+//     «пол» in it makes it half, and the draft offers «Половина» as a chip (ADR-0005). A glass when the person
+//     has only a bottle is no container: the usual text draft;
 //   - "#fail" in the text is an error (to exercise failures and retries).
 type fakeAgent struct {
 	hint string
@@ -31,9 +41,34 @@ type fakeAgent struct {
 var (
 	fakeSplitRE = regexp.MustCompile(`на (\d{1,2}) дн`)
 	fakeWaterRE = regexp.MustCompile(`(?i)ча[йяюе]|кофе|суп|сок|компот|вод[аыуое]`)
+	fakePourRE  = regexp.MustCompile(`(?i)бутылк|стакан|bottle|glass`)
+	fakeGlassRE = regexp.MustCompile(`(?i)стакан|glass`)
 )
 
 const fakeAnswerPrefix = "Ответ на вопрос"
+
+// fakeContainer is the container a text names by its kind (a glass, else a bottle): the default one when it is of
+// that kind, else the only live one of that kind; none when the kind has no container or several.
+func fakeContainer(list []postgres.Container, caption string) (postgres.Container, bool) {
+	kind := "bottle"
+	if fakeGlassRE.MatchString(caption) {
+		kind = "glass"
+	}
+	var of []postgres.Container
+	for _, c := range list {
+		if c.Deleted() || c.Kind != kind {
+			continue
+		}
+		if c.IsDefault {
+			return c, true
+		}
+		of = append(of, c)
+	}
+	if len(of) == 1 {
+		return of[0], true
+	}
+	return postgres.Container{}, false
+}
 
 func (f fakeAgent) Process(ctx context.Context, in agent.ProcessInput) (agent.ProcessResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -74,6 +109,31 @@ func (f fakeAgent) Process(ctx context.Context, in agent.ProcessInput) (agent.Pr
 	if in.Draft == nil && strings.Contains(caption, "?") && !strings.Contains(caption, fakeAnswerPrefix) {
 		res.Question = &agent.Question{Text: "Сколько съели?", Options: []string{"Всё", "Половину"}}
 		return res, nil
+	}
+
+	if in.Draft == nil && len(in.Images) == 0 && fakePourRE.MatchString(caption) {
+		if c, ok := fakeContainer(in.Containers, caption); ok {
+			f := 1.0
+			if strings.Contains(strings.ToLower(caption), "пол") {
+				f = 0.5
+			}
+			ml := domain.PourML(c.VolumeML, f)
+			at := in.DefaultEatenAt
+			if at.IsZero() {
+				at = in.Now
+			}
+			e := domain.MealEntry{TGUserID: in.UserID, EatenAt: at, Confidence: domain.ConfidenceHigh, Source: domain.SourceText,
+				Description: "Вода · " + c.Name, WaterML: ml,
+				Items: []domain.MealItem{{Name: "Вода · " + c.Name, Grams: float64(ml), Source: domain.ItemSourceModel}},
+				Water: &domain.MealWater{ContainerID: c.ID, Name: c.Name, Fraction: f, WaterOnly: true}}
+			domain.EnsureItemKeys(&e)
+			res.Proposed = &e
+			half := domain.PourML(c.VolumeML, 0.5)
+			res.Refinements = []string{fmt.Sprintf("Половина · %d мл", half)}
+			res.RefinementPatches = []domain.Patch{{Label: res.Refinements[0],
+				Ops: []domain.PatchOp{{Op: domain.OpPour, ContainerID: c.ID, Fraction: 0.5, WaterML: half, Text: c.Name}}}}
+			return res, nil
+		}
 	}
 
 	var e domain.MealEntry
@@ -127,8 +187,26 @@ func (f fakeAgent) Process(ctx context.Context, in agent.ProcessInput) (agent.Pr
 		e.WaterML = 250
 	}
 	e.SumTotals()
+	domain.EnsureItemKeys(&e)
 	res.Proposed = &e
 	res.Refinements = []string{"Порция больше", "Без соуса"}
+	res.RefinementPatches = []domain.Patch{{Label: "Порция больше", Ops: []domain.PatchOp{{Op: domain.OpScale, Factor: 1.5}}}, {Label: "Без соуса"}}
+	if len(e.Items) > 1 {
+		res.RefinementPatches[1].Ops = []domain.PatchOp{{Op: domain.OpRemove, Key: e.Items[len(e.Items)-1].Key}}
+	}
+	if strings.Contains(caption, "#question") && in.Draft == nil {
+		high := domain.PatchOp{Op: domain.OpConfidence, Confidence: domain.ConfidenceHigh}
+		res.Question = &agent.Question{
+			Text:    "Сколько съели?",
+			Options: []string{fmt.Sprintf("Всё (~%.0f ккал)", e.TotalKcal), fmt.Sprintf("Половину (~%.0f ккал)", e.TotalKcal/2), "Другое количество"},
+			OptionPatches: []domain.Patch{
+				{Ops: []domain.PatchOp{high}},
+				{Ops: []domain.PatchOp{{Op: domain.OpScale, Factor: 0.5}, high}},
+				{},
+			},
+		}
+		e.Confidence = domain.ConfidenceMedium
+	}
 	res.SplitDays = in.DraftSplitDays
 	if m := fakeSplitRE.FindStringSubmatch(caption); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil {

@@ -299,6 +299,17 @@ pub struct ServerState {
     pub sessions: Vec<String>,
     /// SignOut calls.
     pub sign_outs: u32,
+    /// client_group_id of a group that joined another draft (`join_nearby`) → that draft.
+    pub aliases: HashMap<String, i64>,
+}
+
+/// The capture times of a draft's photos, as an interval (ms).
+fn photo_span(photos: &[pb::Photo]) -> Option<(i64, i64)> {
+    let times: Vec<i64> = photos
+        .iter()
+        .filter_map(|p| p.taken_at.as_ref().map(crate::time::from_proto))
+        .collect();
+    Some((*times.iter().min()?, *times.iter().max()?))
 }
 
 #[derive(Clone, Default)]
@@ -418,6 +429,7 @@ pub fn err(code: Code, reason: pb::Reason, msg: &str) -> ApiError {
         message: msg.into(),
         detail: msg.into(),
         details: Vec::new(),
+        human: crate::api::has_cyrillic(msg),
     }
 }
 
@@ -576,10 +588,22 @@ impl Backend for FakeBackend {
                 return Ok(pb::SubmitPhotoGroupResponse {
                     draft: Some(d.clone()),
                     duplicate: true,
+                    joined: false,
+                    joined_meal_id: 0,
                 });
             }
-            s.next_draft += 1;
-            let id = s.next_draft;
+            if let Some(d) = s
+                .aliases
+                .get(&req.client_group_id)
+                .and_then(|id| s.drafts.get(id))
+            {
+                return Ok(pb::SubmitPhotoGroupResponse {
+                    draft: Some(d.clone()),
+                    duplicate: true,
+                    joined: true,
+                    joined_meal_id: 0,
+                });
+            }
             let photos: Vec<pb::Photo> = req
                 .photo_keys
                 .iter()
@@ -594,6 +618,48 @@ impl Backend for FakeBackend {
                         })
                 })
                 .collect();
+            // ADR-0004 §5.2, simply: an open photo draft whose photos are within 45 minutes of these.
+            const WINDOW: i64 = 45 * 60_000;
+            let near = (req.join_nearby && req.origin != pb::DraftOrigin::Auto as i32)
+                .then(|| photo_span(&photos))
+                .flatten()
+                .and_then(|(t0, t1)| {
+                    s.drafts.values().find_map(|d| {
+                        use pb::DraftStatus as S;
+                        let st = S::try_from(d.status).unwrap_or(S::Unspecified);
+                        if !matches!(
+                            st,
+                            S::Queued | S::Processing | S::Ready | S::NeedsAnswer | S::Failed
+                        ) {
+                            return None;
+                        }
+                        let (a, b) = photo_span(&d.photos)?;
+                        let gap = (t0 - b).max(a - t1).max(0);
+                        (gap <= WINDOW).then_some(d.id)
+                    })
+                });
+            if let Some(id) = near {
+                let d = s.drafts.get_mut(&id).expect("found above");
+                d.photos.extend(photos);
+                d.joins.push(pb::DraftJoin {
+                    client_group_id: req.client_group_id.clone(),
+                    photo_keys: req.photo_keys.clone(),
+                    origin: req.origin,
+                    at: None,
+                });
+                d.version += 1;
+                d.status = pb::DraftStatus::Queued as i32;
+                let d = d.clone();
+                s.aliases.insert(req.client_group_id.clone(), id);
+                return Ok(pb::SubmitPhotoGroupResponse {
+                    draft: Some(d),
+                    duplicate: false,
+                    joined: true,
+                    joined_meal_id: 0,
+                });
+            }
+            s.next_draft += 1;
+            let id = s.next_draft;
             let d = pb::Draft {
                 id,
                 version: 1,
@@ -609,6 +675,8 @@ impl Backend for FakeBackend {
             Ok(pb::SubmitPhotoGroupResponse {
                 draft: Some(d),
                 duplicate: false,
+                joined: false,
+                joined_meal_id: 0,
             })
         })
     }
@@ -700,6 +768,7 @@ impl Backend for FakeBackend {
                         "Черновик изменился".into()
                     },
                     meal_ids: if ok { vec![r.draft_id * 10] } else { vec![] },
+                    water_ids: vec![],
                 });
             }
             let open_count = s

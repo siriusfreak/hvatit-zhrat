@@ -17,28 +17,11 @@ pub fn platform(cx: &App) -> Option<&Platform> {
 }
 
 /// Asks the platform to show or hide the soft keyboard: gpui inputs do not raise it by themselves on iOS, and
-/// Android opens only the default layout. Fields call this on focus and blur.
+/// Android opens only the default layout. Fields do not call this: [`crate::keyboard`] does, from what is drawn.
 pub fn keyboard(cx: &App, show: bool, kind: KeyboardKind) {
     if let Some(p) = platform(cx) {
         p.system.keyboard(show, kind);
     }
-}
-
-/// Puts the soft keyboard away when the field of `cx`'s entity is dropped while it has the focus: its screen was
-/// popped («‹ Нашлось» from S16), its sheet closed («Отправить» of the text sheet). A dropped field never reports
-/// the blur that puts the keyboard down, so it stayed over the next screen. `focused` reads the entity's own flag,
-/// kept by its Focus and Blur events; a field that lost the focus before (its screen pushed under another) does
-/// nothing here.
-pub fn keyboard_down_on_release<T: 'static>(
-    cx: &mut gpui::Context<T>,
-    focused: impl Fn(&T) -> bool + 'static,
-) {
-    cx.on_release(move |this, cx| {
-        if focused(this) {
-            keyboard(cx, false, KeyboardKind::Default);
-        }
-    })
-    .detach();
 }
 
 /// One haptic tick (swipe threshold, confirm).
@@ -70,13 +53,40 @@ impl Insets {
     };
 }
 
+/// A bottom inset from this up is a keyboard (the phones draw behind it), not a navigation bar.
+pub(crate) const KEYBOARD_INSET: f32 = 100.;
+
+/// The bottom inset without a keyboard, as last reported.
+#[derive(Clone, Copy, Default)]
+struct RestBottom(f32);
+
+impl Global for RestBottom {}
+
+/// What the system covers now, the keyboard included.
 pub fn insets(cx: &App) -> Insets {
     cx.try_global::<Insets>().copied().unwrap_or_default()
+}
+
+/// The insets of a page without a text field: a keyboard over it belongs to a sheet, or is on its way out after the
+/// screen before.
+pub fn resting_insets(cx: &App) -> Insets {
+    let ins = insets(cx);
+    if ins.bottom < KEYBOARD_INSET {
+        return ins;
+    }
+    let rest = cx.try_global::<RestBottom>().copied().unwrap_or_default();
+    Insets {
+        bottom: rest.0,
+        ..ins
+    }
 }
 
 /// Sets the insets and redraws: shells call it at start and whenever the system reports new ones.
 pub fn set_insets(insets: Insets, cx: &mut App) {
     if cx.try_global::<Insets>() != Some(&insets) {
+        if insets.bottom < KEYBOARD_INSET {
+            cx.set_global(RestBottom(insets.bottom));
+        }
         cx.set_global(insets);
         cx.refresh_windows();
     }
@@ -108,4 +118,27 @@ pub fn now(cx: &App) -> jiff::Zoned {
         .map(|z| z.0.get())
         .unwrap_or_else(|| hz_core::time::zone(""));
     jiff::Timestamp::now().to_zoned(tz)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_page_without_a_field_keeps_its_height(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let up = Insets {
+                bottom: 336.,
+                ..Insets::IPHONE
+            };
+            // The keyboard is all that was ever reported.
+            set_insets(up, cx);
+            assert_eq!(resting_insets(cx).bottom, 0.);
+            set_insets(Insets::IPHONE, cx);
+            assert_eq!(resting_insets(cx), Insets::IPHONE);
+            set_insets(up, cx);
+            assert_eq!(insets(cx).bottom, 336.);
+            assert_eq!(resting_insets(cx), Insets::IPHONE);
+        });
+    }
 }

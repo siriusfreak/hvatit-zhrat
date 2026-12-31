@@ -12,7 +12,7 @@
 //!    embedded mode with the app's assets and the main window (`hz_ui::build_root`). Swift then takes the window
 //!    with `gpui_ios_get_window()` and drives its frames.
 //! 3. A BGTask launch handler → [`hz_ios_bg_run`]: `hz_core::background::run`, then `hz_ios_bg_done`.
-//! 4. «Подтвердить все» tapped on a notification while no scene is in front → [`hz_ios_notification_action`]:
+//! 4. «Записать все» tapped on a notification while no scene is in front → [`hz_ios_notification_action`]:
 //!    `hz_core::background::handle_notification`, then `hz_ios_bg_done`, so iOS keeps the process alive until the
 //!    drafts are confirmed.
 //!
@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use hz_core::native::NativePlatform;
-use hz_core::platform::{KeyboardKind, Platform, PlatformEvent};
+use hz_core::platform::{Platform, PlatformEvent};
 
 pub use channel::IosChannel;
 
@@ -231,6 +231,7 @@ pub(crate) fn describe_event(ev: &PlatformEvent) -> String {
         PlatformEvent::PhotosChanged => "photos_changed".to_string(),
         PlatformEvent::Lifecycle { state } => format!("lifecycle {state}"),
         PlatformEvent::Share { paths } => format!("share of {} file(s)", paths.len()),
+        PlatformEvent::Shake => "shake".to_string(),
     }
 }
 
@@ -258,7 +259,7 @@ pub unsafe extern "C" fn hz_ios_bg_run(task_id: *const c_char, deadline_ms: i64,
     }
 }
 
-/// A notification action that arrived while no scene is in front (the person tapped «Подтвердить все» on the lock
+/// A notification action that arrived while no scene is in front (the person tapped «Записать все» on the lock
 /// screen): `hz_core::background::handle_notification` confirms exactly the drafts the notification named, then
 /// Swift's `hz_ios_bg_done(token, ok)` lets iOS suspend the process again. Other actions only answer `true`.
 ///
@@ -292,8 +293,9 @@ pub unsafe extern "C" fn hz_ios_notification_action(
     }
 }
 
-/// `app.keyboard` arrives in Swift (the native bridge is cross-platform); Swift calls this on the main thread so
-/// gpui-mobile's hidden text view becomes or stops being the first responder.
+/// `app.keyboard` asked for off the main thread goes through Swift (from gpui's thread `IosChannel` does it by
+/// itself, in the order asked); Swift calls this on the main thread so gpui-mobile's hidden text view becomes or
+/// stops being the first responder.
 ///
 /// # Safety
 /// `kind` is null or a NUL-terminated UTF-8 string valid for the duration of the call.
@@ -302,14 +304,40 @@ pub unsafe extern "C" fn hz_ios_keyboard(show: bool, kind: *const c_char) {
     // SAFETY: as in `hz_native_result`.
     let kind = unsafe { sys::string_from_c(kind) }.unwrap_or_default();
     guarded("hz_ios_keyboard", || {
-        let kind = match kind.as_str() {
-            "number" => KeyboardKind::Number,
-            "decimal" => KeyboardKind::Decimal,
-            "email" => KeyboardKind::Email,
-            _ => KeyboardKind::Default,
-        };
-        launch::keyboard(show, kind);
+        launch::set_keyboard(crate::keyboard::request(
+            &serde_json::json!({ "show": show, "kind": kind }),
+        ));
     });
+}
+
+/// The free part of the gpui view, which covers the screen: device pixels from its top and bottom edge
+/// (`HostViewController`: the safe area, the keyboard). Any time, also from UIKit in the middle of a gpui update.
+#[unsafe(no_mangle)]
+pub extern "C" fn hz_ios_insets(top: i32, bottom: i32) {
+    crate::insets::publish(crate::insets::Px {
+        top,
+        bottom,
+        left: 0,
+        right: 0,
+    });
+}
+
+/// The system's dark theme and «Reduce Motion», at start and on every change.
+#[unsafe(no_mangle)]
+pub extern "C" fn hz_ios_system(dark: bool, reduce_motion: bool) {
+    crate::system::publish(crate::system::System {
+        dark: Some(dark),
+        reduce_motion,
+    });
+}
+
+/// Return of the software keyboard (`ReturnKey` in App/GPUIRuntime.swift, main thread): true when it was Enter for a field of one
+/// line, so no line break is typed.
+#[unsafe(no_mangle)]
+pub extern "C" fn hz_ios_return() -> bool {
+    let mut done = false;
+    guarded("hz_ios_return", || done = launch::press_return());
+    done
 }
 
 #[cfg(test)]

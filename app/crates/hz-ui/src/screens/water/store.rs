@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{App, Context, Entity, SharedString, Subscription};
 
-use super::model::{WaterEntry, WaterSource, manual_title};
+use super::model::{Poured, WaterEntry, WaterSource, manual_title};
 use crate::{
     design::UNDO_ONE,
     fmt::{self, Clock},
@@ -48,9 +48,9 @@ impl WaterStore {
         let subs = vec![
             cx.subscribe(
                 &today,
-                |this: &mut WaterStore, _, change, cx| match *change {
-                    WaterChange::Added(ml) => this.add_local(ml, cx),
-                    WaterChange::Removed(ml) => this.remove_newest(ml, cx),
+                |this: &mut WaterStore, _, change, cx| match change {
+                    WaterChange::Added(ml, poured) => this.add_local(*ml, poured.clone(), cx),
+                    WaterChange::Removed(ml) => this.remove_newest(*ml, cx),
                 },
             ),
             cx.observe(&today, |this: &mut WaterStore, today, cx| {
@@ -103,7 +103,12 @@ impl WaterStore {
     /// Newest first.
     pub fn entries(&self) -> Vec<WaterEntry> {
         let mut v = self.entries.clone();
-        v.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
+        // What was just poured has no number of the server's yet (its ids go down from −1): it is the newest of its
+        // minute, and «Отменить» stands on it.
+        v.sort_by_key(|e| {
+            let id = if e.id < 0 { (1, -e.id) } else { (0, e.id) };
+            std::cmp::Reverse((e.at, id))
+        });
         v
     }
 
@@ -120,16 +125,20 @@ impl WaterStore {
     }
 
     /// Water added in the app: an entry «вручную» now, until the server's list replaces it.
-    fn add_local(&mut self, ml: i64, cx: &mut Context<Self>) {
+    fn add_local(&mut self, ml: i64, poured: Option<Poured>, cx: &mut Context<Self>) {
         let at = clock_now(cx);
         self.now = at;
         self.entries.push(WaterEntry {
             id: self.next_local,
             at,
             ml,
-            title: manual_title(ml),
+            title: poured
+                .as_ref()
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| manual_title(ml)),
             source: WaterSource::Manual,
             meal: None,
+            poured,
         });
         self.next_local -= 1;
         cx.notify();
@@ -204,12 +213,21 @@ impl WaterStore {
         let this = cx.entity().downgrade();
         let toasts = self.toasts.downgrade();
         let act = ToastAction {
-            label: "Вернуть".into(),
+            label: t!("Вернуть", "Undo").into(),
             run: Rc::new(move |_, cx| {
                 let e = e.clone();
                 let _ = this.update(cx, |s: &mut WaterStore, cx| {
                     s.entries.push(e.clone());
-                    s.backend.send(Intent::AddWater { ml: e.ml as i32 }, cx);
+                    // Back with its container, when it had one (ADR-0005).
+                    let again = match &e.poured {
+                        Some(p) => Intent::Water(super::containers::WaterIntent::Pour {
+                            ml: e.ml as i32,
+                            container_id: p.container_id,
+                            fraction: p.fraction,
+                        }),
+                        None => Intent::AddWater { ml: e.ml as i32 },
+                    };
+                    s.backend.send(again, cx);
                     s.today.update(cx, |t, cx| {
                         t.day.water.ml += e.ml;
                         cx.notify();
@@ -219,7 +237,11 @@ impl WaterStore {
                 let _ = toasts.update(cx, |t, cx| t.dismiss(toast_id, cx));
             }),
         };
-        let text: SharedString = format!("Убрал {}", fmt::ml(ml)).into();
+        let text: SharedString = {
+            let ml = fmt::ml(ml);
+            tf!("Убрал {ml}", "Removed {ml}")
+        }
+        .into();
         self.toasts.update(cx, |t, cx| {
             t.show_as(
                 toast_id,
@@ -237,15 +259,24 @@ impl WaterStore {
     /// A meal's water is deleted with the meal, not here: «Удалится вместе с обедом».
     pub fn explain_meal_water(&mut self, e: &WaterEntry, cx: &mut Context<Self>) {
         use crate::model::MealType::*;
-        let with = match e.meal {
-            Some(Breakfast) => "завтраком",
-            Some(Lunch) => "обедом",
-            Some(Dinner) => "ужином",
-            Some(Snack) => "перекусом",
-            None => "приёмом пищи",
+        let text = match crate::i18n::current() {
+            crate::i18n::Locale::Ru => {
+                let with = match e.meal {
+                    Some(Breakfast) => "завтраком",
+                    Some(Lunch) => "обедом",
+                    Some(Dinner) => "ужином",
+                    Some(Snack) => "перекусом",
+                    None => "приёмом пищи",
+                };
+                format!("Удалится вместе с {with}")
+            }
+            crate::i18n::Locale::En => match e.meal {
+                Some(m) => format!("Goes away with the {}", m.word()),
+                None => "Goes away with its meal".to_string(),
+            },
         };
         self.toasts.update(cx, |t, cx| {
-            t.info(Ic::Utensils, format!("Удалится вместе с {with}"), None, cx);
+            t.info(Ic::Utensils, text, None, cx);
         });
     }
 }

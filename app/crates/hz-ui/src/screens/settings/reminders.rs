@@ -91,23 +91,42 @@ fn set_times(r: &mut ReminderSettings, t: TimeTarget, v: &[ClockTime]) {
     }
 }
 
-/// «12:00 и 18:00».
+/// «12:00 и 18:00» / «12:00 and 18:00».
 fn and_list(times: &[ClockTime]) -> String {
     let t: Vec<String> = times.iter().map(|t| clock(*t)).collect();
     match t.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} и {last}", rest.join(", ")),
+        [rest @ .., last] => {
+            let rest = rest.join(", ");
+            tf!("{rest} и {last}", "{rest} and {last}")
+        }
     }
 }
 
 /// «22:30–7:30».
 fn quiet_span(r: &ReminderSettings) -> String {
     if r.quiet_from == r.quiet_to {
-        "выключена".into()
+        t!("выключена", "off").into()
     } else {
         format!("{}–{}", clock(r.quiet_from), clock(r.quiet_to))
     }
+}
+
+fn weigh_in_title() -> &'static str {
+    t!("Утреннее взвешивание", "Morning weigh-in")
+}
+
+fn summary_title() -> &'static str {
+    t!("Итог дня", "Daily summary")
+}
+
+fn drafts_title() -> &'static str {
+    t!("Черновики ждут", "Drafts waiting")
+}
+
+fn quiet_title() -> &'static str {
+    t!("Ночью не беспокоить", "Quiet at night")
 }
 
 /// One step of a time picker: hours wrap at 24, minutes go by 5 and wrap at 60.
@@ -212,12 +231,12 @@ impl Render for RemindersScreen {
         let master = rows(
             &l,
             vec![
-                SRow::new("reminders-master-row", "Напоминать")
+                SRow::new("reminders-master-row", t!("Напоминать", "Remind me"))
                     .icon(Ic::Bell)
                     .trailing(switch(
                         &l,
                         "reminders-master",
-                        "Напоминать",
+                        t!("Напоминать", "Remind me"),
                         r.enabled,
                         false,
                         self.edit(|r, on| r.enabled = on, !r.enabled),
@@ -232,7 +251,7 @@ impl Render for RemindersScreen {
             .map(|(i, m)| {
                 let account = self.account.clone();
                 let on = m.enabled;
-                SRow::new(format!("reminders-meal-{i}"), m.label.clone())
+                SRow::new(format!("reminders-meal-{i}"), m.display_label())
                     .trailing(chip(
                         format!("reminders-meal-{i}-time-chip"),
                         clock(m.time),
@@ -242,7 +261,7 @@ impl Render for RemindersScreen {
                     .trailing(switch(
                         &l,
                         &format!("reminders-meal-{i}-switch"),
-                        &m.label,
+                        &m.display_label(),
                         on,
                         off,
                         move |_, _, cx| {
@@ -263,7 +282,7 @@ impl Render for RemindersScreen {
             })
             .collect();
         let nav = self.env.nav.clone();
-        let add = SRow::new("reminders-add", "Добавить время")
+        let add = SRow::new("reminders-add", t!("Добавить время", "Add a time"))
             .leading(icon(Ic::Plus, 18., p.accent_ink))
             .title_color(p.accent_ink)
             .min_h(46.)
@@ -278,36 +297,42 @@ impl Render for RemindersScreen {
         });
 
         let water_hours = hz_core::reminders::WATER_HOURS;
-        let water_span = format!(
-            "раз в {}, {}–{}, только если отстаёшь",
+        let (every, from, to) = (
             count(2, words::HOURS),
             water_hours.first().copied().unwrap_or(10),
-            water_hours.last().copied().unwrap_or(20)
+            water_hours.last().copied().unwrap_or(20),
+        );
+        let water_span = tf!(
+            "раз в {every}, {from}–{to}, только если отстаёшь",
+            "every {every}, {from}–{to}, only if you're behind"
         );
         let more = vec![
-            SRow::new("reminders-water-row", "Вода")
+            SRow::new("reminders-water-row", t!("Вода", "Water"))
                 .min_h(56.)
                 .subtitle(water_span)
                 .trailing(switch(
                     &l,
                     "reminders-water",
-                    "Вода",
+                    t!("Вода", "Water"),
                     r.water,
                     off,
                     self.edit(|r, on| r.water = on, !r.water),
                 ))
                 .dim(off),
             tap(
-                SRow::new("reminders-weigh-row", "Утреннее взвешивание")
+                SRow::new("reminders-weigh-row", weigh_in_title())
                     .min_h(56.)
-                    .subtitle(format!(
-                        "{} · не напомню, если вес уже есть",
-                        clock(r.weigh_in_time)
-                    ))
+                    .subtitle({
+                        let at = clock(r.weigh_in_time);
+                        tf!(
+                            "{at} · не напомню, если вес уже есть",
+                            "{at} · not if you've weighed in already"
+                        )
+                    })
                     .trailing(switch(
                         &l,
                         "reminders-weigh",
-                        "Утреннее взвешивание",
+                        weigh_in_title(),
                         r.weigh_in,
                         off,
                         self.edit(|r, on| r.weigh_in = on, !r.weigh_in),
@@ -317,13 +342,13 @@ impl Render for RemindersScreen {
                 TimeTarget::WeighIn,
             ),
             tap(
-                SRow::new("reminders-summary-row", "Итог дня")
+                SRow::new("reminders-summary-row", summary_title())
                     .min_h(56.)
                     .subtitle(clock(r.summary_time))
                     .trailing(switch(
                         &l,
                         "reminders-summary",
-                        "Итог дня",
+                        summary_title(),
                         r.summary,
                         off,
                         self.edit(|r, on| r.summary = on, !r.summary),
@@ -333,16 +358,19 @@ impl Render for RemindersScreen {
                 TimeTarget::Summary,
             ),
             tap(
-                SRow::new("reminders-drafts-row", "Черновики ждут")
+                SRow::new("reminders-drafts-row", drafts_title())
                     .min_h(56.)
-                    .subtitle(format!(
-                        "{}, если есть неподтверждённые",
-                        and_list(&r.drafts_times)
-                    ))
+                    .subtitle({
+                        let times = and_list(&r.drafts_times);
+                        tf!(
+                            "{times}, если есть незаписанные",
+                            "{times}, if any aren't logged yet"
+                        )
+                    })
                     .trailing(switch(
                         &l,
                         "reminders-drafts",
-                        "Черновики ждут",
+                        drafts_title(),
                         r.drafts,
                         off,
                         self.edit(|r, on| r.drafts = on, !r.drafts),
@@ -356,7 +384,7 @@ impl Render for RemindersScreen {
         let quiet = rows(
             &l,
             vec![
-                SRow::new("reminders-quiet", "Ночью не беспокоить")
+                SRow::new("reminders-quiet", quiet_title())
                     .icon(Ic::Moon)
                     .trailing(chip(
                         "reminders-quiet-chip".into(),
@@ -376,9 +404,12 @@ impl Render for RemindersScreen {
                 BannerKind::Attention,
                 Ic::Bell,
                 None,
-                "Уведомления выключены в системе",
+                t!(
+                    "Уведомления выключены в системе",
+                    "Notifications are turned off in system settings",
+                ),
                 Some((
-                    "Открыть настройки",
+                    t!("Открыть настройки", "Open settings"),
                     Box::new(move |_, _, cx| {
                         account.update(cx, |a, cx| a.open_system_settings(cx))
                     }),
@@ -395,19 +426,19 @@ impl Render for RemindersScreen {
             .child(sectioned_noted(
                 &l,
                 8.,
-                "приёмы пищи",
-                "если ещё не записано",
+                t!("приёмы пищи", "meals"),
+                t!("если ещё не записано", "if not logged yet"),
                 rows(&l, meal_rows),
             ))
-            .child(sectioned(&l, "и ещё", None, rows(&l, more)))
-            .child(sectioned(&l, "тишина", None, quiet));
+            .child(sectioned(&l, t!("и ещё", "also"), None, rows(&l, more)))
+            .child(sectioned(&l, t!("тишина", "quiet hours"), None, quiet));
         let top_bar = top(
             &l,
             Some((
                 back_label(&self.env, &Route::Reminders, cx),
                 back_action(&self.env),
             )),
-            "Напоминания",
+            Route::Reminders.title(),
             None,
         );
         screen("reminders", &l, top_bar, body, cx)
@@ -439,9 +470,15 @@ fn picker(
             .child(marks::mark(name))
         };
         let (more, less) = if unit == "h" {
-            ("Час вперёд", "Час назад")
+            (
+                t!("Час вперёд", "Hour later"),
+                t!("Час назад", "Hour earlier"),
+            )
         } else {
-            ("Минуты вперёд", "Минуты назад")
+            (
+                t!("Минуты вперёд", "Minutes later"),
+                t!("Минуты назад", "Minutes earlier"),
+            )
         };
         col()
             .items_center()
@@ -517,13 +554,19 @@ impl Render for ReminderTimeSheet {
         let r = self.account.read(cx).settings.reminders.clone();
         let (what, labels): (String, [&str; 2]) = match self.target {
             TimeTarget::Meal(i) => (
-                r.meals.get(i).map(|m| m.label.clone()).unwrap_or_default(),
+                r.meals
+                    .get(i)
+                    .map(|m| m.display_label())
+                    .unwrap_or_default(),
                 ["", ""],
             ),
-            TimeTarget::WeighIn => ("Утреннее взвешивание".into(), ["", ""]),
-            TimeTarget::Summary => ("Итог дня".into(), ["", ""]),
-            TimeTarget::Drafts => ("Черновики ждут".into(), ["первое", "второе"]),
-            TimeTarget::Quiet => ("Ночью не беспокоить".into(), ["с", "до"]),
+            TimeTarget::WeighIn => (weigh_in_title().into(), ["", ""]),
+            TimeTarget::Summary => (summary_title().into(), ["", ""]),
+            TimeTarget::Drafts => (
+                drafts_title().into(),
+                [t!("первое", "first"), t!("второе", "second")],
+            ),
+            TimeTarget::Quiet => (quiet_title().into(), [t!("с", "from"), t!("до", "to")]),
         };
         let this = cx.entity().downgrade();
         let pickers: Vec<AnyElement> = self
@@ -550,7 +593,7 @@ impl Render for ReminderTimeSheet {
             .child(row().justify_center().gap(px(24.)).children(pickers))
             .child(
                 Btn::new("reminder-time-save", BtnKind::Primary, BtnSize::M)
-                    .label("Сохранить")
+                    .label(t!("Сохранить", "Save"))
                     .block()
                     .mark("reminder-time-save")
                     .on_click(cx.listener(Self::save)),
@@ -558,7 +601,7 @@ impl Render for ReminderTimeSheet {
             .children(matches!(self.target, TimeTarget::Meal(_)).then(|| {
                 row().justify_center().child(
                     Btn::new("reminder-remove", BtnKind::DangerText, BtnSize::M)
-                        .label("Убрать напоминание")
+                        .label(t!("Убрать напоминание", "Remove reminder"))
                         .mark("reminder-remove")
                         .on_click(cx.listener(Self::remove)),
                 )
@@ -579,7 +622,8 @@ pub struct AddReminderSheet {
 impl AddReminderSheet {
     pub fn new(env: Env, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let account = kit::account(&env);
-        let label = cx.new(|cx| TextField::new("Перекус", KeyboardKind::Default, window, cx));
+        let label =
+            cx.new(|cx| TextField::new(t!("Перекус", "Snack"), KeyboardKind::Default, window, cx));
         Self {
             env,
             account,
@@ -592,14 +636,18 @@ impl AddReminderSheet {
         let typed = self.label.read(cx).value(cx).trim().to_string();
         if typed.chars().count() > 30 {
             self.label.update(cx, |f, cx| {
-                f.set_note(FieldNote::Error("Не длиннее 30 знаков.".into()), cx)
+                f.set_note(
+                    FieldNote::Error(t!("Не длиннее 30 знаков.", "30 characters at most.").into()),
+                    cx,
+                )
             });
             return;
         }
+        // Stored as the core keeps names: a standard one by its Russian key, shown in either language.
         let label = if typed.is_empty() {
             "Перекус".to_string()
         } else {
-            typed
+            MealSlot::stored_label(&typed)
         };
         let time = self.time;
         self.account.update(cx, |a, cx| {
@@ -630,7 +678,7 @@ impl Render for AddReminderSheet {
             .child(
                 col()
                     .gap(px(6.))
-                    .child(text(&l, LABEL, p.ink2, "Название"))
+                    .child(text(&l, LABEL, p.ink2, t!("Название", "Name")))
                     .child(
                         div()
                             .relative()
@@ -652,7 +700,7 @@ impl Render for AddReminderSheet {
             )))
             .child(
                 Btn::new("add-reminder-save", BtnKind::Primary, BtnSize::M)
-                    .label("Добавить")
+                    .label(t!("Добавить", "Add"))
                     .block()
                     .mark("add-reminder-save")
                     .on_click(cx.listener(Self::add)),
@@ -663,6 +711,7 @@ impl Render for AddReminderSheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
 
     #[test]
     fn times_step_and_wrap() {
@@ -679,7 +728,14 @@ mod tests {
     #[test]
     fn targets_read_and_write_their_times() {
         let mut r = ReminderSettings::default();
-        assert_eq!(and_list(&r.drafts_times), "12:00 и 18:00");
+        with_locale(Locale::Ru, || {
+            assert_eq!(and_list(&r.drafts_times), "12:00 и 18:00");
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(and_list(&r.drafts_times), "12:00 and 18:00");
+            assert_eq!(r.meals[0].display_label(), "Breakfast");
+            assert_eq!(MealSlot::stored_label("Snack"), "Перекус");
+        });
         assert_eq!(quiet_span(&r), "22:30–7:30");
         set_times(&mut r, TimeTarget::Meal(0), &[ClockTime::new(14, 0)]);
         // The slot moved after «Обед» and the list stays in time order.

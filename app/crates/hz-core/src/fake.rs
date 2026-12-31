@@ -192,6 +192,10 @@ pub struct FolderPhotoLibrary {
     access: Mutex<PhotoAccess>,
     auto_supported: Mutex<bool>,
     tz: TimeZone,
+    /// Every `photos.delete` asked of it, in order (the files stay: deletion is a logged no-op here).
+    deletes: Mutex<Vec<Vec<String>>>,
+    /// Answers of the next `photos.delete` calls instead of the no-op (a refusal, an error).
+    delete_answers: Mutex<std::collections::VecDeque<PResult<DeleteOutcome>>>,
 }
 
 const IMAGE_EXT: [&str; 3] = ["jpg", "jpeg", "png"];
@@ -210,6 +214,8 @@ impl FolderPhotoLibrary {
             access: Mutex::new(PhotoAccess::Authorized),
             auto_supported: Mutex::new(true),
             tz: TimeZone::try_system().unwrap_or(TimeZone::UTC),
+            deletes: Mutex::new(Vec::new()),
+            delete_answers: Mutex::new(Default::default()),
         }
     }
 
@@ -232,16 +238,31 @@ impl FolderPhotoLibrary {
     }
 
     fn status_now(&self) -> PhotoStatus {
+        let auto_supported = *lock(&self.auto_supported);
         PhotoStatus {
             status: *lock(&self.access),
-            auto_supported: *lock(&self.auto_supported),
+            auto_supported,
+            delete_supported: auto_supported,
         }
+    }
+
+    /// The batches `photos.delete` was asked to delete.
+    pub fn deletes(&self) -> Vec<Vec<String>> {
+        lock(&self.deletes).clone()
+    }
+
+    /// The next `photos.delete` answers `answer` (e.g. `cancelled`: the person refused the system dialog).
+    pub fn answer_delete(&self, answer: PResult<DeleteOutcome>) {
+        lock(&self.delete_answers).push_back(answer);
     }
 
     fn readable(&self) -> PResult<()> {
         match *lock(&self.access) {
             PhotoAccess::Authorized | PhotoAccess::Limited => Ok(()),
-            _ => Err(PlatformError::new(ErrorCode::Denied, "нет доступа к фото")),
+            _ => Err(PlatformError::new(
+                ErrorCode::Denied,
+                t!("нет доступа к фото", "no access to photos"),
+            )),
         }
     }
 
@@ -375,7 +396,7 @@ impl FolderPhotoLibrary {
         if id.contains('/') || id.contains('\\') || !p.is_file() {
             return Err(PlatformError::new(
                 ErrorCode::NotFound,
-                format!("нет фото {id}"),
+                tf!("нет фото {id}", "no photo {id}"),
             ));
         }
         Ok(p)
@@ -450,10 +471,10 @@ pub fn export_jpeg(
         .map_err(io_err)?;
     let mut decoder = reader
         .into_decoder()
-        .map_err(|e| PlatformError::internal(format!("не читается: {e}")))?;
+        .map_err(|e| PlatformError::internal(tf!("не читается: {e}", "can't be read: {e}")))?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder)
-        .map_err(|e| PlatformError::internal(format!("не читается: {e}")))?;
+        .map_err(|e| PlatformError::internal(tf!("не читается: {e}", "can't be read: {e}")))?;
     img.apply_orientation(orientation);
     if max_edge > 0 && img.width().max(img.height()) > max_edge {
         img = img.resize(max_edge, max_edge, FilterType::Triangle);
@@ -527,7 +548,7 @@ impl PhotoLibrary for FolderPhotoLibrary {
         if files.is_empty() {
             return ready(Err(PlatformError::new(
                 ErrorCode::Cancelled,
-                "ничего не выбрано",
+                t!("ничего не выбрано", "nothing selected"),
             )));
         }
         let (cache, tz) = (self.cache.clone(), self.tz.clone());
@@ -543,11 +564,43 @@ impl PhotoLibrary for FolderPhotoLibrary {
         })
     }
 
+    /// A logged no-op: the folder is the developer's, nothing is removed from it. Ids without a file come back as
+    /// `missing`, the rest as `deleted`.
+    /// The folder is keyed by file name, which never names another photo: the `taken_ms` fingerprint is not
+    /// checked here (the phones check it).
+    fn delete(&self, assets: Vec<DeleteAsset>) -> BoxFuture<'static, PResult<DeleteOutcome>> {
+        let ids: Vec<String> = assets.into_iter().map(|a| a.id).collect();
+        lock(&self.deletes).push(ids.clone());
+        if let Some(answer) = lock(&self.delete_answers).pop_front() {
+            log::info!(
+                "photos.delete (fake): {} photo(s), scripted answer",
+                ids.len()
+            );
+            return ready(answer);
+        }
+        if let Err(e) = self.readable() {
+            return ready(Err(e));
+        }
+        let (deleted, missing): (Vec<String>, Vec<String>) =
+            ids.into_iter().partition(|id| self.file_of(id).is_ok());
+        log::info!(
+            "photos.delete (fake, no-op): would delete {} photo(s), {} missing: {:?}",
+            deleted.len(),
+            missing.len(),
+            deleted
+        );
+        ready(Ok(DeleteOutcome {
+            deleted,
+            missing,
+            ..Default::default()
+        }))
+    }
+
     fn capture(&self) -> BoxFuture<'static, PResult<ExportedImage>> {
         let Some(file) = self.sub_images("camera").into_iter().next() else {
             return ready(Err(PlatformError::new(
                 ErrorCode::Unavailable,
-                "камеры нет",
+                t!("камеры нет", "no camera"),
             )));
         };
         let cache = self.cache.clone();
@@ -581,6 +634,8 @@ pub struct HealthMemory {
     pub denied: HashSet<String>,
     pub requests: Vec<HealthScopes>,
     pub write_calls: u32,
+    /// The next meal or water write fails with this code (a locked device, Health Connect's rate limit).
+    pub fail_next_write: Option<ErrorCode>,
 }
 
 /// In memory, with HealthKit's upsert semantics (a write replaces only with a greater version).
@@ -615,12 +670,15 @@ impl MemoryHealthStore {
     fn check(&self, scope: &str) -> PResult<()> {
         let s = lock(&self.state);
         if !s.available {
-            return Err(PlatformError::unavailable("Здоровье недоступно"));
+            return Err(PlatformError::unavailable(t!(
+                "Здоровье недоступно",
+                "Health is unavailable"
+            )));
         }
         if s.denied.contains(scope) {
             return Err(PlatformError::new(
                 ErrorCode::Denied,
-                format!("{scope}: нет разрешения"),
+                tf!("{scope}: нет разрешения", "{scope}: no permission"),
             ));
         }
         Ok(())
@@ -640,7 +698,10 @@ impl HealthStore for MemoryHealthStore {
     fn request(&self, scopes: HealthScopes) -> BoxFuture<'static, PResult<HealthGrant>> {
         let mut s = lock(&self.state);
         if !s.available {
-            return ready(Err(PlatformError::unavailable("Здоровье недоступно")));
+            return ready(Err(PlatformError::unavailable(t!(
+                "Здоровье недоступно",
+                "Health is unavailable"
+            ))));
         }
         s.requested = true;
         s.requests.push(scopes.clone());
@@ -662,6 +723,9 @@ impl HealthStore for MemoryHealthStore {
             return ready(Err(e));
         }
         let mut s = lock(&self.state);
+        if let Some(code) = s.fail_next_write.take() {
+            return ready(Err(PlatformError::new(code, "write refused")));
+        }
         s.write_calls += 1;
         let mut n = 0;
         for m in meals {
@@ -694,6 +758,9 @@ impl HealthStore for MemoryHealthStore {
             return ready(Err(e));
         }
         let mut s = lock(&self.state);
+        if let Some(code) = s.fail_next_write.take() {
+            return ready(Err(PlatformError::new(code, "write refused")));
+        }
         s.write_calls += 1;
         let mut n = 0;
         for w in items {
@@ -893,11 +960,17 @@ pub struct UnavailableAudio;
 
 impl AudioRecorder for UnavailableAudio {
     fn start(&self) -> BoxFuture<'static, PResult<()>> {
-        ready(Err(PlatformError::unavailable("микрофон здесь недоступен")))
+        ready(Err(PlatformError::unavailable(t!(
+            "микрофон здесь недоступен",
+            "the microphone isn't available here"
+        ))))
     }
 
     fn stop(&self) -> BoxFuture<'static, PResult<Recording>> {
-        ready(Err(PlatformError::unavailable("микрофон здесь недоступен")))
+        ready(Err(PlatformError::unavailable(t!(
+            "микрофон здесь недоступен",
+            "the microphone isn't available here"
+        ))))
     }
 
     fn cancel(&self) -> BoxFuture<'static, PResult<()>> {
@@ -973,11 +1046,18 @@ fn loopback_login(
 ) -> PResult<String> {
     // Bind before the browser opens, so the redirect cannot arrive at a closed port.
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
-        PlatformError::unavailable(format!("порт {port} занят: закрой другой вход ({e})"))
+        PlatformError::unavailable(tf!(
+            "порт {port} занят: закрой другой вход ({e})",
+            "port {port} is busy: close the other sign-in ({e})"
+        ))
     })?;
     listener.set_nonblocking(true).map_err(io_err)?;
-    opener(url)
-        .map_err(|e| PlatformError::unavailable(format!("не удалось открыть браузер: {e}")))?;
+    opener(url).map_err(|e| {
+        PlatformError::unavailable(tf!(
+            "не удалось открыть браузер: {e}",
+            "couldn't open the browser: {e}"
+        ))
+    })?;
     let deadline = Instant::now() + timeout;
     loop {
         match listener.accept() {
@@ -999,12 +1079,19 @@ fn loopback_login(
                     continue;
                 }
                 let text = if path.contains("error=") {
-                    "Вход отменён. Можно закрыть вкладку."
+                    t!(
+                        "Вход отменён. Можно закрыть вкладку.",
+                        "Sign-in cancelled. You can close this tab."
+                    )
                 } else {
-                    "Вход выполнен, можно вернуться в приложение."
+                    t!(
+                        "Вход выполнен, можно вернуться в приложение.",
+                        "Signed in. You can go back to the app."
+                    )
                 };
+                let (lang, title) = (crate::i18n::current().code(), crate::i18n::app_name());
                 let body = format!(
-                    "<!doctype html><meta charset=utf-8><title>Хватит жрать</title><body style='font-family:sans-serif;padding:3em'>{text}</body>"
+                    "<!doctype html><html lang={lang}><meta charset=utf-8><title>{title}</title><body style='font-family:sans-serif;padding:3em'>{text}</body>"
                 );
                 let _ = write!(
                     stream,
@@ -1017,7 +1104,10 @@ fn loopback_login(
                 if Instant::now() > deadline {
                     return Err(PlatformError::new(
                         ErrorCode::Cancelled,
-                        "не дождался входа в браузере",
+                        t!(
+                            "не дождался входа в браузере",
+                            "gave up waiting for the browser sign-in"
+                        ),
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -1142,9 +1232,33 @@ impl DesktopSystem {
     }
 }
 
+/// The desktop's languages: `HZ_LOCALE` (`ru`, `en`: the gallery, e2e runs), else the OS's preferred languages
+/// (macOS AppleLanguages, `LANG`/`LANGUAGE` elsewhere), else `LANG`; Russian in the core's own tests.
+pub fn desktop_languages() -> Vec<String> {
+    if let Some(l) = std::env::var("HZ_LOCALE")
+        .ok()
+        .filter(|l| !l.trim().is_empty())
+    {
+        return vec![l.trim().to_string()];
+    }
+    // The core's own tests are written against Russian, whatever the machine's languages.
+    if cfg!(test) {
+        return vec!["ru".into()];
+    }
+    let langs: Vec<String> = sys_locale::get_locales().collect();
+    if !langs.is_empty() {
+        return langs;
+    }
+    std::env::var("LANG").ok().into_iter().collect()
+}
+
 impl System for DesktopSystem {
     fn info(&self) -> BoxFuture<'static, PResult<AppInfo>> {
         ready(Ok(self.info_now()))
+    }
+
+    fn languages(&self) -> BoxFuture<'static, PResult<Vec<String>>> {
+        ready(Ok(desktop_languages()))
     }
 
     fn open_settings(&self) -> BoxFuture<'static, PResult<()>> {
@@ -1152,10 +1266,12 @@ impl System for DesktopSystem {
     }
 
     fn open_url(&self, url: String) -> BoxFuture<'static, PResult<()>> {
-        ready(
-            open_browser(&url)
-                .map_err(|e| PlatformError::unavailable(format!("не удалось открыть ссылку: {e}"))),
-        )
+        ready(open_browser(&url).map_err(|e| {
+            PlatformError::unavailable(tf!(
+                "не удалось открыть ссылку: {e}",
+                "couldn't open the link: {e}"
+            ))
+        }))
     }
 
     fn share_text(&self, text: String) -> BoxFuture<'static, PResult<()>> {

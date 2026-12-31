@@ -135,7 +135,7 @@ pub fn week() -> Report {
         ticks: vec![
             (0, fmt::date_short(day(start as i64))),
             (3, fmt::date_short(day(start as i64 + 3))),
-            (6, "сегодня".into()),
+            (6, t!("сегодня", "today").into()),
         ],
     };
     let days: Vec<Days> = MONTH[start..].iter().map(|d| daily(d.4)).collect();
@@ -157,7 +157,7 @@ pub fn week() -> Report {
         y_ticks: weight_ticks(lo, hi),
         ticks: vec![
             (0, fmt::date_short(day(start as i64))),
-            (6, "сегодня".into()),
+            (6, t!("сегодня", "today").into()),
         ],
     };
     let weigh_ins = WEIGH_INS
@@ -236,7 +236,8 @@ pub fn weekly(period: Period, weeks: usize) -> Report {
             _ => ((2300. + rng.next() * 300. - 180.) / 10.).round() as i64 * 10,
         };
         let label = if from.month() == to.month() {
-            format!("{}–{}", from.day(), fmt::date_short(to))
+            let (d0, d1, m) = (from.day(), to.day(), fmt::month_short(to.month()));
+            tf!("{d0}–{d1}{}{m}", "{m}{}{d0}–{d1}", fmt::NBSP)
         } else {
             format!("{} — {}", fmt::date_short(from), fmt::date_short(to))
         };
@@ -258,7 +259,7 @@ pub fn weekly(period: Period, weeks: usize) -> Report {
         .collect();
     let every = starts.len().div_ceil(4).max(1);
     let mut wanted: Vec<(usize, String)> = starts.into_iter().step_by(every).collect();
-    wanted.push((weeks - 1, "сегодня".into()));
+    wanted.push((weeks - 1, t!("сегодня", "today").into()));
     let ticks = fit_ticks(wanted, weeks, PLOT_W);
     let calories = CaloriesChart {
         days: bars.clone(),
@@ -298,7 +299,7 @@ pub fn weekly(period: Period, weeks: usize) -> Report {
         spread,
         weigh_ins: weigh_ins_idx.clone(),
         y_ticks: weight_ticks(lo, hi),
-        ticks: vec![ticks[0].clone(), (weeks - 1, "сегодня".into())],
+        ticks: vec![ticks[0].clone(), (weeks - 1, t!("сегодня", "today").into())],
     };
     let weigh_ins = weigh_ins_idx
         .iter()

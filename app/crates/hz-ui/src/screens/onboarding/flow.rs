@@ -7,7 +7,10 @@ use gpui::App;
 
 use crate::{
     screens::settings::account::Step,
-    shell::{Env, routes::Tab},
+    shell::{
+        Env,
+        routes::{Route, Tab},
+    },
     stores::Gate,
 };
 
@@ -30,9 +33,18 @@ pub fn advance(env: &Env, step: Step, cx: &mut App) {
                 let route = s.route(&device);
                 env.nav.update(cx, |n, cx| n.push(route, cx));
             }
-            None => env.nav.update(cx, |n, cx| n.select(Tab::Today, cx)),
+            None => {
+                env.nav.update(cx, |n, cx| n.select(Tab::Today, cx));
+                // The tour, once per device and version (ADR-0006 §8.1).
+                crate::screens::feedback::tour::maybe_show(env, cx);
+            }
         },
     }
+}
+
+/// `me` is the screen the person sees: an answer that comes after they went on moves nothing.
+pub fn on_top(env: &Env, me: &Route, cx: &App) -> bool {
+    env.nav.read(cx).stack().last() == Some(me)
 }
 
 /// Whether the onboarding runs: its screens show the step dots and go on to the next step; outside it the same

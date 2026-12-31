@@ -111,6 +111,26 @@ var activities = []Activity{
 // Activities returns the supported list, in display order.
 func Activities() []Activity { return activities }
 
+// ActivityEN are the English names and paces of Activities() (theirs are Russian, as the bot shows them).
+var ActivityEN = map[string]struct{ Name, Pace string }{
+	"walk":       {"Walking", ""},
+	"walk_fast":  {"Brisk walking", ""},
+	"run":        {"Running", ""},
+	"bike":       {"Cycling", ""},
+	"swim":       {"Swimming", ""},
+	"stairs":     {"Stair climber", ""},
+	"elliptical": {"Elliptical", "moderate pace"},
+	"strength":   {"Strength training", "with rests"},
+}
+
+// NameEN is the English name of a (its Russian Name when it has none).
+func (a Activity) NameEN() string {
+	if en, ok := ActivityEN[a.Kind]; ok {
+		return en.Name
+	}
+	return a.Name
+}
+
 // ActivityByKind looks one up by its stable id.
 func ActivityByKind(kind string) (Activity, bool) {
 	for _, a := range activities {

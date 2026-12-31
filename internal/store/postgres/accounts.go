@@ -54,6 +54,8 @@ type AccountRow struct {
 	// Admin: an administrator by invite (HZ_AUTH=local); the other administrators come from the roles of a
 	// token or TELEGRAM_ADMIN_USERS.
 	Admin bool
+	// Locale is users.locale: the app's language of the person ("ru" | "en"; "" = never set, Russian).
+	Locale string
 }
 
 // ConsentCovers reports whether an AI consent recorded for provider covers the provider the server runs on
@@ -66,7 +68,8 @@ func ConsentCovers(provider, current string) bool {
 
 // accountColumns are the columns scanAccount reads, over accounts a JOIN users u.
 const accountColumns = `a.sub, a.issuer, a.tg_user_id, a.username, a.display_name, a.email, a.created_at, a.last_seen_at,
-	       COALESCE(u.access, 'pending'), u.timezone, u.ai_consent_at, COALESCE(u.ai_consent_provider, ''), a.admin`
+	       COALESCE(u.access, 'pending'), u.timezone, u.ai_consent_at, COALESCE(u.ai_consent_provider, ''), a.admin,
+	       u.locale`
 
 const accountSelect = `
 	SELECT ` + accountColumns + `
@@ -77,7 +80,7 @@ func scanAccount(row pgx.Row, extra ...any) (AccountRow, error) {
 	var access string
 	var lastSeen, consent *time.Time
 	dest := append([]any{&a.Sub, &a.Issuer, &a.UserID, &a.Username, &a.DisplayName, &a.Email, &a.CreatedAt, &lastSeen,
-		&access, &a.Timezone, &consent, &a.ConsentProvider, &a.Admin}, extra...)
+		&access, &a.Timezone, &consent, &a.ConsentProvider, &a.Admin, &a.Locale}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AccountRow{}, ErrAccountNotFound
@@ -236,12 +239,12 @@ func (s *Store) MeView(ctx context.Context, userID int64) (MeRow, error) {
 		       u.daily_kcal > 0,
 		       (SELECT COUNT(*) FROM meal_drafts d
 		        WHERE d.tg_user_id = u.tg_user_id AND d.status IN ('ready', 'needs_answer', 'failed')),
-		       u.auto_confirm_hours
+		       u.auto_confirm_hours, u.locale
 		FROM accounts a JOIN users u ON u.tg_user_id = a.tg_user_id
 		WHERE a.tg_user_id = $1`, userID).Scan(
 		&m.Sub, &m.Issuer, &m.UserID, &m.Username, &m.DisplayName, &m.Email, &m.CreatedAt, &lastSeen,
 		&access, &m.Timezone, &consent, &m.ConsentProvider, &m.Admin, &m.TelegramUsername, &m.UserCreatedAt, &m.ProfileSet, &m.TargetsSet,
-		&m.OpenDrafts, &m.AutoConfirmHours)
+		&m.OpenDrafts, &m.AutoConfirmHours, &m.Locale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MeRow{}, ErrAccountNotFound
 	}
@@ -455,7 +458,7 @@ func (s *Store) UserDataCounts(ctx context.Context, userID int64) (DataCounts, e
 		       (SELECT COUNT(*) FROM activity_entries WHERE tg_user_id = $1),
 		       (SELECT COUNT(*) FROM receipts WHERE tg_user_id = $1),
 		       (SELECT COUNT(*) FROM weight_entries WHERE tg_user_id = $1),
-		       (SELECT COUNT(*) FROM uploads WHERE tg_user_id = $1),
+		       (SELECT COUNT(*) FROM uploads WHERE tg_user_id = $1 AND hint <> 'feedback'),
 		       (SELECT COUNT(*) FROM meal_drafts WHERE tg_user_id = $1 AND status NOT IN ('confirmed', 'rejected')),
 		       (SELECT COUNT(*) FROM daily_activity WHERE tg_user_id = $1),
 		       (SELECT MIN(eaten_at) FROM meal_entries WHERE tg_user_id = $1)`, userID).
@@ -487,7 +490,7 @@ var mergedTables = []string{
 	"users", "accounts", "link_codes", "uploads", "meal_drafts", "meal_entries", "water_entries",
 	"activity_entries", "receipts", "receipt_items", "receipt_messages", "meal_bot_messages",
 	"summary_bot_messages", "day_adjustments", "weight_entries", "daily_activity", "devices", "sync_tombstones",
-	"sessions",
+	"sessions", "meal_draft_groups", "water_containers", "feedback",
 }
 
 // ownerTables lists every table of the current schema with a tg_user_id column.
@@ -604,10 +607,36 @@ func (s *Store) MergeUsers(ctx context.Context, p MergeParams) error {
 			DELETE FROM uploads f USING uploads i
 			WHERE f.tg_user_id = $1 AND i.tg_user_id = $2 AND i.client_photo_id = f.client_photo_id`, []any{from, into}},
 		{"uploads", `UPDATE uploads SET tg_user_id = $2 WHERE tg_user_id = $1`, []any{from, into}},
+		// Water containers (ADR-0005): one default per person (the Telegram side's wins when both have one), and
+		// the app's ids are UUIDs, a collision only by accident: the moved one is renamed. They go after the
+		// Telegram side's in the order.
+		{"container default collisions", `
+			UPDATE water_containers SET is_default = FALSE
+			WHERE tg_user_id = $1 AND is_default AND EXISTS (
+				SELECT 1 FROM water_containers i WHERE i.tg_user_id = $2 AND i.is_default AND i.deleted_at IS NULL)`, []any{from, into}},
+		{"container id collisions", `
+			UPDATE water_containers f SET client_container_id = f.client_container_id || '-moved' FROM water_containers i
+			WHERE f.tg_user_id = $1 AND i.tg_user_id = $2 AND i.client_container_id = f.client_container_id`, []any{from, into}},
+		{"containers", `
+			UPDATE water_containers SET tg_user_id = $2,
+				sort = sort + COALESCE((SELECT MAX(sort) + 1 FROM water_containers WHERE tg_user_id = $2), 0)
+			WHERE tg_user_id = $1`, []any{from, into}},
+		// Reports (ADR-0006): the app's ids are UUIDs, a collision only by accident: the moved one is renamed. An
+		// administrator's own merged account keeps the reports they marked.
+		{"feedback id collisions", `
+			UPDATE feedback f SET client_feedback_id = f.client_feedback_id || '-moved' FROM feedback i
+			WHERE f.tg_user_id = $1 AND i.tg_user_id = $2 AND i.client_feedback_id = f.client_feedback_id`, []any{from, into}},
+		{"feedback", `UPDATE feedback SET tg_user_id = $2 WHERE tg_user_id = $1`, []any{from, into}},
+		{"feedback statuses", `UPDATE feedback SET status_by = $2 WHERE status_by = $1`, []any{from, into}},
 		{"draft group collisions", `
 			UPDATE meal_drafts f SET client_group_id = NULL FROM meal_drafts i
 			WHERE f.tg_user_id = $1 AND i.tg_user_id = $2 AND i.client_group_id = f.client_group_id`, []any{from, into}},
 		{"drafts", `UPDATE meal_drafts SET tg_user_id = $2, updated_at = NOW() WHERE tg_user_id = $1`, []any{from, into}},
+		// Groups of photos that joined another draft (ADR-0004): an id both sides used stays the Telegram side's.
+		{"draft alias collisions", `
+			DELETE FROM meal_draft_groups f USING meal_draft_groups i
+			WHERE f.tg_user_id = $1 AND i.tg_user_id = $2 AND i.client_group_id = f.client_group_id`, []any{from, into}},
+		{"draft aliases", `UPDATE meal_draft_groups SET tg_user_id = $2 WHERE tg_user_id = $1`, []any{from, into}},
 		// Steps and active energy of a day: the newer report wins.
 		{"daily activity (older on the telegram side)", `
 			DELETE FROM daily_activity i USING daily_activity f
@@ -854,12 +883,15 @@ func (s *Store) deleteUser(ctx context.Context, userID int64, keepBlock bool, su
 	}
 
 	steps := []struct{ what, sql string }{
+		{"draft aliases", `DELETE FROM meal_draft_groups WHERE tg_user_id = $1`},
 		{"drafts", `DELETE FROM meal_drafts WHERE tg_user_id = $1`},
+		{"feedback", `DELETE FROM feedback WHERE tg_user_id = $1`},
 		{"uploads", `DELETE FROM uploads WHERE tg_user_id = $1`},
 		{"meal messages", `DELETE FROM meal_bot_messages WHERE tg_user_id = $1`},
 		{"summary messages", `DELETE FROM summary_bot_messages WHERE tg_user_id = $1`},
 		{"receipt messages", `DELETE FROM receipt_messages WHERE tg_user_id = $1`},
 		{"water", `DELETE FROM water_entries WHERE tg_user_id = $1`},
+		{"water containers", `DELETE FROM water_containers WHERE tg_user_id = $1`},
 		{"meals", `DELETE FROM meal_entries WHERE tg_user_id = $1`},
 		{"receipt items", `DELETE FROM receipt_items WHERE tg_user_id = $1`},
 		{"receipts", `DELETE FROM receipts WHERE tg_user_id = $1`},
@@ -925,6 +957,7 @@ func (s *Store) deleteUser(ctx context.Context, userID int64, keepBlock bool, su
 			WITH cand AS (SELECT DISTINCT unnest($1::text[]) AS k),
 			used AS (
 			    SELECT u.object_key AS k FROM uploads u JOIN cand ON cand.k = u.object_key
+			    UNION SELECT f.screenshot_key FROM feedback f JOIN cand ON cand.k = f.screenshot_key
 			    UNION SELECT e.k FROM meal_entries m
 			        CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(m.image_keys) = 'array' THEN m.image_keys ELSE '[]'::jsonb END) AS e(k)
 			        JOIN cand ON cand.k = e.k
@@ -968,4 +1001,25 @@ func (s *Store) TimezoneKnown(ctx context.Context, tz string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("check timezone: %w", err)
+}
+
+// SetLocale stores the app's language of a person ("ru" | "en"; AccountService.UpdateMe).
+func (s *Store) SetLocale(ctx context.Context, userID int64, locale string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE users SET locale = $2 WHERE tg_user_id = $1`, userID, locale); err != nil {
+		return fmt.Errorf("set locale: %w", err)
+	}
+	return nil
+}
+
+// UserLocale is the app's language of a person as stored (users.locale; "" when never set or unknown).
+func (s *Store) UserLocale(ctx context.Context, userID int64) (string, error) {
+	var l string
+	err := s.pool.QueryRow(ctx, `SELECT locale FROM users WHERE tg_user_id = $1`, userID).Scan(&l)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("user locale: %w", err)
+	}
+	return l, nil
 }

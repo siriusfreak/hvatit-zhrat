@@ -7,19 +7,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Div, ElementId, Entity, ParentElement as _, SharedString, Styled as _, div, px,
+    App, Context, Div, ElementId, Entity, ParentElement as _, SharedString, Styled as _, px,
 };
 use jiff::civil::Date;
 
+use crate::components::meters::verdict;
+use crate::model::Light;
 use crate::{
     components::{
-        Action, Btn, BtnKind, BtnSize,
-        chips::{TagKind, option_chip, tag},
-        col, overline, row,
-        surface::card,
-        text,
+        Action, Btn, BtnKind, BtnSize, chips::option_chip, col, dateline, row, surface::card, text,
     },
-    design::{CAPTION, H3, Look, R_CARD, TOAST_INFO},
+    design::{CAPTION, H3, Look, TOAST_INFO},
     fmt::{self, NBSP},
     icons::Ic,
     marks,
@@ -71,25 +69,28 @@ impl CarryOffer {
 
     /// «вчера, пт 25 декабря».
     pub fn overline(&self, today: Date) -> String {
-        let day = format!(
-            "{} {}",
+        let (wd, date) = (
             fmt::weekday_short(self.date.weekday()),
-            fmt::date_long(self.date, today.year())
+            fmt::date_long(self.date, today.year()),
         );
+        let day = tf!("{wd} {date}", "{wd}, {date}");
         if today.yesterday().ok() == Some(self.date) {
-            format!("вчера, {day}")
+            tf!("вчера, {day}", "yesterday, {day}")
         } else {
             day
         }
     }
 
-    /// «перебор 600» (mustard) or «недобор» (herb).
-    pub fn tag(&self) -> (TagKind, String) {
+    /// «перебор 600» in the light the day has in every list, or «недобор».
+    pub fn tag(&self) -> (Light, String) {
         if self.deficit {
-            (TagKind::Good, "недобор".into())
-        } else {
-            (TagKind::Warn, format!("перебор {}", fmt::int(self.amount)))
+            return (Light::Good, t!("недобор", "under").into());
         }
+        let over = self.eaten as f64 > self.target as f64 * 1.1;
+        (
+            if over { Light::Bad } else { Light::Warn },
+            crate::screens::history::model::over_by(self.amount),
+        )
     }
 
     /// The headline, or «Перебор 600 — бывает» / «Недобор 640 ккал».
@@ -98,80 +99,86 @@ impl CarryOffer {
             return h.clone();
         }
         if self.deficit {
-            format!(
-                "Недобор {}",
-                fmt::kcal(self.capped_from.unwrap_or(self.amount) as f64)
-            )
+            let n = fmt::kcal(self.capped_from.unwrap_or(self.amount) as f64);
+            tf!("Недобор {n}", "{n} under")
         } else {
-            format!("Перебор {} — бывает", fmt::int(self.amount))
+            let n = fmt::int(self.amount);
+            tf!("Перебор {n} — бывает", "{n} over — it happens")
         }
     }
 
     /// The card's caption: the day's numbers and what carrying does.
     pub fn body(&self) -> String {
-        let of = format!(
-            "{} из {}",
-            fmt::int(self.eaten),
-            fmt::kcal(self.target as f64)
-        );
+        let (eaten, target) = (fmt::int(self.eaten), fmt::kcal(self.target as f64));
+        let of = tf!("{eaten} из {target}", "{eaten} of {target}");
+        let n = fmt::int(self.amount);
         if !self.deficit {
-            format!(
-                "{of}. Разложить {} на следующие дни? Норма станет ниже, пока не вернёшь — тренировки вернут часть сами.",
-                fmt::int(self.amount)
+            tf!(
+                "{of}. Разложить {n} на следующие дни? Норма станет ниже, пока не вернёшь — тренировки вернут часть сами.",
+                "{of}. You can spread {n} over the coming days: your target dips until it's paid back, and workouts cover some of it."
             )
         } else if self.capped_from.is_some() {
-            format!(
-                "{of}. Добавлю не больше {} — это 25{NBSP}% нормы: пропущенный обед не повод для пира.",
-                fmt::int(self.amount)
+            let cap = fmt::percent(25.);
+            tf!(
+                "{of}. Добавлю не больше {n} — это {cap} нормы: пропущенный обед не повод для пира.",
+                "{of}. I'll add {n} at most — that's {cap} of your target: a skipped lunch is no reason for a feast."
             )
         } else {
-            format!("{of}. Добавить {} к следующим дням?", fmt::int(self.amount))
+            tf!(
+                "{of}. Добавить {n} к следующим дням?",
+                "{of}. Add {n} to the next few days?"
+            )
         }
     }
 
     /// An option chip: («3 дня», «−200 в день»); «в день» stays together when a narrow chip wraps it.
     pub fn option(&self, days: u32) -> (String, String) {
         let sign = if self.deficit { '+' } else { fmt::MINUS };
+        let per = fmt::int(self.per_day(days));
         (
             fmt::count(days as i64, fmt::words::DAYS),
-            format!("{sign}{} в{NBSP}день", fmt::int(self.per_day(days))),
+            tf!("{sign}{per} в{NBSP}день", "{sign}{per} a{NBSP}day"),
         )
     }
 
     /// «Разложить на 3 дня» / «Добавить на 3 дня · +175».
     pub fn apply_label(&self, days: u32) -> String {
+        let span = fmt::count(days as i64, fmt::words::DAYS);
         if self.deficit {
-            format!(
-                "Добавить на {} · +{}",
-                fmt::count(days as i64, fmt::words::DAYS),
-                fmt::int(self.per_day(days))
-            )
+            let per = fmt::int(self.per_day(days));
+            tf!("Добавить на {span} · +{per}", "Add over {span} · +{per}")
         } else {
-            format!("Разложить на {}", fmt::count(days as i64, fmt::words::DAYS))
+            tf!("Разложить на {span}", "Spread over {span}")
         }
     }
 
     pub fn skip_label(&self) -> &'static str {
         if self.deficit {
-            "Не надо"
+            t!("Не надо", "No thanks")
         } else {
-            "Не переносить"
+            t!("Не переносить", "Don't carry over")
         }
     }
 
     /// «Разложил 600 на 3 дня — по −200» / «Добавил 525 на 3 дня — по +175».
     pub fn done(&self, days: u32) -> String {
-        let (verb, sign) = if self.deficit {
-            ("Добавил", '+')
-        } else {
-            ("Разложил", fmt::MINUS)
-        };
-        format!(
-            "{verb} {} на {} — по {sign}{}",
+        let (n, span, per) = (
             fmt::int(self.amount),
             fmt::count(days as i64, fmt::words::DAYS),
-            fmt::int(self.per_day(days))
-        )
+            fmt::int(self.per_day(days)),
+        );
+        if self.deficit {
+            tf!(
+                "Добавил {n} на {span} — по +{per}",
+                "Added {n} over {span} — +{per} each"
+            )
+        } else {
+            let sign = fmt::MINUS;
+            tf!(
+                "Разложил {n} на {span} — по {sign}{per}",
+                "Spread {n} over {span} — {sign}{per} each"
+            )
+        }
     }
 }
 
@@ -255,7 +262,7 @@ impl CarryStore {
         self.bank
             .update(cx, |b, cx| b.carried(&offer, &rows, today_date, cx));
         let act = ToastAction {
-            label: "Изменить".into(),
+            label: t!("Изменить", "Change").into(),
             run: change,
         };
         let text: SharedString = offer.done(days).into();
@@ -276,9 +283,7 @@ impl CarryStore {
     }
 }
 
-/// The card: a 3 px `warn` rule along the top edge (the board's inset shadow, which follows the rounded
-/// corners: a `warn` cap with a `surface` cap over it, 3 px lower), the dateline and its tag, the headline,
-/// the numbers in words, the spans and the two actions.
+/// The card: the dateline and its tag, the headline, the numbers in words, the spans and the two actions.
 pub fn carry_card(
     l: &Look,
     offer: &CarryOffer,
@@ -288,7 +293,7 @@ pub fn carry_card(
     change: Action,
 ) -> Div {
     let p = l.p;
-    let (kind, tag_text) = offer.tag();
+    let (light, said) = offer.tag();
     let mut content = col()
         .relative()
         .p(px(14.))
@@ -299,11 +304,11 @@ pub fn carry_card(
                 .gap(px(8.))
                 // On a narrow phone or at a large text size the date takes a second line, not an ellipsis.
                 .child(
-                    overline(l, &offer.overline(today))
+                    dateline(l, &offer.overline(today))
                         .whitespace_normal()
                         .line_clamp(2),
                 )
-                .child(tag(l, kind, None, tag_text)),
+                .child(verdict(l, said, Some(light)).flex_none()),
         )
         .child(text(l, H3, p.ink, offer.title()).mt(px(-4.)))
         .child(text(l, CAPTION, p.ink2, offer.body()));
@@ -351,27 +356,13 @@ pub fn carry_card(
     } else {
         row().gap(px(6.)).child(apply.grow()).child(skip)
     });
-    let cap = |top: f32, colour| {
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(top))
-            .h(px(R_CARD + 4.))
-            .rounded_tl(px(R_CARD - 1.))
-            .rounded_tr(px(R_CARD - 1.))
-            .bg(colour)
-    };
-    card(l)
-        .relative()
-        .child(cap(0., p.warn))
-        .child(cap(3., p.surface))
-        .child(content)
+    card(l).child(content)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
     use jiff::civil::date;
 
     fn surplus() -> CarryOffer {
@@ -388,10 +379,14 @@ mod tests {
 
     #[test]
     fn the_morning_card_reads_as_the_board() {
+        with_locale(Locale::Ru, the_morning_card_in_russian)
+    }
+
+    fn the_morning_card_in_russian() {
         let o = surplus();
         let today = date(2026, 12, 26);
         assert_eq!(o.overline(today), "вчера, пт 25\u{00A0}декабря");
-        assert_eq!(o.tag().1, "перебор 600");
+        assert_eq!(o.tag(), (Light::Bad, "перебор 600".into()));
         assert_eq!(
             o.body(),
             "2\u{202F}700 из 2\u{202F}100\u{00A0}ккал. Разложить 600 на следующие дни? Норма станет ниже, пока не вернёшь — тренировки вернут часть сами."
@@ -414,6 +409,48 @@ mod tests {
 
     #[test]
     fn a_deficit_is_capped_and_raises() {
+        with_locale(Locale::Ru, a_deficit_in_russian)
+    }
+
+    #[test]
+    fn the_card_reads_in_english() {
+        with_locale(Locale::En, || {
+            let o = surplus();
+            let today = date(2026, 12, 26);
+            assert_eq!(o.overline(today), "yesterday, Fri, December\u{00A0}25");
+            assert_eq!(o.tag().1, "600 over");
+            assert_eq!(
+                o.body(),
+                "2,700 of 2,100\u{00A0}kcal. You can spread 600 over the coming days: your target dips until it's paid back, and workouts cover some of it."
+            );
+            assert_eq!(
+                o.option(3),
+                ("3\u{00A0}days".into(), "\u{2212}200 a\u{00A0}day".into())
+            );
+            assert_eq!(o.apply_label(3), "Spread over 3\u{00A0}days");
+            assert_eq!(o.skip_label(), "Don't carry over");
+            assert_eq!(
+                o.done(3),
+                "Spread 600 over 3\u{00A0}days — \u{2212}200 each"
+            );
+            let mut d = o.clone();
+            d.headline = None;
+            d.deficit = true;
+            d.amount = 525;
+            d.capped_from = Some(640);
+            assert_eq!(d.title(), "640\u{00A0}kcal under");
+            assert_eq!(d.tag(), (Light::Good, "under".into()));
+            assert!(
+                d.body()
+                    .contains("I'll add 525 at most — that's 25% of your target")
+            );
+            assert_eq!(d.apply_label(3), "Add over 3\u{00A0}days · +175");
+            assert_eq!(d.skip_label(), "No thanks");
+            assert_eq!(d.done(3), "Added 525 over 3\u{00A0}days — +175 each");
+        })
+    }
+
+    fn a_deficit_in_russian() {
         let o = CarryOffer {
             date: date(2026, 12, 25),
             eaten: 1460,
@@ -424,7 +461,7 @@ mod tests {
             headline: None,
         };
         assert_eq!(o.title(), "Недобор 640\u{00A0}ккал");
-        assert_eq!(o.tag(), (TagKind::Good, "недобор".into()));
+        assert_eq!(o.tag(), (Light::Good, "недобор".into()));
         assert!(o.body().ends_with(
             "Добавлю не больше 525 — это 25\u{00A0}% нормы: пропущенный обед не повод для пира."
         ));

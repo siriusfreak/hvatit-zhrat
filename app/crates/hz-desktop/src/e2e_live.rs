@@ -6,12 +6,12 @@
 //!
 //! start (S40) → S03 «Согласен» → S04 «Начать с чистого листа» → S05 «Разрешить доступ к фото» (the fake grants
 //! it) → S08 → S09 «Разрешить уведомления» → S10–S12 the targets → «Сегодня»; the loop scans, groups, uploads and
-//! submits the photos; their drafts arrive on `WatchDrafts` in «Нашлось»; «Подтвердить все» (the navigation away
+//! submits the photos; their drafts arrive on `WatchDrafts` in «Нашлось»; «Записать все» (the navigation away
 //! sends it) → «Сегодня» shows the meals and the plate's numbers → «Графики» → «Банк» → water +250 → Settings →
 //! the account deleted with the 2-second hold → signed in again, the bot's key moves its diary over. Also on the
 //! way: a wrong key and the key's preview on S04 (`mint-key.sh` makes «HZ7K-3MQ9» in the local database), «Отправить»
 //! on the collecting group, a correction on S16, a meal in words moved to yesterday 19:00 with «Изменить время»
-//! (it must land there through «Подтвердить все»), the reminders re-planned without the drafts once they are
+//! (it must land there through «Записать все»), the reminders re-planned without the drafts once they are
 //! confirmed, S21 without «Разбить на дни», and limited mode: the consent withdrawn, a new photo waits on the phone
 //! («Ждут согласия»), «Удалить черновик» drops it from the queue for good, and with the consent back it never goes
 //! out. The app reaches the server through a relay the scenario cuts for a while: S23 and S25 then say «Нет связи»
@@ -149,6 +149,12 @@ fn pipe(mut from: TcpStream, mut to: TcpStream) {
         let _ = io::copy(&mut from, &mut to);
         let _ = to.shutdown(Shutdown::Both);
     });
+}
+
+/// The pencil of draft `id`, its card brought on top first.
+async fn correct(r: &mut Run, id: i64, cx: &mut AsyncApp) -> bool {
+    crate::e2e_food::on_top(r, id, cx).await;
+    r.click(&format!("draft-{id}-correct"), cx).await
 }
 
 /// The reminders handed to `notify.schedule` name drafts («Черновики ждут»).
@@ -518,7 +524,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
             v.iter()
                 .filter(|d| matches!(d.status, Status::Collecting { .. }))
                 .count(),
-            hz_ui::model::draft::inbox_sub(&v, s.open_now(), s.scan, s.checked_at),
+            hz_ui::model::draft::inbox_sub(&v, s.checked_at),
         )
     });
     r.check(
@@ -527,7 +533,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
         format!("{cards:?} · «{sub}»"),
     );
     r.check(
-        "the dock «Подтвердить все»",
+        "«Записать все»",
         marks::bounds("confirm-all").is_some(),
         marks::names().join(","),
     );
@@ -545,11 +551,15 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
     });
     if let Some(id) = collecting {
         let card = format!("S13-card-{id}");
-        r.scroll_into_view(&card, cx).await;
-        r.settle(3, cx).await;
+        crate::e2e_food::on_top(&mut r, id, cx).await;
+        r.check(
+            "the collecting group comes on top when asked for",
+            marks::bounds(&card).is_some(),
+            marks::names().join(","),
+        );
         r.shot("inbox-collecting", cx);
-        // «Отправить» sits at the right of the card.
-        r.click_at(&card, 0.86, 0.5, cx).await;
+        // «Отправить сейчас» is its main button.
+        r.click(&format!("draft-{id}-confirm"), cx).await;
         let three = r
             .wait(
                 "the collecting group submitted and READY",
@@ -582,7 +592,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
             .map(|d| (d.id, d.version))
     });
     if let Some((id, version)) = target
-        && r.click(&format!("draft-{id}-correct"), cx).await
+        && correct(&mut r, id, cx).await
     {
         r.wait("S16", 5, cx, |env, cx| {
             route(env, cx) == Route::Draft { id }
@@ -648,7 +658,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
     r.settle(5, cx).await;
 
     // ---- S16 «Изменить время»: the words-only draft (no photo) moves to yesterday 19:00. Its card dates it there,
-    // and «Подтвердить все» must save it there (a DraftRef carries no time: it goes as its own ConfirmDraft).
+    // and «Записать все» must save it there (a DraftRef carries no time: it goes as its own ConfirmDraft).
     let today = r.read(cx, |env, cx| env.stores.history.read(cx).today);
     let yesterday = today.yesterday().unwrap_or(today);
     let words = r.read(cx, |env, cx| {
@@ -663,7 +673,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
     });
     let mut moved = None;
     if let Some((id, kcal)) = words
-        && r.click(&format!("draft-{id}-correct"), cx).await
+        && correct(&mut r, id, cx).await
     {
         r.wait("S16 of the words", 5, cx, |env, cx| {
             route(env, cx) == Route::Draft { id }
@@ -715,7 +725,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
         format!("{} scheduled", fakes.notifier.snapshot().scheduled.len()),
     );
 
-    // ---- «Подтвердить все»: held 8 s with its toast; leaving the screen sends it now.
+    // ---- «Записать все»: held 8 s with its toast; leaving the screen sends it now.
     if r.click("confirm-all", cx).await {
         let t = r.read(cx, toast);
         r.check(
@@ -765,7 +775,7 @@ async fn scenario(mut r: Run, fakes: Fakes, cx: &mut AsyncApp) -> bool {
             .map(|ms| local_of(ms, cx))
             .collect();
         r.check(
-            "«Подтвердить все» saved the moved draft at its time: yesterday 19:00",
+            "«Записать все» saved the moved draft at its time: yesterday 19:00",
             before
                 .as_ref()
                 .is_some_and(|d| d.0 == 1 && d.1 == moved_kcal)
@@ -1338,6 +1348,7 @@ async fn limited_mode(r: &mut Run, fakes: &Fakes, cx: &mut AsyncApp) {
     let Some(id) = r.read(cx, waits) else { return };
     // Long press → «Удалить черновик»; its undo window (6 s) ends, then the photo leaves the queue.
     // A queued card has no swipe: its long-press area is the card itself.
+    crate::e2e_food::on_top(r, id, cx).await;
     crate::e2e_food::long_press(r, &format!("S13-card-{id}"), 50, cx).await;
     r.pause(150, cx).await;
     r.shot("limited-menu", cx);

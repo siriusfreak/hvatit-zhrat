@@ -1,7 +1,7 @@
 //! S29 · Чеки и покупки — `/receipts` (DESIGN.md §10 S29).
 //!
 //! Top bar «‹ Настройки» · «Чеки и покупки»; «В калории не идут — по ним я узнаю твой хлеб и йогурт, когда пишешь
-//! «кусок хлеба».»; the receipts of the last 30 days by month (rows 72: the photo 44, «REWE · 41,80 €», «чт, 24 дек ·
+//! «кусок хлеба».»; the receipts of the last 30 days by month (rows 72: the photo 44 × 56, «REWE · 41,80 €», «чт, 24 дек ·
 //! 23 позиции · фото», «КБЖУ нашёл: 18 из 21 съедобной»); «Добавить PDF или список покупок»; the composer for
 //! fixes over every receipt («Что не так? «сельдь — это индейка»»). Empty: what receipts are for.
 
@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::{
     AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, px,
 };
 
 use super::model::{Receipt, month_name};
@@ -24,8 +24,9 @@ use crate::{
         surface::{empty_state, group, section, skeleton_card},
         text,
     },
-    design::{BODY, BODY_M, CAPTION, Look, look},
+    design::{BODY, BODY_M, CAPTION, Look, R_SM, look},
     icons::{Ic, icon},
+    keyboard::fields_in_view,
     marks,
     photo::PhotoTile,
     screens::capture::{parts::mic_primer, store::VoicePhase},
@@ -42,8 +43,15 @@ pub struct ReceiptsScreen {
 impl ReceiptsScreen {
     pub fn new(env: Env, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| {
-            Composer::new("Что не так? «сельдь — это индейка»", window, cx)
-                .with_mark("S29-composer")
+            Composer::new(
+                t!(
+                    "Что не так? «сельдь — это индейка»",
+                    "What's wrong? “the herring is turkey”",
+                ),
+                window,
+                cx,
+            )
+            .with_mark("S29-composer")
         });
         let subs = vec![
             // The screen is gone: a recording of its composer ends with it.
@@ -111,7 +119,7 @@ pub fn sync_recording<V>(
     }
 }
 
-/// A receipt row: min 72, the photo 44 (radius 10), the store and total, the meta line, the enrichment in
+/// A receipt row: min 72, the receipt's photo 44 × 56, the store and total, the meta line, the enrichment in
 /// `good_ink`, the chevron.
 fn receipt_row(
     l: &Look,
@@ -125,13 +133,12 @@ fn receipt_row(
     let id = r.id;
     let name = format!("S29-receipt-{id}");
     let photo = r.photo.clone().unwrap_or_default();
-    // From text scale 1,2 the lines outgrow the 72: 8 above and below keep them off the hairlines.
     let row_el = row()
         .id(ElementId::Name(name.clone().into()))
         .relative()
         .min_h(px(72.))
         .px(px(16.))
-        .when(l.large_text(), |d| d.py(px(8.)))
+        .py(px(11.))
         .gap(px(12.))
         .cursor_pointer()
         .active(move |s| s.bg(p.subtle))
@@ -142,11 +149,12 @@ fn receipt_row(
             r.meta(),
             r.enrichment(true)
         ))
-        .child(PhotoTile::new(photo, 44.).radius(10.))
+        .child(PhotoTile::new(photo, 44.).size(44., 56.).radius(R_SM))
         .child(
             col()
                 .flex_1()
                 .min_w_0()
+                .gap(px(1.))
                 .child(text(l, BODY_M, p.ink, r.title()))
                 .child(text(l, CAPTION, p.ink3, r.meta()))
                 .child(text(l, CAPTION, p.good_ink, r.enrichment(long))),
@@ -186,7 +194,10 @@ impl Render for ReceiptsScreen {
                     &l,
                     CAPTION,
                     p.ink2,
-                    "В калории не идут — по ним я узнаю твой хлеб и йогурт, когда пишешь «кусок хлеба».",
+                    t!(
+                        "В калории не идут — по ним я узнаю твой хлеб и йогурт, когда пишешь «кусок хлеба».",
+                        "They don't count toward calories: they tell me which bread and yogurt you mean when you write “a slice of bread”.",
+                    ),
                 )
                 .px(px(4.)),
             );
@@ -199,8 +210,11 @@ impl Render for ReceiptsScreen {
                 &l,
                 Ic::Receipt,
                 112.,
-                "Чеков пока нет",
-                "Чеков за последний месяц нет. Сфотографируй чек или пришли PDF — я разберу его на позиции и буду понимать, какой продукт ты имеешь в виду.",
+                t!("Чеков пока нет", "No receipts yet"),
+                t!(
+                    "Чеков за последний месяц нет. Сфотографируй чек или пришли PDF — я разберу его на позиции и буду понимать, какой продукт ты имеешь в виду.",
+                    "No receipts from the last month. Snap a receipt or send a PDF: I'll split it into items and know which product you mean.",
+                ),
                 None,
             ));
         } else {
@@ -253,13 +267,19 @@ impl Render for ReceiptsScreen {
                                 &l,
                                 BODY.sized(15., 20.),
                                 p.ink,
-                                "Добавить PDF или список покупок",
+                                t!(
+                                    "Добавить PDF или список покупок",
+                                    "Add a PDF or a shopping list",
+                                ),
                             ))
                             .child(text(
                                 &l,
                                 CAPTION,
                                 p.ink3,
-                                "фото чеков найдутся в галерее сами",
+                                t!(
+                                    "фото чеков найдутся в галерее сами",
+                                    "I'll find receipt photos in your gallery too",
+                                ),
                             )),
                     )
                     .child(icon(Ic::Plus, 20., p.accent_ink))
@@ -285,15 +305,10 @@ impl Render for ReceiptsScreen {
                 Route::Receipts.title(),
                 None,
             ))
-            .child(
-                div()
-                    .id("S29-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .restrict_scroll_to_axis()
-                    .child(list),
-            );
+            .child(fields_in_view(
+                "S29-scroll",
+                div().flex_1().min_h_0().child(list),
+            ));
         if primer {
             let capture = self.env.stores.capture.clone();
             let capture2 = self.env.stores.capture.clone();

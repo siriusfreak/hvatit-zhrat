@@ -316,7 +316,7 @@ release() {
   note "upload key '$alias', certificate SHA-256 $cert_sha256"
   note "flavor $flavor, version $version ($build)"
 
-  # 1. The Rust library at the release profile, API level = minSdk (the cargo-ndk call of build-android.sh).
+  # 1. The Rust library at the android-release profile, API level = minSdk (the cargo-ndk call of build-android.sh).
   local min_sdk
   min_sdk=$(sed -n 's/^[[:space:]]*minSdk[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$ANDROID_DIR/app/build.gradle.kts" 2>/dev/null | head -n 1 || true)
   min_sdk=${min_sdk:-26}
@@ -332,8 +332,10 @@ release() {
   # up in the release: jniLibs holds exactly what this cargo run produces.
   rm -rf "$JNI_DIR"
   note "cargo ndk ${targets[*]} -P $min_sdk (NDK $(basename "$ndk"))"
+  # Profile `android-release` (app/.cargo/config.toml): release, but the library keeps its symbol table, which
+  # AGP extracts for Play Console's native crash reports (debugSymbolLevel) and strips from the packed copy.
   (cd "$APP_DIR" && env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS ANDROID_NDK_HOME="$ndk" \
-    cargo ndk "${targets[@]}" -P "$min_sdk" -o "$JNI_DIR" build -p hz-mobile --lib --release --locked)
+    cargo ndk "${targets[@]}" -P "$min_sdk" -o "$JNI_DIR" build -p hz-mobile --lib --profile android-release --locked)
   # cargo-ndk copies every cdylib of the build, gpui-mobile's own too: only the app's library belongs in the app.
   if [ -d "$JNI_DIR" ]; then find "$JNI_DIR" -name '*.so' ! -name libhvatit_mobile.so -delete; fi
   # The ABIs that have the app's library; Gradle packs exactly these (-Phz.abis, abiFilters).

@@ -17,6 +17,7 @@ use super::account::*;
 use crate::{
     design::ThemeChoice,
     fmt::Clock,
+    i18n::current,
     shell::routes::ScreenId,
     stores::{Gate, Session, Stores, WeakStores},
 };
@@ -48,10 +49,11 @@ fn device() -> Device {
         flavor: Flavor::Auto,
         photos: PhotoAccess::Authorized,
         photos_visible: 0,
+        photos_delete: true,
         notify: NotifyAccess::Authorized,
         health: HealthAvail::Available,
         phone_zone: "Europe/Berlin".into(),
-        app_label: "Хватит жрать 1.0 (42)".into(),
+        app_label: format!("{} 1.0 (42)", crate::i18n::app_name()),
         privacy_url: "https://hvatit.siriusfrk.me/privacy".into(),
         telegram: true,
     }
@@ -85,7 +87,7 @@ pub fn users() -> Vec<User> {
     let mut v = vec![
         user(
             901,
-            "Лена",
+            t!("Лена", "Lena"),
             "@lena_k",
             Access::Pending,
             w(d(12, 25), 21, 14),
@@ -93,7 +95,13 @@ pub fn users() -> Vec<User> {
         User {
             app: true,
             telegram: false,
-            ..user(-902, "Дима", "dima@…", Access::Pending, w(t, 9, 12))
+            ..user(
+                -902,
+                t!("Дима", "Dima"),
+                "dima@…",
+                Access::Pending,
+                w(t, 9, 12),
+            )
         },
         User {
             is_admin: true,
@@ -103,7 +111,7 @@ pub fn users() -> Vec<User> {
             last_meal: Some(t),
             ..user(
                 101,
-                "Саша (ты)",
+                t!("Саша (ты)", "Sasha (you)"),
                 "@sasha",
                 Access::Approved,
                 w(d(3, 3), 10, 2),
@@ -114,7 +122,7 @@ pub fn users() -> Vec<User> {
             last_meal: Some(d(12, 25)),
             ..user(
                 102,
-                "Мама",
+                t!("Мама", "Mom"),
                 "@mama_s",
                 Access::Approved,
                 w(d(3, 10), 19, 40),
@@ -126,29 +134,43 @@ pub fn users() -> Vec<User> {
             meals_week: 9,
             open_drafts: 2,
             last_meal: Some(t),
-            ..user(-103, "Таня", "tanya@…", Access::Approved, w(d(5, 1), 8, 15))
+            ..user(
+                -103,
+                t!("Таня", "Tanya"),
+                "tanya@…",
+                Access::Approved,
+                w(d(5, 1), 8, 15),
+            )
         },
         User {
             last_meal: Some(d(12, 5)),
-            ..user(104, "Костя", "@kostya", Access::Blocked, w(d(6, 1), 22, 30))
+            ..user(
+                104,
+                t!("Костя", "Kostya"),
+                "@kostya",
+                Access::Blocked,
+                w(d(6, 1), 22, 30),
+            )
         },
     ];
     // Eight more who came later: 9 of the 14 were active this week, 8 still use the bot.
-    let more: [(&str, u32, Date, bool); 8] = [
-        ("Оля", 14, t, true),
-        ("Игорь", 11, t, true),
-        ("Вера", 8, d(12, 25), true),
-        ("Миша", 6, d(12, 24), true),
-        ("Нина", 4, d(12, 23), true),
-        ("Паша", 3, d(12, 22), true),
-        ("Аня", 0, d(12, 10), true),
-        ("Гоша", 0, d(11, 28), false),
+    // (name in Russian, in English, meals this week, the last meal, a Telegram user); handles are the English names.
+    let more: [(&str, &str, u32, Date, bool); 8] = [
+        ("Оля", "Olya", 14, t, true),
+        ("Игорь", "Igor", 11, t, true),
+        ("Вера", "Vera", 8, d(12, 25), true),
+        ("Миша", "Misha", 6, d(12, 24), true),
+        ("Нина", "Nina", 4, d(12, 23), true),
+        ("Паша", "Pasha", 3, d(12, 22), true),
+        ("Аня", "Anya", 0, d(12, 10), true),
+        ("Гоша", "Gosha", 0, d(11, 28), false),
     ];
-    for (i, (name, week, last, telegram)) in more.into_iter().enumerate() {
+    for (i, (ru, en, week, last, telegram)) in more.into_iter().enumerate() {
+        let name = current().pick(ru, en);
         let handle = if telegram {
-            format!("@{}", name.to_lowercase())
+            format!("@{}", en.to_lowercase())
         } else {
-            format!("{}@…", name.to_lowercase())
+            format!("{}@…", en.to_lowercase())
         };
         let i = i as i8;
         v.push(User {
@@ -178,9 +200,13 @@ pub fn admin() -> Admin {
             queued: 1,
             processing: 0,
         },
-        draft: "Теперь чеки можно присылать и в PDF — разберу так же, как фото. А в приложении появилось \
-                «Повторить» для вчерашнего завтрака."
-            .into(),
+        draft: t!(
+            "Теперь чеки можно присылать и в PDF — разберу так же, как фото. А в приложении появилось \
+             «Повторить» для вчерашнего завтрака.",
+            "You can now send receipts as PDFs too: I'll read them just like photos. And the app has \
+             “Repeat” for yesterday's breakfast."
+        )
+        .into(),
         telegram: true,
     }
 }
@@ -207,9 +233,12 @@ pub fn onboarded() -> AccountData {
         profile,
         settings: Settings {
             auto_import: true,
+            gallery_cleanup: false,
+            gallery_deleted: 0,
             reminders: ReminderSettings::default(),
             health: HealthSettings::all(),
             theme: ThemeChoice::System,
+            language: hz_core::i18n::LanguageChoice::System,
         },
         device: device(),
         onboarding: Onboarding {
@@ -272,14 +301,14 @@ pub fn invites() -> Vec<Invite> {
     vec![
         Invite {
             id: 12,
-            name: "Мама".into(),
+            name: t!("Мама", "Mom").into(),
             admin: false,
             expires: date(2027, 1, 2),
             second_device: false,
         },
         Invite {
             id: 11,
-            name: "Саша".into(),
+            name: t!("Саша", "Sasha").into(),
             admin: false,
             expires: date(2026, 12, 29),
             second_device: true,
@@ -312,7 +341,7 @@ pub fn created(name: &str, admin: bool, existing: bool) -> CreatedInvite {
 
 fn preview() -> LinkPreview {
     LinkPreview {
-        telegram_name: "Саша".into(),
+        telegram_name: t!("Саша", "Sasha").into(),
         telegram_meals: 412,
         telegram_since: Some(date(2026, 3, 3)),
         app_meals: 3,
@@ -461,12 +490,14 @@ pub fn answer(intent: AccountIntent, stores: &WeakStores, cx: &mut App) {
         AccountIntent::ManageLimitedPhotos
         | AccountIntent::OpenSystemSettings
         | AccountIntent::SetAutoImport { .. }
+        | AccountIntent::SetGalleryCleanup { .. }
         | AccountIntent::SetHealth { .. }
         | AccountIntent::InstallHealthConnect
         | AccountIntent::SaveReminders { .. }
         | AccountIntent::SetTimezone { .. }
         | AccountIntent::SetAutoConfirm { .. }
         | AccountIntent::SaveTheme { .. }
+        | AccountIntent::SaveLanguage { .. }
         | AccountIntent::OpenUrl { .. }
         | AccountIntent::LoadAdmin
         | AccountIntent::LoadSummary
@@ -510,23 +541,30 @@ pub fn stage(screen: ScreenId, stores: &Stores, cx: &mut App) {
         s.device.telegram = bot;
         match screen {
             S32b => s.set_dialog(Some(SettingsDialog::ChangeServer), cx),
+            S32d => s.gallery_cleanup_changed(true, 37, cx),
+            S32e => {
+                s.device.os = Os::Android;
+                s.device.photos_delete = false;
+                s.gallery_cleanup_changed(false, 0, cx);
+            }
+            S32f => s.settings.auto_import = false,
             S32c => s.set_dialog(Some(SettingsDialog::Logout), cx),
             S35b | S35f => s.set_invites(invites(), cx),
             S35c => {
                 s.set_invites(invites(), cx);
-                s.edit_invite(|f| f.name = "Таня".into(), cx);
+                s.edit_invite(|f| f.name = t!("Таня", "Tanya").into(), cx);
             }
             S35d => {
                 s.set_invites(invites(), cx);
-                s.edit_invite(|f| f.name = "Таня".into(), cx);
-                let c = created("Таня", false, false);
+                s.edit_invite(|f| f.name = t!("Таня", "Tanya").into(), cx);
+                let c = created(t!("Таня", "Tanya"), false, false);
                 s.invite_created(Ok(c), cx);
             }
             S35e => s.set_invites(vec![], cx),
             S35g => {
                 s.set_invites(invites(), cx);
                 s.open_invite(InviteFor::Me, cx);
-                s.invite_created(Ok(created("Саша", false, true)), cx);
+                s.invite_created(Ok(created(t!("Саша", "Sasha"), false, true)), cx);
             }
             _ => {}
         }
@@ -537,128 +575,190 @@ pub fn stage(screen: ScreenId, stores: &Stores, cx: &mut App) {
 mod tests {
     use super::*;
     use crate::fmt::count;
+    use crate::i18n::{Locale, with_locale};
     use crate::shell::routes::Route;
 
     #[test]
     fn the_wizard_reproduces_the_bots_numbers() {
-        let d = derive(&profile()).unwrap();
-        assert_eq!(
-            (d.bmr, d.tdee, d.kcal, d.protein_g, d.fat_g, d.carbs_g),
-            (1765, 2471, 2100, 151, 63, 232)
-        );
-        assert_eq!((d.fiber_g, d.water_ml), (29, 2700));
-        assert_eq!(
-            d.bmr_line(),
-            "Обмен 1\u{202F}765 × 1,4 (лёгкий) = расход 2\u{202F}471"
-        );
-        let (head, kcal) = d.goal_line();
-        assert_eq!(
-            head,
-            "Расход 2\u{202F}471 \u{2212} 15\u{00A0}% (похудеть) = "
-        );
-        assert_eq!(kcal, "2\u{202F}100\u{00A0}ккал");
-        assert_eq!(d.fiber_note(), "14\u{00A0}г на 1\u{202F}000\u{00A0}ккал");
-        assert_eq!(d.water_note(), "33\u{00A0}мл на кг");
-        assert_eq!(
-            profile().line(),
-            "180\u{00A0}см · 84\u{00A0}кг · 41\u{00A0}год · похудеть \u{2212}15\u{00A0}%"
-        );
+        with_locale(Locale::Ru, || {
+            let d = derive(&profile()).unwrap();
+            assert_eq!(
+                (d.bmr, d.tdee, d.kcal, d.protein_g, d.fat_g, d.carbs_g),
+                (1765, 2471, 2100, 151, 63, 232)
+            );
+            assert_eq!((d.fiber_g, d.water_ml), (29, 2700));
+            assert_eq!(
+                d.bmr_line(),
+                "Обмен 1\u{202F}765 × 1,4 (лёгкий) = расход 2\u{202F}471"
+            );
+            let (head, kcal) = d.goal_line();
+            assert_eq!(
+                head,
+                "Расход 2\u{202F}471 \u{2212} 15\u{00A0}% (похудеть) = "
+            );
+            assert_eq!(kcal, "2\u{202F}100\u{00A0}ккал");
+            assert_eq!(d.fiber_note(), "14\u{00A0}г на 1\u{202F}000\u{00A0}ккал");
+            assert_eq!(d.water_note(), "33\u{00A0}мл на кг");
+            assert_eq!(
+                profile().line(),
+                "180\u{00A0}см · 84\u{00A0}кг · 41\u{00A0}год · похудеть \u{2212}15\u{00A0}%"
+            );
+        });
     }
 
     #[test]
     fn every_factor_and_goal_changes_the_numbers_live() {
-        let mut p = profile();
-        p.pal = 1.55;
-        let d = derive(&p).unwrap();
-        assert_eq!((d.tdee, d.kcal), (2736, 2325));
-        p.goal = Some(Goal::Maintain);
-        let d = derive(&p).unwrap();
-        assert_eq!(d.kcal, d.tdee);
-        assert_eq!(d.goal_line().0, "Расход 2\u{202F}736 (держать вес) = ");
-        p.goal = Some(Goal::Gain);
-        assert_eq!(
-            derive(&p).unwrap().goal_line().0,
-            "Расход 2\u{202F}736 + 10\u{00A0}% (набрать) = "
-        );
-        p.sex = Some(Sex::Female);
-        p.goal = Some(Goal::LoseHard);
-        p.pal = 1.2;
-        let d = derive(&p).unwrap();
-        // 10·84 + 6,25·180 − 5·41 − 161 = 1 599; × 1,2 = 1 918,8; × 0,75 = 1 439,1.
-        assert_eq!((d.bmr, d.tdee, d.kcal), (1599, 1919, 1439));
-        assert_eq!(d.fiber_g, 25, "the floor");
-        assert_eq!(d.fiber_note(), "не меньше 25\u{00A0}г");
+        with_locale(Locale::Ru, || {
+            let mut p = profile();
+            p.pal = 1.55;
+            let d = derive(&p).unwrap();
+            assert_eq!((d.tdee, d.kcal), (2736, 2325));
+            p.goal = Some(Goal::Maintain);
+            let d = derive(&p).unwrap();
+            assert_eq!(d.kcal, d.tdee);
+            assert_eq!(d.goal_line().0, "Расход 2\u{202F}736 (держать вес) = ");
+            p.goal = Some(Goal::Gain);
+            assert_eq!(
+                derive(&p).unwrap().goal_line().0,
+                "Расход 2\u{202F}736 + 10\u{00A0}% (набрать) = "
+            );
+            p.sex = Some(Sex::Female);
+            p.goal = Some(Goal::LoseHard);
+            p.pal = 1.2;
+            let d = derive(&p).unwrap();
+            // 10·84 + 6,25·180 − 5·41 − 161 = 1 599; × 1,2 = 1 918,8; × 0,75 = 1 439,1.
+            assert_eq!((d.bmr, d.tdee, d.kcal), (1599, 1919, 1439));
+            assert_eq!(d.fiber_g, 25, "the floor");
+            assert_eq!(d.fiber_note(), "не меньше 25\u{00A0}г");
+        });
     }
 
     #[test]
     fn the_link_preview_counts_what_moves() {
-        let p = preview();
-        assert_eq!(
-            p.found(TODAY),
-            "Нашёл дневник «Саша»: 412\u{00A0}приёмов пищи с 3\u{00A0}марта, профиль, норма и банк."
-        );
-        assert_eq!(
-            p.moving().unwrap(),
-            "Из приложения туда переедут 3\u{00A0}приёма и 2\u{00A0}записи воды, сделанные до привязки."
-        );
+        with_locale(Locale::Ru, || {
+            let p = preview();
+            assert_eq!(
+                p.found(TODAY),
+                "Нашёл дневник «Саша»: 412\u{00A0}приёмов пищи с 3\u{00A0}марта, профиль, норма и банк."
+            );
+            assert_eq!(
+                p.moving().unwrap(),
+                "Из приложения туда переедут 3\u{00A0}приёма и 2\u{00A0}записи воды, сделанные до привязки."
+            );
+        });
     }
 
     #[test]
     fn the_people_list_counts_as_the_board_shows() {
-        let a = admin();
-        assert_eq!((a.total(), a.active_week(), a.pending().len()), (14, 9, 2));
-        assert_eq!((a.in_bot(), a.recipients()), (8, 14));
-        let p = a.pending();
-        assert_eq!(
-            p[0].request_line(TODAY),
-            "@lena_k · из Telegram · вчера, 21:14"
-        );
-        assert_eq!(
-            p[1].request_line(TODAY),
-            "dima@… · из приложения · сегодня, 09:12"
-        );
-        let o = a.others();
-        let names: Vec<&str> = o.iter().take(4).map(|u| u.name.as_str()).collect();
-        assert_eq!(names, vec!["Саша (ты)", "Мама", "Таня", "Костя"]);
-        assert_eq!(
-            o[0].usage_line(TODAY, true),
-            "приложение + Telegram · 26\u{00A0}приёмов за неделю"
-        );
-        assert_eq!(
-            o[1].usage_line(TODAY, false),
-            "Telegram · 17 за неделю · вчера"
-        );
-        assert_eq!(
-            o[2].usage_line(TODAY, false),
-            "приложение · 9 за неделю · 2\u{00A0}черновика ждут"
-        );
-        assert_eq!(
-            o[3].usage_line(TODAY, false),
-            "Telegram · последний раз 3\u{00A0}нед. назад"
-        );
-        assert_eq!(
-            a.system.line(),
-            "Сервер в порядке · ИИ: Claude · очередь: 1\u{00A0}черновик · фото: хранилище доступно"
-        );
-        assert_eq!(count(14, PEOPLE), "14\u{00A0}людей");
-        assert_eq!(count(8, PERSONS), "8\u{00A0}человек");
-        assert_eq!(count(14, PEOPLE_DATIVE), "14\u{00A0}людям");
-        assert_eq!(count(1, PEOPLE_DATIVE), "1\u{00A0}человеку");
+        with_locale(Locale::Ru, || {
+            let a = admin();
+            assert_eq!((a.total(), a.active_week(), a.pending().len()), (14, 9, 2));
+            assert_eq!((a.in_bot(), a.recipients()), (8, 14));
+            let p = a.pending();
+            assert_eq!(
+                p[0].request_line(TODAY),
+                "@lena_k · из Telegram · вчера, 21:14"
+            );
+            assert_eq!(
+                p[1].request_line(TODAY),
+                "dima@… · из приложения · сегодня, 09:12"
+            );
+            let o = a.others();
+            let names: Vec<&str> = o.iter().take(4).map(|u| u.name.as_str()).collect();
+            assert_eq!(names, vec!["Саша (ты)", "Мама", "Таня", "Костя"]);
+            assert_eq!(
+                o[0].usage_line(TODAY, true),
+                "приложение + Telegram · 26\u{00A0}приёмов за неделю"
+            );
+            assert_eq!(
+                o[1].usage_line(TODAY, false),
+                "Telegram · 17 за неделю · вчера"
+            );
+            assert_eq!(
+                o[2].usage_line(TODAY, false),
+                "приложение · 9 за неделю · 2\u{00A0}черновика ждут"
+            );
+            assert_eq!(
+                o[3].usage_line(TODAY, false),
+                "Telegram · последний раз 3\u{00A0}нед. назад"
+            );
+            assert_eq!(
+                a.system.line(),
+                "Сервер в порядке · ИИ: Claude · очередь: 1\u{00A0}черновик · фото: хранилище доступно"
+            );
+            assert_eq!(count(14, PEOPLE), "14\u{00A0}людей");
+            assert_eq!(count(8, PERSONS), "8\u{00A0}человек");
+            assert_eq!(count(14, PEOPLE_DATIVE), "14\u{00A0}людям");
+            assert_eq!(count(1, PEOPLE_DATIVE), "1\u{00A0}человеку");
+        });
     }
 
     #[test]
     fn the_onboarding_walks_its_steps_in_order() {
-        let d = newcomer(Step::Telegram);
-        assert!(d.onboarding.active && d.me.ai_consent);
-        assert_eq!(d.onboarding.done, vec![Step::Consent]);
-        assert_eq!(Step::Photos.number(), 3);
-        let mut dev = d.device.clone();
-        assert_eq!(Step::Photos.route(&dev), Route::PhotosAuto);
-        dev.os = Os::Android;
-        dev.flavor = Flavor::Play;
-        assert_eq!(Step::Photos.route(&dev), Route::PhotosShare);
-        assert_eq!(newcomer(Step::Consent).profile, Profile::default());
-        assert_eq!(newcomer(Step::Targets).profile, profile());
-        assert!(!onboarded().onboarding.active);
+        with_locale(Locale::Ru, || {
+            let d = newcomer(Step::Telegram);
+            assert!(d.onboarding.active && d.me.ai_consent);
+            assert_eq!(d.onboarding.done, vec![Step::Consent]);
+            assert_eq!(Step::Photos.number(), 3);
+            let mut dev = d.device.clone();
+            assert_eq!(Step::Photos.route(&dev), Route::PhotosAuto);
+            dev.os = Os::Android;
+            dev.flavor = Flavor::Play;
+            assert_eq!(Step::Photos.route(&dev), Route::PhotosShare);
+            assert_eq!(newcomer(Step::Consent).profile, Profile::default());
+            assert_eq!(newcomer(Step::Targets).profile, profile());
+            assert!(!onboarded().onboarding.active);
+        });
+    }
+
+    #[test]
+    fn the_mock_account_reads_in_english() {
+        with_locale(Locale::En, || {
+            let d = derive(&profile()).unwrap();
+            assert_eq!(d.bmr_line(), "BMR 1,765 × 1.4 (light) = burn 2,471");
+            assert_eq!(
+                d.goal_line(),
+                (
+                    "Burn 2,471 \u{2212} 15% (lose weight) = ".to_string(),
+                    "2,100\u{00A0}kcal".to_string()
+                )
+            );
+            assert_eq!(d.fiber_note(), "14\u{00A0}g per 1,000\u{00A0}kcal");
+            assert_eq!(
+                preview().moving().unwrap(),
+                "Also moving over: 3\u{00A0}meals and 2\u{00A0}water entries you added in the app before linking."
+            );
+            let a = admin();
+            let p = a.pending();
+            assert_eq!(
+                p[0].request_line(TODAY),
+                "@lena_k · from Telegram · yesterday, 21:14"
+            );
+            let o = a.others();
+            let names: Vec<&str> = o.iter().take(4).map(|u| u.name.as_str()).collect();
+            assert_eq!(names, vec!["Sasha (you)", "Mom", "Tanya", "Kostya"]);
+            assert_eq!(
+                o[0].usage_line(TODAY, true),
+                "app + Telegram · 26\u{00A0}meals this week"
+            );
+            assert_eq!(
+                o[2].usage_line(TODAY, false),
+                "app · 9 this week · 2\u{00A0}drafts waiting"
+            );
+            assert_eq!(
+                o[3].usage_line(TODAY, false),
+                "Telegram · last seen 3\u{00A0}weeks ago"
+            );
+            assert_eq!(
+                a.system.line(),
+                "Server OK · AI: Claude · queue: 1\u{00A0}draft · photos: storage up"
+            );
+            assert_eq!(device().app_label, "Stop Overeating 1.0 (42)");
+            let c = created("Tanya", false, false);
+            assert!(
+                c.share_text("Family diary", TODAY)
+                    .ends_with("Code: K7QM-3XPV-9DNA, valid once, until January\u{00A0}2, 2027.")
+            );
+        });
     }
 }

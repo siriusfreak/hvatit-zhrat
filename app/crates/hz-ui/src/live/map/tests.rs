@@ -44,12 +44,14 @@ fn lunch_meal() -> pb::Meal {
                 grams: 350.,
                 macros: macros(245., 14., 11., 22., 4.),
                 source: pb::ItemSource::Model as i32,
+                key: String::new(),
             },
             pb::MealItem {
                 name: "Чай с лимоном".into(),
                 grams: 250.,
                 macros: macros(28., 0., 0., 7., 0.),
                 source: pb::ItemSource::Model as i32,
+                key: String::new(),
             },
         ],
         confidence: pb::Confidence::High as i32,
@@ -92,6 +94,7 @@ fn a_ready_draft_maps_with_its_photos_question_and_time() {
             text: "Сырники жарили на масле или пекли?".into(),
             options: vec!["На масле".into(), "В духовке".into()],
             default_option: 0,
+            option_patches: vec![],
         }),
         ..Default::default()
     };
@@ -131,6 +134,33 @@ fn a_ready_draft_maps_with_its_photos_question_and_time() {
         draft(&d, &c).unwrap().auto_confirm_at,
         Some(Clock::hm(19, 5))
     );
+}
+
+/// The server's confidence is the card's: «уверенно» without a spread, «примерно» ±20 %, «наугад» ±35 %, on a draft
+/// and on the saved meal alike; only an unset value (an old server) reads as «примерно».
+#[test]
+fn each_confidence_reaches_the_card_and_the_meal() {
+    let tz = tz();
+    for (c, want, pm) in [
+        (pb::Confidence::High, Confidence::High, None),
+        (pb::Confidence::Medium, Confidence::Medium, Some(110)),
+        (pb::Confidence::Low, Confidence::Low, Some(190)),
+        (pb::Confidence::Unspecified, Confidence::Medium, Some(110)),
+    ] {
+        let mut m = lunch_meal();
+        m.confidence = c as i32;
+        let d = pb::Draft {
+            id: 1,
+            status: pb::DraftStatus::Ready as i32,
+            proposal: Some(m.clone()),
+            confident: c == pb::Confidence::High,
+            ..Default::default()
+        };
+        let p = draft(&d, &ctx(&tz)).unwrap().proposal.unwrap();
+        assert_eq!((p.confidence, p.kcal_pm), (want, pm), "{c:?}");
+        m.id = 5;
+        assert_eq!(meal(&m, &tz, false).confidence, want, "{c:?}");
+    }
 }
 
 #[test]
@@ -177,6 +207,7 @@ fn every_status_has_its_card_and_closed_drafts_leave() {
             text: "Что в кружке? Без ответа не посчитаю.".into(),
             options: vec!["Кофе".into(), "Какао".into()],
             default_option: -1,
+            option_patches: vec![],
         });
         d.proposal = Some(lunch_meal());
     })
@@ -268,7 +299,7 @@ fn todays_rows_are_the_open_drafts_of_today() {
     let rows = day_drafts(&drafts, date(2026, 12, 26));
     assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 1]);
     assert!(rows[0].needs_answer && rows[0].kcal == 0);
-    assert_eq!(rows[1].caption(), "12:00 · черновик ждёт");
+    assert_eq!(rows[1].caption(), "12:00, черновик ждёт");
 }
 
 fn day_pb() -> pb::Day {
@@ -338,7 +369,7 @@ fn today_has_the_plate_the_formula_and_the_meals_in_time_order() {
     assert_eq!((f.base, f.bank_cut, f.result), (2100, 200, 1972));
     assert_eq!(f.credits, vec![("прогулка".to_string(), 72)]);
     assert_eq!(t.meals.iter().map(|m| m.id).collect::<Vec<_>>(), vec![1, 3]);
-    assert_eq!(t.meals[0].sub(), "08:40 · завтрак");
+    assert_eq!(t.meals[0].sub(), "08:40, завтрак");
     assert_eq!(t.macros.len(), 4);
     assert_eq!(t.water.goal_ml, 2700);
     let m = t.movement.unwrap();
@@ -1201,4 +1232,105 @@ fn only_open_invites_are_listed() {
         )
         .is_none()
     );
+}
+
+/// `GetRecipeContext` as S41 reads it: the remainder rounded, the purchases without emoji or blanks.
+#[test]
+fn the_recipe_context_reads_the_remainder_and_the_purchases() {
+    let c = recipe_context(
+        macros(904.6, 85.2, 16.8, 139.4, 17.).as_ref(),
+        &["Творог 5% 🧀".into(), "  ".into(), "Яйца".into()],
+        true,
+    );
+    assert_eq!(
+        (c.kcal, c.protein, c.fat, c.carbs, c.fiber),
+        (905, 85, 17, 139, 17)
+    );
+    assert_eq!(c.purchases, vec!["Творог 5%".to_string(), "Яйца".into()]);
+    assert!(c.has_room());
+    let none = recipe_context(None, &[], false);
+    assert!(!none.targets_set && !none.has_room() && none.kcal == 0);
+}
+
+#[test]
+fn chips_with_patches_apply_at_once_and_joined_photos_are_named() {
+    let tz = tz();
+    let mut d = pb::Draft {
+        id: 7,
+        version: 4,
+        status: pb::DraftStatus::Ready as i32,
+        created_at: Some(to_proto(at(13, 5))),
+        captured_from: Some(to_proto(at(13, 5))),
+        proposal: Some(lunch_meal()),
+        refinements: vec!["Порция 450 г".into(), "Без чая".into()],
+        refinement_patches: vec![
+            pb::DraftPatch {
+                id: "r0".into(),
+                label: "Порция 450 г".into(),
+                ops: vec![hz_core::patch::set_grams("i1", 450.)],
+                // The fixture's totals (553) are not the sum of its two items (273): the patch's are (343).
+                totals: macros(343., 0., 0., 0., 0.),
+            },
+            // No usable patch: this chip asks the AI.
+            pb::DraftPatch {
+                label: "Без чая".into(),
+                ..Default::default()
+            },
+        ],
+        joins: vec![pb::DraftJoin {
+            client_group_id: "g1".into(),
+            photo_keys: vec!["k2".into()],
+            origin: pb::DraftOrigin::Camera as i32,
+            at: Some(to_proto(at(13, 28))),
+        }],
+        can_undo: true,
+        water: None,
+        ..Default::default()
+    };
+    let v = draft(&d, &ctx(&tz)).unwrap();
+    let pr = v.proposal.as_ref().unwrap();
+    assert_eq!(
+        pr.items[0].key, "i1",
+        "keys of an old proposal follow the order"
+    );
+    assert_eq!(pr.items[1].macros.carbs, 7.);
+    assert_eq!(v.instant(0).map(|i| i.kcal_after), Some(343));
+    assert!(v.instant(1).is_none());
+    assert_eq!(
+        v.chip_kind(0),
+        crate::components::chips::ChipKind::Instant(Some("\u{2212}210".into()))
+    );
+    assert_eq!(v.chip_kind(1), crate::components::chips::ChipKind::Ai);
+    assert!(v.can_undo);
+    assert_eq!(v.joins[0].id, "g1");
+    assert_eq!(v.joins[0].at, Some(Clock::hm(13, 28)));
+    // The app's guess of the chip is the server's: the borscht at 450 g.
+    let e = crate::model::edit::DraftEdit::Chip {
+        label: "Порция 450 г".into(),
+        patch: v.instant(0).unwrap().patch.clone(),
+    };
+    let after = crate::model::edit::apply(&v, &e, None).unwrap();
+    assert_eq!(after.proposal.as_ref().unwrap().kcal, 343);
+    assert_eq!(after.refinements, vec!["Без чая".to_string()]);
+    // An old server: no patches, every chip asks the AI.
+    d.refinement_patches.clear();
+    let v = draft(&d, &ctx(&tz)).unwrap();
+    assert!(v.refinement_patches.is_empty());
+    assert_eq!(v.chip_kind(0), crate::components::chips::ChipKind::Ai);
+}
+
+#[test]
+fn products_of_the_search_read_with_their_portion() {
+    let f = food(&pb::FoodSuggestion {
+        name: "Творог 5%".into(),
+        per_100g: macros(121., 17., 5., 3., 0.),
+        grams: 0.,
+        source: pb::FoodSource::Purchase as i32,
+        detail: "REWE, 22 дек".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(f.grams, 100., "no portion: 100 g");
+    assert_eq!(f.source, crate::screens::meal::model::FoodSource::Purchase);
+    assert!(food(&pb::FoodSuggestion::default()).is_none());
 }

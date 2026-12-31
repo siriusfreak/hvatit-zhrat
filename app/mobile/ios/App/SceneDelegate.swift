@@ -9,7 +9,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let host = HostViewController()
-        let window = UIWindow(windowScene: windowScene)
+        let window = HZWindow(windowScene: windowScene)
         window.rootViewController = host
         window.backgroundColor = Chrome.shared.background
         self.window = window
@@ -60,6 +60,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // The system may release a background scene; gpui keeps running and the next scene adopts its view.
         GPUIRuntime.shared.stopFrames()
         window = nil
+    }
+}
+
+/// The app's window: the system's shake gesture (motion events go up the responder chain when gpui's view does not
+/// take them) becomes the `shake` event of «Сообщить о проблеме» while `app.shake` is on (ADR-0006 §5.1).
+final class HZWindow: UIWindow {
+    override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        if motion == .motionShake, Shake.enabled, AppState.isForeground {
+            Events.post("shake")
+            return
+        }
+        super.motionEnded(motion, with: event)
     }
 }
 

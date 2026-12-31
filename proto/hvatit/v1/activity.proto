@@ -13,6 +13,29 @@ service WaterService {
   // Removes the newest directly logged glass of today (never meal-linked water).
   rpc UndoLastWater(UndoLastWaterRequest) returns (UndoLastWaterResponse);
   rpc DeleteWater(DeleteWaterRequest) returns (DeleteWaterResponse);
+
+  // The person's own water containers (docs/app/ADR-0005-water-containers.md): «Зелёная бутылка, 750 мл» with a
+  // photo and the features the AI recognises it by. At most 30 live containers per person (RESOURCE_EXHAUSTED +
+  // LIMIT). Every write answers with the whole list and its seq, so a device just replaces what it cached.
+  // Servers without containers answer UNIMPLEMENTED (GetServerInfoResponse.water_containers = false).
+  //
+  // The list (deleted ones only with include_deleted), or `unchanged` when after_seq is the current seq.
+  rpc ListContainers(ListContainersRequest) returns (ListContainersResponse);
+  // One vision call on an uploaded photo (UploadPhoto with hint CONTAINER): what the container is, its volume, a
+  // short name and its distinguishing features. Stores nothing: the app pre-fills the editor with the suggestion
+  // and saves with CreateContainer / UpdateContainer. Needs the AI consent (FAILED_PRECONDITION +
+  // CONSENT_REQUIRED) and takes one run of the AI quota (RESOURCE_EXHAUSTED); waits for the model (≤ 45 s).
+  rpc AnalyzeContainerPhoto(AnalyzeContainerPhotoRequest) returns (AnalyzeContainerPhotoResponse);
+  // Idempotent by client_container_id. The first container of a person becomes the default one.
+  rpc CreateContainer(CreateContainerRequest) returns (CreateContainerResponse);
+  // Changes only the fields that are set.
+  rpc UpdateContainer(UpdateContainerRequest) returns (UpdateContainerResponse);
+  // Soft delete: water already logged keeps its name. A deleted default passes the default on to the first
+  // remaining container. Idempotent (deleting a deleted container answers the list).
+  rpc DeleteContainer(DeleteContainerRequest) returns (DeleteContainerResponse);
+  // The order of the buttons: the ids given first, in that order; the containers not named keep their relative
+  // order after them. Ids that are not the caller's live containers are INVALID_ARGUMENT.
+  rpc ReorderContainers(ReorderContainersRequest) returns (ReorderContainersResponse);
 }
 
 // Movement: workouts that repay the bank's debt (internal/profile/burn.go: MET maths, net of rest,
@@ -58,10 +81,16 @@ message GetWaterResponse {
 }
 
 message AddWaterRequest {
-  int32 ml = 1; // 10..5000
+  int32 ml = 1; // 10..5000; always set, also with a container (old servers log just this)
   google.protobuf.Timestamp drunk_at = 2; // unset = now
   DataSource source = 3;
   string external_id = 4;
+  // From one of the person's containers (ADR-0005): the entry is named after it. ml stays what is logged (the
+  // amount the person saw on the button: round(volume_ml × fraction)); a container that is not the caller's or is
+  // deleted only drops the link, the water is logged anyway. 0 = none.
+  int64 container_id = 5;
+  // The share of the container drunk: 1 = full, 0.5 = half, 2 = two of them (0.05..5); 0 = not said.
+  double fraction = 6;
 }
 
 message AddWaterResponse {
@@ -83,6 +112,129 @@ message DeleteWaterRequest {
 
 message DeleteWaterResponse {
   WaterDay water = 1;
+}
+
+// What a container is: the icon when there is no photo, and a hint for the AI.
+enum ContainerKind {
+  CONTAINER_KIND_UNSPECIFIED = 0;
+  CONTAINER_KIND_BOTTLE = 1;
+  CONTAINER_KIND_GLASS = 2;
+  CONTAINER_KIND_MUG = 3;
+  CONTAINER_KIND_CUP = 4;
+  CONTAINER_KIND_CAN = 5;
+  CONTAINER_KIND_FLASK = 6; // thermos, sports flask, tumbler with a lid
+  CONTAINER_KIND_JUG = 7; // jug, carafe, pitcher
+  CONTAINER_KIND_OTHER = 8;
+}
+
+// One of the person's water containers (water_containers).
+message WaterContainer {
+  int64 id = 1;
+  string name = 2; // «Зелёная бутылка»: 1..40 characters, as the person named it (or kept the AI's name)
+  int32 volume_ml = 3; // 30..5000: what a full one holds (a glass to a 5 l jug)
+  ContainerKind kind = 4;
+  Photo photo = 5; // the reference photo (CaptureService.GetPhoto); unset = none
+  NormRect crop = 6; // the container within the photo, for thumbnails (GetPhotoRequest.crop); unset = whole photo
+  // What tells it apart, for the AI that looks for it in photos: colour, material, shape, cap, print, dents
+  // («матовая зелёная сталь, бамбуковая крышка с петлёй, наклейка с котом»). ≤ 400 characters; the person may edit it.
+  string features = 7;
+  bool is_default = 8; // «выпил бутылку» without a name means this one; at most one per person
+  int32 sort = 9; // ascending, the order of the buttons
+  int64 change_seq = 10; // bumped by every change (ListContainers.after_seq)
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  bool deleted = 13; // only with ListContainersRequest.include_deleted
+}
+
+message ListContainersRequest {
+  int64 after_seq = 1; // the seq of the list the device has; 0 = none
+  bool include_deleted = 2; // also the deleted ones (names of old entries, an undo)
+}
+
+message ListContainersResponse {
+  repeated WaterContainer containers = 1; // live ones by sort, then id; deleted ones after them
+  int64 seq = 2; // the largest change_seq of the person's containers (0 = never had one)
+  bool unchanged = 3; // seq == after_seq: containers is empty, keep the cached list
+}
+
+message AnalyzeContainerPhotoRequest {
+  string photo_key = 1; // Photo.key from UploadPhoto (hint CONTAINER)
+}
+
+// The AI's reading of a container photo, in the person's language. Every field is a suggestion.
+message ContainerSuggestion {
+  bool is_container = 1; // false: no drinking container on the photo (note says what it saw); the rest is empty
+  string name = 2; // colour + kind, 2–3 words, not equal to a name the person already has: «Зелёная бутылка»
+  int32 volume_ml = 3; // 0 = could not tell
+  ContainerKind kind = 4;
+  string features = 5;
+  NormRect crop = 6; // where the container is in the photo
+  Confidence volume_confidence = 7; // HIGH = printed or embossed on it, MEDIUM = a known model, LOW = by eye
+  string volume_basis = 8; // «на этикетке 0,75 L», «похоже на Nalgene 1 л», «на глаз по размеру ладони»
+  string note = 9; // a short remark («на фото две бутылки — взял левую»)
+  // The photo shows one of the person's containers already (the app offers to update that one instead); 0 = new.
+  int64 same_as_container_id = 10;
+}
+
+message AnalyzeContainerPhotoResponse {
+  ContainerSuggestion suggestion = 1;
+}
+
+message CreateContainerRequest {
+  string client_container_id = 1; // UUID made by the app; idempotency key
+  string name = 2; // 1..40 characters
+  int32 volume_ml = 3; // 30..5000
+  ContainerKind kind = 4;
+  string photo_key = 5; // "" = no photo
+  NormRect crop = 6;
+  string features = 7; // ≤ 400 characters
+  bool make_default = 8; // the old default loses it
+}
+
+message CreateContainerResponse {
+  WaterContainer container = 1;
+  bool duplicate = 2; // this client_container_id was created before; container is its current state
+  repeated WaterContainer containers = 3;
+  int64 seq = 4;
+}
+
+message UpdateContainerRequest {
+  int64 container_id = 1;
+  optional string name = 2;
+  optional int32 volume_ml = 3;
+  optional ContainerKind kind = 4;
+  optional string photo_key = 5; // "" = remove the photo (and its crop)
+  NormRect crop = 6; // unset = unchanged; all zero = whole photo
+  optional string features = 7;
+  // true = make it the default (the old default loses it); false = no default any more, when it was.
+  optional bool is_default = 8;
+  // The change_seq the person edited; 0 = no check. Another device's change in between: FAILED_PRECONDITION +
+  // STALE_VERSION (reload with ListContainers and show the editor again).
+  int64 expected_seq = 9;
+}
+
+message UpdateContainerResponse {
+  WaterContainer container = 1;
+  repeated WaterContainer containers = 2;
+  int64 seq = 3;
+}
+
+message DeleteContainerRequest {
+  int64 container_id = 1;
+}
+
+message DeleteContainerResponse {
+  repeated WaterContainer containers = 1;
+  int64 seq = 2;
+}
+
+message ReorderContainersRequest {
+  repeated int64 container_ids = 1;
+}
+
+message ReorderContainersResponse {
+  repeated WaterContainer containers = 1;
+  int64 seq = 2;
 }
 
 enum ActivityUnit {

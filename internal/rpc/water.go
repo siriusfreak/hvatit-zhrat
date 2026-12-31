@@ -2,14 +2,15 @@ package rpc
 
 import (
 	"context"
-	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
+	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
-	"github.com/siriusfreak/hvatit-zhrat/internal/views"
 )
 
 // waterServer implements hzv1.WaterServiceServer: glasses, bottles and imports; meals add their own
@@ -66,11 +67,11 @@ func (s *waterServer) GetWater(ctx context.Context, req *hzv1.GetWaterRequest) (
 // answers with the stored entry and duplicate = true.
 func (s *waterServer) AddWater(ctx context.Context, req *hzv1.AddWaterRequest) (*hzv1.AddWaterResponse, error) {
 	if ml := req.GetMl(); ml < minWaterML || ml > maxWaterML {
-		return nil, diaryInvalid(fmt.Sprintf("Воду записываю от %s до %s за раз.", views.IntString(minWaterML), views.UnitString(maxWaterML, "мл")))
+		return nil, diaryInvalid(i18n.Trf(ctx, "Воду записываю от %s до %s за раз.", "I log water from %s to %s at a time.", i18n.From(ctx).Int(minWaterML), i18n.From(ctx).Unit(maxWaterML, "мл", "ml")))
 	}
 	ext := strings.TrimSpace(req.GetExternalId())
 	if utf8.RuneCountInString(ext) > maxExternalIDLen {
-		return nil, diaryInvalid("Слишком длинный внешний идентификатор.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Слишком длинный внешний идентификатор.", "The external ID is too long."))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -84,7 +85,14 @@ func (s *waterServer) AddWater(ctx context.Context, req *hzv1.AddWaterRequest) (
 	if err != nil {
 		return nil, err
 	}
-	e, dup, err := s.d.Store.AddWaterEntry(ctx, dc.c.UserID, int(req.GetMl()), at, dbDataSource(req.GetSource()), ext)
+	// ml is what is logged; the container is only its label (ADR-0005 W4): one that is not the caller's live
+	// container is left out, and the water logged anyway. So is a share out of 0.05..5 (30 ml typed for a
+	// 750 ml bottle): the link stays, the share is «not said».
+	from := postgres.WaterFrom{ContainerID: max(req.GetContainerId(), 0), Fraction: req.GetFraction()}
+	if f := from.Fraction; math.IsNaN(f) || f < domain.MinPourFraction || f > domain.MaxPourFraction {
+		from.Fraction = 0
+	}
+	e, dup, err := s.d.Store.AddWaterFrom(ctx, dc.c.UserID, int(req.GetMl()), at, dbDataSource(req.GetSource()), ext, from)
 	if err != nil {
 		return nil, diaryStoreErr(ctx, s.d, "add water", err)
 	}

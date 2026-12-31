@@ -46,24 +46,37 @@ pub fn item_row(
     let p = l.p;
     // The columns of the numbers: 30 for the struck old kcal, 34 / 40 for the kcal, at ×1,0.
     let col_w = |w: f32| px((w * l.text_scale).round());
-    let name = if it.footnote {
-        format!("{}¹", it.name)
-    } else {
-        it.name.to_string()
-    };
     let changed = it.was.is_some();
-    let mut left = col().flex_1().min_w_0().child(
-        text(l, BODY.sized(15., 20.), p.ink, name)
-            .whitespace_nowrap()
+    let shown = crate::fmt::tie(&it.name);
+    let style = BODY.sized(15., 20.);
+    let name = if it.footnote {
+        // gpui breaks a line before «¹», so the words wrap as elements and the last one keeps its mark.
+        let words: Vec<&str> = shown.split(' ').collect();
+        let last = words.len() - 1;
+        row()
+            .flex_wrap()
+            .gap_x(px(4. * l.text_scale))
+            .max_h(px(40. * l.text_scale))
             .overflow_hidden()
-            .text_ellipsis(),
-    );
+            .children(words.iter().enumerate().map(|(i, w)| {
+                let w = if i == last {
+                    format!("{w}¹")
+                } else {
+                    w.to_string()
+                };
+                text(l, style, p.ink, w).whitespace_nowrap()
+            }))
+    } else {
+        // A long name takes a second line rather than lose its end on a narrow phone.
+        text(l, style, p.ink, shown).line_clamp(2).text_ellipsis()
+    };
+    let mut left = col().flex_1().min_w_0().child(name);
     if let Some((old, _)) = &it.was {
         left = left.child(
             row()
                 .gap(px(4.))
                 .child(
-                    text(l, CAPTION, p.ink3, "было:")
+                    text(l, CAPTION, p.ink3, t!("было:", "was:"))
                         .flex_none()
                         .whitespace_nowrap(),
                 )
@@ -86,6 +99,7 @@ pub fn item_row(
     let visual = row()
         .id(ElementId::Name(format!("{mark}-visual").into()))
         .min_h(px(min_h))
+        .py(px(4.))
         .px(px(16.))
         .gap(px(12.))
         .when(!it.first, |d| d.border_t_1().border_color(p.line))

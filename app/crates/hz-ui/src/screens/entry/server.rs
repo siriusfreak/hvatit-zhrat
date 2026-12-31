@@ -39,7 +39,9 @@ use crate::{
         text,
     },
     design::{BODY, CAPTION, CAPTION_M, H3, LABEL, Look, look},
+    i18n,
     icons::{Ic, icon},
+    keyboard::pinned_sheet,
     marks,
     shell::{Env, routes::Sheet},
     stores::{Backend, Intent, Toasts},
@@ -81,7 +83,30 @@ pub struct ServerView {
 }
 
 /// The AI of S03 when a server names no provider (and is not the build's own).
-const UNNAMED_PROVIDER: &str = "сервер не сообщил — спроси у того, кто его ведёт";
+fn unnamed_provider() -> &'static str {
+    t!(
+        "сервер не сообщил — спроси у того, кто его ведёт",
+        "the server doesn't say; ask whoever runs it"
+    )
+}
+
+/// The backend's own phrases for its AI (internal/config/describe.go) are Russian; in English they are said in
+/// English. Only for the eyes: the consent is recorded for the server's words, whatever the screen shows. A name
+/// the operator gave (`OPENAI_PROVIDER_NAME`) passes as it is.
+pub fn provider_shown(p: &str) -> String {
+    if i18n::current() == i18n::Locale::Ru {
+        return p.to_string();
+    }
+    [
+        ("нет — тестовый режим без ИИ", "none: test mode without AI"),
+        ("OpenAI-совместимые модели", "OpenAI-compatible models"),
+        ("OpenAI-совместимая модель", "OpenAI-compatible model"),
+        (" на сервере оператора", " on the operator's server"),
+        ("сервер оператора", "the operator's server"),
+    ]
+    .iter()
+    .fold(p.to_string(), |s, (ru, en)| s.replace(ru, en))
+}
 
 /// What the build's own server runs on when it does not say (ADR A16).
 const OFFICIAL_PROVIDER: &str = "Claude (Anthropic)";
@@ -92,12 +117,11 @@ impl ServerView {
         !self.url.is_empty()
     }
 
-    /// The server's name: its own, else «Хватит жрать».
+    /// The server's name: its own, else the app's («Хватит жрать», «Stop Overeating»).
     pub fn name(&self) -> &str {
-        if self.instance.is_empty() {
-            DEFAULT_INSTANCE_NAME
-        } else {
-            &self.instance
+        match self.own_name() {
+            Some(n) => n,
+            None => i18n::app_name(),
         }
     }
 
@@ -123,7 +147,10 @@ impl ServerView {
     /// ИИ»).
     pub fn no_ai(&self) -> bool {
         let p = self.ai_provider.trim().to_lowercase();
-        p.starts_with("нет") || p.contains("без ии")
+        p.starts_with("нет")
+            || p.contains("без ии")
+            || p.starts_with("none")
+            || p.contains("without ai")
     }
 
     /// A provider that reads as a name inside the sentence («…и в Claude (Anthropic) уходят:»): Anthropic's, as on
@@ -142,11 +169,20 @@ impl ServerView {
     pub fn consent_lead(&self) -> String {
         let name = self.name();
         if let Some(p) = self.named_in_lead() {
-            format!("Чтобы посчитать калории, на сервер «{name}» и в {p} уходят:")
+            tf!(
+                "Чтобы посчитать калории, на сервер «{name}» и в {p} уходят:",
+                "To count calories, these go to “{name}” and {p}:"
+            )
         } else if self.no_ai() {
-            format!("Чтобы посчитать калории, на сервер «{name}» уходят:")
+            tf!(
+                "Чтобы посчитать калории, на сервер «{name}» уходят:",
+                "To count calories, these go to “{name}”:"
+            )
         } else {
-            format!("Чтобы посчитать калории, на сервер «{name}» и через него к ИИ уходят:")
+            tf!(
+                "Чтобы посчитать калории, на сервер «{name}» и через него к ИИ уходят:",
+                "To count calories, these go to “{name}” and on to an AI:"
+            )
         }
     }
 
@@ -156,19 +192,24 @@ impl ServerView {
         if self.named_in_lead().is_some() {
             return None;
         }
-        let p = self.provider().unwrap_or_else(|| UNNAMED_PROVIDER.into());
-        Some(format!(
-            "Фото и тексты распознаёт: {}.",
-            p.trim_end_matches('.')
+        let p = self
+            .provider()
+            .map(|p| provider_shown(&p))
+            .unwrap_or_else(|| unnamed_provider().into());
+        let p = p.trim_end_matches('.');
+        Some(tf!(
+            "Фото и тексты распознаёт: {p}.",
+            "Photos and texts are read by: {p}."
         ))
     }
 
     /// «За твои данные отвечает тот, кто ведёт сервер: Иван Иванов.»; None when the server does not say.
     pub fn operator_line(&self) -> Option<String> {
         (!self.operator.is_empty()).then(|| {
-            format!(
-                "За твои данные отвечает тот, кто ведёт сервер: {}.",
-                self.operator.trim_end_matches('.')
+            let who = self.operator.trim_end_matches('.');
+            tf!(
+                "За твои данные отвечает тот, кто ведёт сервер: {who}.",
+                "Whoever runs the server is responsible for your data: {who}."
             )
         })
     }
@@ -176,16 +217,29 @@ impl ServerView {
     /// How one signs in there, for the card of «Свой сервер».
     pub fn sign_in_line(&self) -> String {
         match self.mode {
-            AuthMode::Local => "по приглашению от администратора".into(),
+            AuthMode::Local => t!(
+                "по приглашению от администратора",
+                "with an invite from the admin"
+            )
+            .into(),
             AuthMode::Oidc if !self.issuer_host.is_empty() => {
-                let mut s = format!("через {}", self.issuer_host);
+                let host = &self.issuer_host;
+                let mut s = tf!("через {host}", "through {host}");
                 if self.login_insecure {
-                    s.push_str(" — без шифрования");
+                    s.push_str(t!(" — без шифрования", " — unencrypted"));
                 }
                 s
             }
-            AuthMode::Oidc => "через страницу входа в браузере".into(),
-            AuthMode::Off => "без входа — сервер для разработки".into(),
+            AuthMode::Oidc => t!(
+                "через страницу входа в браузере",
+                "through a sign-in page in the browser"
+            )
+            .into(),
+            AuthMode::Off => t!(
+                "без входа — сервер для разработки",
+                "no sign-in: a development server"
+            )
+            .into(),
         }
     }
 
@@ -197,10 +251,10 @@ impl ServerView {
         }
         parts.push(self.host.clone());
         if self.mode == AuthMode::Local {
-            parts.push("вход по приглашению".into());
+            parts.push(t!("вход по приглашению", "invite only").into());
         }
         if self.insecure || self.login_insecure {
-            parts.push("без шифрования".into());
+            parts.push(t!("без шифрования", "unencrypted").into());
         }
         parts.join(" · ")
     }
@@ -545,8 +599,13 @@ impl ServerStore {
 }
 
 /// What a refused invite says when the server gave no words of its own.
-pub const INVITE_REFUSED: &str = "Приглашение не подошло: код неверный, уже использован, отозван или устарел. \
-                                  Попроси у администратора новое.";
+pub fn invite_refused() -> &'static str {
+    t!(
+        "Приглашение не подошло: код неверный, уже использован, отозван или устарел. Попроси у администратора \
+         новое.",
+        "That invite didn't work: the code is wrong, already used, revoked or expired. Ask the admin for a new one."
+    )
+}
 
 /// What a failed `RedeemInvite` says under the code: the server's own words for a refused code and for too many
 /// attempts (it knows its lifetimes and its window), else ours.
@@ -556,10 +615,12 @@ pub fn redeem_message(e: &hz_core::api::ApiError) -> String {
     let limited = matches!(e.reason, Reason::Limit) || e.code == Code::ResourceExhausted;
     match e.server_message() {
         Some(m) if refused || limited => m.to_string(),
-        _ if refused => INVITE_REFUSED.into(),
-        _ if limited => {
-            "Слишком много неверных кодов — подожди 15\u{00A0}минут и попробуй снова.".into()
-        }
+        _ if refused => invite_refused().into(),
+        _ if limited => t!(
+            "Слишком много неверных кодов — подожди 15\u{00A0}минут и попробуй снова.",
+            "Too many wrong codes. Wait 15\u{00A0}minutes and try again."
+        )
+        .into(),
         _ => e.message.clone(),
     }
 }
@@ -619,9 +680,9 @@ impl ServerSheet {
                             });
                         });
                     if l.large_text() {
-                        paste.a11y("Вставить").into_any_element()
+                        paste.a11y(t!("Вставить", "Paste")).into_any_element()
                     } else {
-                        paste.label("Вставить").into_any_element()
+                        paste.label(t!("Вставить", "Paste")).into_any_element()
                     }
                 });
             if !input.is_empty() {
@@ -698,22 +759,34 @@ pub fn server_card(l: &Look, v: &ServerView) -> gpui::Stateful<gpui::Div> {
     let p = l.p;
     let mut head = vec![v.host.clone()];
     if !v.version.is_empty() {
-        head.push(format!("версия {}", v.version));
+        head.push(tf!("версия {}", "version {}", v.version));
     }
     let mut facts = col()
         .gap(px(12.))
-        .child(fact(l, Ic::LogIn, "Вход", &v.sign_in_line()))
+        .child(fact(l, Ic::LogIn, t!("Вход", "Sign-in"), &v.sign_in_line()))
         .child(fact(
             l,
             Ic::ScanEye,
-            "Фото и тексты распознаёт",
-            &v.provider().unwrap_or_else(|| "сервер не сообщил".into()),
+            t!("Фото и тексты распознаёт", "Photos and texts are read by"),
+            &v.provider()
+                .map(|p| provider_shown(&p))
+                .unwrap_or_else(|| t!("сервер не сообщил", "the server doesn't say").into()),
         ));
     if !v.operator.is_empty() {
-        facts = facts.child(fact(l, Ic::Users, "Сервер ведёт", &v.operator));
+        facts = facts.child(fact(
+            l,
+            Ic::Users,
+            t!("Сервер ведёт", "Run by"),
+            &v.operator,
+        ));
     }
     if !v.contact.is_empty() {
-        facts = facts.child(fact(l, Ic::MessageCircle, "Связь", &v.contact));
+        facts = facts.child(fact(
+            l,
+            Ic::MessageCircle,
+            t!("Связь", "Contact"),
+            &v.contact,
+        ));
     }
     card(l)
         .id("server-card")
@@ -741,12 +814,19 @@ pub fn insecure_banner(l: &Look, login: bool) -> gpui::Stateful<gpui::Div> {
     let (id, text) = if login {
         (
             "server-login-insecure",
-            "Только для домашней сети: сервис входа работает по http:// без шифрования, вход идёт открытым текстом.",
+            t!(
+                "Только для домашней сети: сервис входа работает по http:// без шифрования, вход идёт открытым \
+                 текстом.",
+                "Home network only: the sign-in service runs on unencrypted http://, so the sign-in goes in plain text."
+            ),
         )
     } else {
         (
             "server-insecure",
-            "Только для домашней сети: адрес http:// без шифрования, вход и фото идут открытым текстом.",
+            t!(
+                "Только для домашней сети: адрес http:// без шифрования, вход и фото идут открытым текстом.",
+                "Home network only: an unencrypted http:// address, so the sign-in and photos go in plain text."
+            ),
         )
     };
     banner(
@@ -754,7 +834,7 @@ pub fn insecure_banner(l: &Look, login: bool) -> gpui::Stateful<gpui::Div> {
         id,
         BannerKind::Attention,
         Ic::TriangleAlert,
-        Some("Незащищённое соединение"),
+        Some(t!("Незащищённое соединение", "Insecure connection")),
         text,
         None,
     )
@@ -769,9 +849,13 @@ pub fn dev_banner(l: &Look) -> gpui::Stateful<gpui::Div> {
         "server-dev",
         BannerKind::Error,
         Ic::TriangleAlert,
-        Some("Сервер без входа"),
-        "Это сервер для разработки: пароля нет, и все, кто к нему подключится, пишут в один общий дневник. Не \
-         записывай туда ничего личного.",
+        Some(t!("Сервер без входа", "A server without sign-in")),
+        t!(
+            "Это сервер для разработки: пароля нет, и все, кто к нему подключится, пишут в один общий дневник. Не \
+             записывай туда ничего личного.",
+            "This is a development server: no password, and everyone who connects writes into one shared diary. \
+             Keep anything personal out of it."
+        ),
         None,
     )
     .relative()
@@ -779,7 +863,7 @@ pub fn dev_banner(l: &Look) -> gpui::Stateful<gpui::Div> {
 }
 
 impl Render for ServerSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let p = l.p;
         let current = self.env.stores.session.read(cx).server.clone();
@@ -790,25 +874,32 @@ impl Render for ServerSheet {
         let checking = probe == Probe::Checking;
         let store = self.store.clone();
 
-        let mut body = col().gap(px(12.)).pb(px(8.)).child(text(
+        let name = i18n::app_name();
+        let mut body = col().gap(px(12.)).child(text(
             &l,
             BODY,
             p.ink2,
-            "Адрес даёт тот, кто развернул сервер «Хватит жрать»: например, hvatit.example.org — или \
-             192.168.1.10 в домашней сети.",
+            tf!(
+                "Адрес даёт тот, кто развернул сервер «Хватит жрать»: например, hvatit.example.org — или \
+                 192.168.1.10 в домашней сети.",
+                "Whoever set up the {name} server gives you the address: for example hvatit.example.org, or \
+                 192.168.1.10 on a home network."
+            ),
         ));
         if current.chosen() {
             body = body.child(text(
                 &l,
                 CAPTION,
                 p.ink3,
-                format!("Сейчас: {}", current.host),
+                tf!("Сейчас: {}", "Now: {}", current.host),
             ));
         }
         body = body
-            .child(text(&l, LABEL, p.ink2, "Адрес сервера").mt(px(2.)))
+            .child(text(&l, LABEL, p.ink2, t!("Адрес сервера", "Server address")).mt(px(2.)))
             .child(marks::marked("server-field", self.field.clone()));
 
+        // What to press stays in view under whatever the server said.
+        let mut action = col().gap(px(8.)).pt(px(12.)).pb(px(8.));
         match &probe {
             Probe::Found(found) => {
                 body = body.child(server_card(&l, found));
@@ -825,12 +916,12 @@ impl Render for ServerSheet {
                 let same = current.is(&found.url);
                 // A development server is connected to only with the words on the button: no login, one diary.
                 let label = match (same, dev) {
-                    (true, _) => "Остаться на нём",
-                    (false, true) => "Подключиться без входа",
-                    (false, false) => "Подключиться",
+                    (true, _) => t!("Остаться на нём", "Stay on it"),
+                    (false, true) => t!("Подключиться без входа", "Connect without sign-in"),
+                    (false, false) => t!("Подключиться", "Connect"),
                 };
                 let session = self.env.stores.session.clone();
-                body = body.child(
+                action = action.child(
                     Btn::new("server-connect", BtnKind::Primary, BtnSize::M)
                         .label(label)
                         .icon(Ic::LogIn)
@@ -859,9 +950,9 @@ impl Render for ServerSheet {
                         .child(marks::mark("server-error")),
                     );
                 }
-                body = body.child(
+                action = action.child(
                     Btn::new("server-check", BtnKind::Secondary, BtnSize::M)
-                        .label("Проверить")
+                        .label(t!("Проверить", "Check"))
                         .block()
                         .busy(checking)
                         .mark("server-check")
@@ -880,10 +971,10 @@ impl Render for ServerSheet {
         {
             let store = self.store.clone();
             let host = addr.host();
-            body = body.child(
+            action = action.child(
                 row().justify_center().child(
                     Btn::new("server-default", BtnKind::Tertiary, BtnSize::M)
-                        .label(format!("Вернуться на {host}"))
+                        .label(tf!("Вернуться на {host}", "Back to {host}"))
                         .mark("server-default")
                         .on_click(move |_, _, cx| {
                             store.update(cx, |s, cx| {
@@ -894,7 +985,7 @@ impl Render for ServerSheet {
                 ),
             );
         }
-        body
+        pinned_sheet(&l, "server-body", None, body, action, window, cx)
     }
 }
 
@@ -912,11 +1003,12 @@ pub fn server_row(l: &Look, server: &ServerView, env: &Env) -> AnyElement {
         .my(px(-13.))
         .cursor_pointer()
         .role(Role::Button)
-        .aria_label(SharedString::from(format!(
+        .aria_label(SharedString::from(tf!(
             "Сервер: {}. Сменить",
+            "Server: {}. Change",
             server.host
         )))
-        .child(text(l, CAPTION_M, p.accent_ink, "Сменить"))
+        .child(text(l, CAPTION_M, p.accent_ink, t!("Сменить", "Change")))
         .child(marks::mark("login-server"))
         .on_click(move |_, _, cx| nav.update(cx, |n, cx| n.open_sheet(Sheet::Server, cx)));
     row()
@@ -925,11 +1017,16 @@ pub fn server_row(l: &Look, server: &ServerView, env: &Env) -> AnyElement {
         .gap(px(4.))
         .px(px(12.))
         .child(
-            text(l, CAPTION, p.ink3, format!("Сервер: {}", server.host))
-                .text_center()
-                .when(server.insecure || server.login_insecure, |d| {
-                    d.text_color(p.warn_ink)
-                }),
+            text(
+                l,
+                CAPTION,
+                p.ink3,
+                tf!("Сервер: {}", "Server: {}", server.host),
+            )
+            .text_center()
+            .when(server.insecure || server.login_insecure, |d| {
+                d.text_color(p.warn_ink)
+            }),
         )
         .child(text(l, CAPTION, p.ink3, "·").flex_none())
         .child(change)
@@ -948,6 +1045,7 @@ pub fn copy_to_clipboard(s: &str, toasts: &Entity<Toasts>, what: &str, cx: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
 
     fn official() -> ServerView {
         ServerView {
@@ -974,6 +1072,10 @@ mod tests {
 
     #[test]
     fn the_server_reads_as_its_address_and_its_name() {
+        with_locale(Locale::Ru, the_server_reads_as_its_address_and_its_name_ru)
+    }
+
+    fn the_server_reads_as_its_address_and_its_name_ru() {
         assert_eq!(official().own_name(), None);
         assert_eq!(official().name(), "Хватит жрать");
         let named = ServerView {
@@ -1002,6 +1104,10 @@ mod tests {
 
     #[test]
     fn the_consent_names_who_gets_the_photos() {
+        with_locale(Locale::Ru, the_consent_names_who_gets_the_photos_ru)
+    }
+
+    fn the_consent_names_who_gets_the_photos_ru() {
         // The official server before it said its provider: Claude, as ADR A16 says, in the sentence of the board.
         assert_eq!(
             official().consent_lead(),
@@ -1077,6 +1183,10 @@ mod tests {
 
     #[test]
     fn how_one_signs_in_there() {
+        with_locale(Locale::Ru, how_one_signs_in_there_ru)
+    }
+
+    fn how_one_signs_in_there_ru() {
         assert_eq!(family().sign_in_line(), "по приглашению от администратора");
         let kc = ServerView {
             mode: AuthMode::Oidc,
@@ -1101,6 +1211,10 @@ mod tests {
 
     #[test]
     fn invite_errors_in_plain_words() {
+        with_locale(Locale::Ru, invite_errors_in_plain_words_ru)
+    }
+
+    fn invite_errors_in_plain_words_ru() {
         use hz_core::{api::ApiError, api::Code, pb::Reason};
         // The server's own words win: it knows its lifetimes and its window.
         let theirs = "Слишком много неверных кодов. Подождите 15 минут и попробуйте снова.";
@@ -1117,9 +1231,10 @@ mod tests {
             message: hz_core::api::default_message(code).into(),
             detail: detail.into(),
             details: vec![],
+            human: false,
         };
         let ours = redeem_message(&bare(Code::NotFound, "not found"));
-        assert_eq!(ours, INVITE_REFUSED);
+        assert_eq!(ours, invite_refused());
         assert!(ours.contains("отозван") && !ours.contains("7"));
         assert!(redeem_message(&bare(Code::ResourceExhausted, "slow down")).contains("15"));
         let other = ApiError::new(Code::Unavailable, "Нет связи с сервером.");
@@ -1134,5 +1249,56 @@ mod tests {
             ProbeFail::InsecureLogin
         );
         assert_eq!(ProbeFail::of(&ProbeError::DevServer), ProbeFail::DevServer);
+    }
+
+    #[test]
+    fn the_server_in_english() {
+        with_locale(Locale::En, || {
+            assert_eq!(official().name(), "Stop Overeating");
+            assert_eq!(
+                official().consent_lead(),
+                "To count calories, these go to “Stop Overeating” and Claude (Anthropic):"
+            );
+            assert_eq!(
+                family().settings_line(),
+                "Семейный дневник Ивановых · 192.168.1.10:9090 · invite only · unencrypted"
+            );
+            // The backend's Russian phrases read as English; the server's own name stays its own.
+            assert_eq!(
+                family().provider_line().as_deref(),
+                Some("Photos and texts are read by: OpenAI-compatible model (openrouter.ai).")
+            );
+            let fake = ServerView {
+                ai_provider: "нет — тестовый режим без ИИ".into(),
+                ..family()
+            };
+            assert!(fake.no_ai());
+            assert_eq!(
+                fake.provider_line().as_deref(),
+                Some("Photos and texts are read by: none: test mode without AI.")
+            );
+            assert_eq!(
+                provider_shown("OpenAI-совместимая модель на сервере оператора (llm.lan)"),
+                "OpenAI-compatible model on the operator's server (llm.lan)"
+            );
+            assert_eq!(family().sign_in_line(), "with an invite from the admin");
+            assert!(!invite_refused().chars().any(|c| matches!(c, 'а'..='я')));
+            for v in [
+                official(),
+                family(),
+                ServerView {
+                    mode: AuthMode::Off,
+                    ..family()
+                },
+            ] {
+                for s in [v.consent_lead(), v.sign_in_line(), v.settings_line()] {
+                    let s = s.replace(v.name(), "");
+                    assert!(
+                        !s.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я')),
+                        "{s}"
+                    );
+                }
+            }
+        });
     }
 }

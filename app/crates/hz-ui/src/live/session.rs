@@ -28,6 +28,9 @@ use crate::{
     stores::Gate,
 };
 
+/// Runs of one foreground Health sync while the whole diary is still being written (each reads up to 4000 changes).
+const HEALTH_CATCH_UP_RUNS: usize = 50;
+
 /// Whose device state it is: the login (`sub`), or the user id on a server without login.
 fn owner_of(me: &pb::Me) -> String {
     if me.sub.is_empty() {
@@ -137,11 +140,14 @@ impl LiveApp {
             cx.notify();
         });
         if was_signing_in && !signing_in && gate == Gate::SignedOut && error.is_none() {
-            self.info(Ic::X, "Вход отменён", cx);
+            self.info(Ic::X, t!("Вход отменён", "Sign-in cancelled"), cx);
         }
         if view.update_required {
             self.error(
-                "Эта версия приложения устарела: сервер её больше не обслуживает. Обнови приложение.",
+                t!(
+                    "Эта версия приложения устарела: сервер её больше не обслуживает. Обнови приложение.",
+                    "This version of the app is outdated: the server no longer supports it. Please update the app."
+                ),
                 cx,
             );
         }
@@ -213,9 +219,13 @@ impl LiveApp {
                 targets: None,
                 settings: Settings {
                     auto_import: settings.auto_import.enabled,
+                    // The core's own truth: the switch and the gallery search both on.
+                    gallery_cleanup: hz_core::photos::cleanup::active(&settings),
+                    gallery_deleted: core.photos.cleanup_view().deleted_total,
                     reminders: settings.reminders.clone(),
                     health: settings.health.clone(),
                     theme: theme_of(settings.theme),
+                    language: settings.language,
                 },
                 device: self.device_base(&core),
                 onboarding: Onboarding {
@@ -239,6 +249,8 @@ impl LiveApp {
             });
             self.load_device(cx);
             self.read_health_written(cx);
+            // The containers of this account: the cached list at once, the server's after it (ADR-0005).
+            self.load_containers(cx);
         } else {
             self.stores.account.update(cx, |a, cx| {
                 a.me = mapped;
@@ -264,10 +276,16 @@ impl LiveApp {
             },
             photos: PhotoAccess::NotDetermined,
             photos_visible: 0,
+            photos_delete: false,
             notify: NotifyAccess::NotDetermined,
             health: HealthAvail::Unavailable,
             phone_zone: info.timezone.clone(),
-            app_label: format!("Хватит жрать {} ({})", info.app_version, info.build),
+            app_label: format!(
+                "{} {} ({})",
+                crate::i18n::app_name(),
+                info.app_version,
+                info.build
+            ),
             // The server's own page (https only); the build's own server has it at /privacy even before it says so.
             privacy_url: super::server::privacy_of(&core.session.view(), core.on_default_server()),
             telegram: super::server::telegram_of(&core.session.view()),
@@ -287,6 +305,7 @@ impl LiveApp {
                 a.stores.account.update(cx, |s, cx| {
                     if let Ok(st) = photos {
                         s.device.photos = st.status;
+                        s.device.photos_delete = st.delete_supported;
                         if !st.auto_supported && s.device.os == Os::Android {
                             s.device.flavor = Flavor::Play;
                         }
@@ -339,6 +358,8 @@ impl LiveApp {
             (a.next_step(), a.device.clone(), a.onboarding.active)
         };
         if !active {
+            // Done before (or never needed): the tour, once per device and version.
+            self.maybe_tour(cx);
             return;
         }
         match next {
@@ -355,6 +376,7 @@ impl LiveApp {
                     a.onboarding.active = false;
                     cx.notify();
                 });
+                self.maybe_tour(cx);
             }
         }
     }
@@ -368,11 +390,14 @@ impl LiveApp {
         self.load_profile(cx);
         self.refresh_local(cx);
         self.sync_now(cx);
+        self.flush_feedback(cx);
     }
 
     /// Signed out, deleted, closed: nothing of the person stays on screen, in memory or on its way to a file.
     fn signed_in_ended(&mut self, cx: &mut Context<Self>) {
         self.forget_account();
+        self.stores.containers.update(cx, |c, cx| c.forget(cx));
+        self.stores.feedback.update(cx, |f, cx| f.forget(cx));
         if self.badge.take().is_some_and(|b| b > 0)
             && let Some(core) = self.core()
         {
@@ -390,9 +415,10 @@ impl LiveApp {
             s.set_drafts(vec![], 0, cx);
         });
         let letter = String::new();
-        self.stores
-            .today
-            .update(cx, |t, cx| t.set_day(map::empty_today(today, &letter), cx));
+        self.stores.today.update(cx, |t, cx| {
+            t.forget_logged();
+            t.set_day(map::empty_today(today, &letter), cx)
+        });
         self.stores
             .meals
             .update(cx, |m, cx| m.set_meals(vec![], cx));
@@ -594,6 +620,11 @@ impl LiveApp {
                 })
                 .detach();
             }
+            AccountIntent::SetGalleryCleanup { on } => {
+                // After the draft notes given before (one file worker, in order).
+                let photos = core.photos.clone();
+                self.disk.blocking(move || photos.set_gallery_cleanup(on));
+            }
             AccountIntent::RequestHealth { settings } => {
                 let health = core.health.clone();
                 cx.spawn(async move |this, cx| {
@@ -700,7 +731,10 @@ impl LiveApp {
                     .map_err(|e| {
                         hz_core::api::ApiError::new(
                             hz_core::api::Code::Internal,
-                            format!("Часовой пояс не сохранился: {e}"),
+                            tf!(
+                                "Часовой пояс не сохранился: {e}",
+                                "The time zone wasn't saved: {e}"
+                            ),
                         )
                     })?;
                     core.reload_zone().await;
@@ -741,6 +775,17 @@ impl LiveApp {
             }
             AccountIntent::SaveTheme { theme } => {
                 self.update_settings(move |s| s.theme = theme_to(theme));
+            }
+            AccountIntent::SaveLanguage { choice } => {
+                // Stored, applied to the core's texts and told to the server (its status lines, its errors),
+                // then everything on screen is asked for again in the new language.
+                let core = core.clone();
+                cx.spawn(async move |this, cx| {
+                    let locale =
+                        hz_core::rt::on_rt(async move { core.set_language(choice).await }).await;
+                    let _ = this.update(cx, |a, cx| a.relocalize(locale, cx));
+                })
+                .detach();
             }
             AccountIntent::LoadSummary => self.load_summary(cx),
             AccountIntent::DeleteAccount => {
@@ -956,14 +1001,14 @@ impl LiveApp {
             {
                 let profile = v.profile.as_ref().map(map::profile).unwrap_or_default();
                 let targets = map::targets(&v);
-                let busy = a.stores.account.read(cx).busy;
+                let idle = a.stores.account.read(cx).is_idle();
                 a.stores.account.update(cx, |s, cx| {
                     let editing = s.wizard.draft != s.profile;
                     s.profile = profile.clone();
                     s.targets = targets;
                     s.me.targets_set = v.targets_set;
                     // A wizard the person is filling in keeps their draft.
-                    if !editing && busy.is_none() {
+                    if !editing && idle {
                         s.wizard.draft = profile;
                     }
                     cx.notify();
@@ -1088,23 +1133,38 @@ impl LiveApp {
         });
     }
 
-    /// One Health sync (after its settings changed): writes what is new, reads weights and workouts.
+    /// One Health sync (after its settings changed): writes what is new, reads weights and workouts. While the whole
+    /// diary is still being written (a catch-up of months, more than one run's pages) it runs again, and the
+    /// «Записано в Здоровье» marks follow after each run.
     pub(super) fn health_sync(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
         if !self.stores.account.read(cx).settings.health.any() {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let rep = core.health.run(None).await;
-            log::info!(
-                "live: health sync: {} errors, stopped {:?}",
-                rep.errors.len(),
-                rep.stopped
-            );
-            let _ = this.update(cx, |a, cx| {
-                a.read_health_written(cx);
-                a.load_today(cx);
-            });
+            for _ in 0..HEALTH_CATCH_UP_RUNS {
+                let rep = core.health.run(None).await;
+                log::info!(
+                    "live: health sync: {} errors, stopped {:?}, catching up {} ({} written)",
+                    rep.errors.len(),
+                    rep.stopped,
+                    rep.catching_up,
+                    rep.catch_up_written
+                );
+                let more = rep.catching_up && rep.stopped.is_none();
+                if this
+                    .update(cx, |a, cx| {
+                        a.read_health_written(cx);
+                        if !more {
+                            a.load_today(cx);
+                        }
+                    })
+                    .is_err()
+                    || !more
+                {
+                    break;
+                }
+            }
         })
         .detach();
     }

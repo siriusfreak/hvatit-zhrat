@@ -10,7 +10,12 @@
 use std::rc::Rc;
 
 use gpui::Context;
-use hz_core::{pb, photos::CaptureError, platform::Recording, time::to_proto};
+use hz_core::{
+    pb,
+    photos::{CaptureError, Sent},
+    platform::Recording,
+    time::to_proto,
+};
 use jiff::civil::Date;
 
 use super::{LiveApp, map, persist::blocking, rpc};
@@ -29,9 +34,17 @@ fn new_group_id() -> String {
 /// The toast of a text that did not go out (it is back in its sheet).
 fn text_back_message(e: &hz_core::api::ApiError) -> String {
     if e.is_offline() {
-        "Нет связи — текст не ушёл. Он сохранён: открой и отправь ещё раз.".into()
+        t!(
+            "Нет связи — текст не ушёл. Он сохранён: открой и отправь ещё раз.",
+            "No connection — the text didn't go out. It's saved: open it and send again."
+        )
+        .into()
     } else {
-        format!("{} Текст сохранён.", e.message.trim_end())
+        tf!(
+            "{} Текст сохранён.",
+            "{} The text is saved.",
+            e.message.trim_end()
+        )
     }
 }
 
@@ -50,7 +63,7 @@ impl LiveApp {
     pub(super) fn capture_photo(&mut self, receipt: bool, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
         let caption = if receipt {
-            "Это чек из магазина".to_string()
+            t!("Это чек из магазина", "This is a store receipt").to_string()
         } else {
             String::new()
         };
@@ -66,7 +79,7 @@ impl LiveApp {
     pub(super) fn pick_photos(&mut self, receipt: bool, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
         let caption = if receipt {
-            "Это чек из магазина".to_string()
+            t!("Это чек из магазина", "This is a store receipt").to_string()
         } else {
             String::new()
         };
@@ -77,18 +90,14 @@ impl LiveApp {
         .detach();
     }
 
-    fn captured(&mut self, res: Result<Option<pb::Draft>, CaptureError>, cx: &mut Context<Self>) {
+    fn captured(&mut self, res: Result<Option<Sent>, CaptureError>, cx: &mut Context<Self>) {
         // What waits in the queue (or went) changed: the cards follow.
         self.refresh_local(cx);
         if let Err(CaptureError::Api(e)) = &res {
             self.report(e, cx);
         }
         match res {
-            Ok(Some(d)) => {
-                self.upsert(d);
-                self.publish(cx);
-                self.stores.capture.update(cx, |c, cx| c.sent(cx));
-            }
+            Ok(Some(s)) => self.sent(s, cx),
             // The person closed the camera or the picker.
             Ok(None) => {}
             Err(CaptureError::Api(e))
@@ -98,7 +107,10 @@ impl LiveApp {
                 self.publish(cx);
                 self.info(
                     crate::icons::Ic::WifiOff,
-                    "Нет связи — фото уйдут сами, как появится",
+                    t!(
+                        "Нет связи — фото уйдут сами, как появится",
+                        "No connection — the photos will go out once it's back"
+                    ),
                     cx,
                 );
             }
@@ -107,6 +119,35 @@ impl LiveApp {
                 self.error(capture_message(&e), cx);
             }
         }
+    }
+
+    /// Photos sent by hand became a draft («Отправил — черновик появится в «Нашлось»»), or joined the draft of
+    /// their meal: «Добавил к обеду · 13:05 — Отдельно» (ADR-0004 §5).
+    pub(super) fn sent(&mut self, s: Sent, cx: &mut Context<Self>) {
+        let id = s.draft.id;
+        self.upsert(s.draft);
+        self.publish(cx);
+        if !s.joined || id == 0 {
+            self.stores.capture.update(cx, |c, cx| c.sent(cx));
+            return;
+        }
+        let shown = self
+            .stores
+            .inbox
+            .read(cx)
+            .drafts
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| (d.meal, d.from));
+        let saved = s.joined_meal_id != 0;
+        let (meal, at) = shown.unwrap_or_else(|| {
+            let (_, at) = map::local(hz_core::time::now_ms(), &self.tz());
+            (crate::model::MealType::of_hour(at.hour()), at)
+        });
+        let group = s.group_id;
+        self.stores
+            .capture
+            .update(cx, |c, cx| c.joined(id, group, meal, at, saved, cx));
     }
 
     /// The text sheet: `SubmitText` (the time the person picked, else now). A text that did not go out comes
@@ -154,7 +195,7 @@ impl LiveApp {
         let nav = self.nav.downgrade();
         let id = self.stores.toasts.update(cx, |t, _| t.reserve());
         let open = ToastAction {
-            label: "Открыть".into(),
+            label: t!("Открыть", "Open").into(),
             run: Rc::new(move |_, cx| {
                 let _ = toasts.update(cx, |t, cx| t.dismiss(id, cx));
                 let _ = nav.update(cx, |n, cx| n.open_sheet(Sheet::Text, cx));
@@ -216,7 +257,11 @@ impl LiveApp {
                 Err(e) => {
                     log::info!("live: the recorder did not start for {purpose:?}: {e}");
                     let msg = if e.code == hz_core::platform::ErrorCode::Denied {
-                        "Нет доступа к микрофону — разреши его в настройках телефона.".to_string()
+                        t!(
+                            "Нет доступа к микрофону — разреши его в настройках телефона.",
+                            "No access to the microphone — allow it in your phone's settings."
+                        )
+                        .to_string()
                     } else {
                         fmt::capitalize(&e.message)
                     };
@@ -395,7 +440,14 @@ impl LiveApp {
             let _ = this.update(cx, |a, cx| match res {
                 Ok(t) if !t.text.trim().is_empty() => a.voice_text(purpose, t.text, secs, cx),
                 Ok(_) => a.stores.capture.update(cx, |c, cx| {
-                    c.voice_failed("Не расслышал ни слова — попробуй ещё раз.".into(), cx)
+                    c.voice_failed(
+                        t!(
+                            "Не расслышал ни слова — попробуй ещё раз.",
+                            "Didn't catch a word — try again."
+                        )
+                        .into(),
+                        cx,
+                    )
                 }),
                 Err(e) => {
                     a.report(&e, cx);
@@ -409,7 +461,7 @@ impl LiveApp {
         .detach();
     }
 
-    /// What was said, where the recording was for: a new draft, a correction, an edit, a receipt fix.
+    /// What was said, where the recording was for: a new draft, a correction, an edit, a receipt fix, a recipe.
     fn voice_text(&mut self, purpose: VoiceFor, text: String, secs: u32, cx: &mut Context<Self>) {
         self.said(&text, secs);
         match purpose {
@@ -442,6 +494,11 @@ impl LiveApp {
                 self.stores
                     .receipts
                     .update(cx, |r, cx| r.fix_by_text(ids, text, cx));
+            }
+            VoiceFor::Recipe => {
+                self.stores
+                    .recipe
+                    .update(cx, |r, cx| r.say(&text, Some(secs), cx));
             }
         }
         self.stores.capture.update(cx, |c, cx| c.voice_done(cx));
@@ -481,6 +538,11 @@ impl LiveApp {
             Ok(r) => {
                 if let Some(m) = r.meal {
                     let meal = map::meal(&m, &tz, self.written_to_health(m.id));
+                    // A past day under «Сегодня» (or the day it moved from) is asked again.
+                    let day = meal.day;
+                    self.stores
+                        .history
+                        .update(cx, |h, cx| h.meal_changed(id, Some(day), cx));
                     self.stores.meals.update(cx, |s, cx| s.set_meal(meal, cx));
                 }
                 self.load_today(cx);
@@ -557,16 +619,20 @@ impl LiveApp {
     }
 
     /// Sent when the undo window of «Удалить приём» ended.
-    pub(super) fn delete_meal(&mut self, id: i64, cx: &mut Context<Self>) {
+    /// `day` is the meal's day, read before the meals store dropped it.
+    pub(super) fn delete_meal(&mut self, id: i64, day: Option<Date>, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
         let fut = rpc!(
             core,
             diary.delete_meal(pb::DeleteMealRequest { meal_id: id })
         );
-        self.call(cx, fut, |a, res, cx| {
+        self.call(cx, fut, move |a, res, cx| {
             if let Err(e) = res {
                 a.error(e.message, cx);
             }
+            a.stores
+                .history
+                .update(cx, |h, cx| h.meal_changed(id, day, cx));
             a.load_today(cx);
             a.health_sync(cx);
         });
@@ -630,14 +696,18 @@ impl LiveApp {
             Ok(r) => {
                 let msg = if r.message.trim().is_empty() {
                     if r.not_a_fix {
-                        "Не нашёл, что поправить: напиши, какая строка и что в ней не так."
-                            .to_string()
+                        t!(
+                            "Не нашёл, что поправить: напиши, какая строка и что в ней не так.",
+                            "Found nothing to fix: say which line and what's wrong with it."
+                        )
+                        .to_string()
                     } else {
-                        format!(
+                        tf!(
                             "Поправил {}",
+                            "Fixed {}",
                             fmt::count(
                                 r.fixes.len() as i64,
-                                fmt::forms("строку", "строки", "строк")
+                                fmt::forms(["строку", "строки", "строк"], ["line", "lines"])
                             )
                         )
                     }
@@ -713,7 +783,9 @@ mod tests {
 
     #[test]
     fn messages_for_the_person() {
-        let off = hz_core::api::ApiError::new(hz_core::api::Code::Unavailable, "transport error");
+        let off = hz_core::api::ApiError::from_status(&hz_core::api::Status::unavailable(
+            "transport error",
+        ));
         assert!(text_back_message(&off).starts_with("Нет связи — текст не ушёл"));
         let refused = hz_core::api::ApiError::new(
             hz_core::api::Code::InvalidArgument,

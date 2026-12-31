@@ -21,6 +21,8 @@ import (
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/feedback"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/pdftext"
 	"github.com/siriusfreak/hvatit-zhrat/internal/photos"
 	"github.com/siriusfreak/hvatit-zhrat/internal/speech/whisper"
@@ -52,6 +54,10 @@ const (
 	photoRequestCap = photos.MaxBytes + requestSlack
 	audioRequestCap = whisper.MaxBytes + requestSlack
 	pdfRequestCap   = pdftext.MaxBytes + requestSlack
+	// feedbackRequestCap: a report with its screenshot and diagnostics (ADR-0006 F4). The app bounds its
+	// diagnostics to 96 KB on the wire (hz-core MAX_WIRE_DIAGNOSTICS; 200 lines of Cyrillic are ~140 KB) and the
+	// text is ≤ 4000 characters (16 KB): 256 KB leaves room for an older app that sends them all.
+	feedbackRequestCap = feedback.MaxScreenshotBytes + 256<<10
 	// smallRequestCap bounds every other request: the largest real ones (200 workouts, 500 weighings, an
 	// edited meal) are tens of KB.
 	smallRequestCap = 256 << 10
@@ -72,10 +78,11 @@ const (
 
 // bigRequests are the methods whose requests may be large, with their bounds.
 var bigRequests = map[string]int{
-	hzv1.CaptureService_UploadPhoto_FullMethodName: photoRequestCap,
-	hzv1.CaptureService_SubmitVoice_FullMethodName: audioRequestCap,
-	hzv1.CaptureService_Transcribe_FullMethodName:  audioRequestCap,
-	hzv1.ReceiptService_AddReceipt_FullMethodName:  pdfRequestCap,
+	hzv1.CaptureService_UploadPhoto_FullMethodName:     photoRequestCap,
+	hzv1.CaptureService_SubmitVoice_FullMethodName:     audioRequestCap,
+	hzv1.CaptureService_Transcribe_FullMethodName:      audioRequestCap,
+	hzv1.ReceiptService_AddReceipt_FullMethodName:      pdfRequestCap,
+	hzv1.FeedbackService_SubmitFeedback_FullMethodName: feedbackRequestCap,
 }
 
 // requestCap is the largest encoded request of a message type.
@@ -87,15 +94,17 @@ func requestCap(v any) int {
 		return audioRequestCap
 	case *hzv1.AddReceiptRequest:
 		return pdfRequestCap
+	case *hzv1.SubmitFeedbackRequest:
+		return feedbackRequestCap
 	}
 	return smallRequestCap
 }
 
 // Russian messages of admission.
-const (
-	msgTooLarge    = "Запрос слишком большой для сервера — его не принять"
-	msgBusy        = "Сервер сейчас занят — попробуйте через минуту"
-	msgReadTimeout = "Запрос шёл слишком долго — проверьте связь и попробуйте ещё раз"
+var (
+	msgTooLarge    = i18n.T("Запрос слишком большой для сервера — его не принять", "The request is too large for the server — it can't be accepted")
+	msgBusy        = i18n.T("Сервер сейчас занят — попробуйте через минуту", "The server is busy right now — try again in a minute")
+	msgReadTimeout = i18n.T("Запрос шёл слишком долго — проверьте связь и попробуйте ещё раз", "The request took too long — check your connection and try again")
 )
 
 // capCodec is the proto codec with a bound per request type, checked before anything is decoded. A request
@@ -221,7 +230,7 @@ func (a *admission) wait(ctx context.Context, ch chan struct{}) error {
 	}
 	if a.waiting.Add(1) > int64(a.lim.MaxWaiting) {
 		a.waiting.Add(-1)
-		return status.Error(codes.ResourceExhausted, msgBusy)
+		return status.Error(codes.ResourceExhausted, say(ctx, msgBusy))
 	}
 	defer a.waiting.Add(-1)
 	t := time.NewTimer(a.lim.WaitTimeout)
@@ -232,7 +241,7 @@ func (a *admission) wait(ctx context.Context, ch chan struct{}) error {
 	case <-ctx.Done():
 		return status.FromContextError(ctx.Err()).Err()
 	case <-t.C:
-		return status.Error(codes.ResourceExhausted, msgBusy)
+		return status.Error(codes.ResourceExhausted, say(ctx, msgBusy))
 	}
 }
 
@@ -289,7 +298,7 @@ func (a *admission) enter(ctx context.Context, method string) (*ticket, error) {
 	if a.waiting.Add(1) > int64(a.lim.MaxWaiting) {
 		a.waiting.Add(-1)
 		t.done()
-		return nil, status.Error(codes.ResourceExhausted, msgBusy)
+		return nil, status.Error(codes.ResourceExhausted, say(ctx, msgBusy))
 	}
 	err := a.big.Acquire(wctx, int64(limit))
 	a.waiting.Add(-1)
@@ -298,7 +307,7 @@ func (a *admission) enter(ctx context.Context, method string) (*ticket, error) {
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
 		}
-		return nil, status.Error(codes.ResourceExhausted, msgBusy)
+		return nil, status.Error(codes.ResourceExhausted, say(ctx, msgBusy))
 	}
 	t.held = int64(limit)
 	return t, nil
@@ -321,13 +330,13 @@ func (a *admission) read(ctx context.Context, method string, t *ticket, dec func
 	err := dec(v)
 	_, over := refused.LoadAndDelete(v)
 	if stop() {
-		return status.Error(codes.DeadlineExceeded, msgReadTimeout)
+		return status.Error(codes.DeadlineExceeded, say(ctx, msgReadTimeout))
 	}
 	if err != nil {
 		return err
 	}
 	if over {
-		return status.Error(codes.ResourceExhausted, msgTooLarge)
+		return tooLarge(ctx)
 	}
 	if m, ok := v.(proto.Message); ok {
 		t.shrink(int64(proto.Size(m)))
@@ -389,10 +398,11 @@ func watchRead(ctx context.Context, timeout time.Duration) (stop func() bool) {
 func (a *admission) tap(ctx context.Context, info *tap.Info) (context.Context, error) {
 	if a.mode != AuthModeOff && strings.HasPrefix(info.FullMethodName, "/hvatit.v1.") && !isPublicMethod(info.FullMethodName) &&
 		!plausibleBearer(info.Header, a.mode) {
+		lctx := metadata.NewIncomingContext(ctx, info.Header)
 		if len(info.Header.Get("authorization")) == 0 {
-			return nil, status.Error(codes.Unauthenticated, msgSignIn)
+			return nil, status.Error(codes.Unauthenticated, say(lctx, msgSignIn))
 		}
-		return nil, status.Error(codes.Unauthenticated, msgSignInAgain)
+		return nil, status.Error(codes.Unauthenticated, say(lctx, msgSignInAgain))
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	return context.WithValue(ctx, abortKey{}, cancel), nil
@@ -476,9 +486,15 @@ type cappedStream struct{ grpc.ServerStream }
 func (s cappedStream) RecvMsg(m any) error {
 	err := s.ServerStream.RecvMsg(m)
 	if _, over := refused.LoadAndDelete(m); over && err == nil {
-		return status.Error(codes.ResourceExhausted, msgTooLarge)
+		return tooLarge(s.Context())
 	}
 	return err
+}
+
+// tooLarge is the answer to a request over its method's cap: RESOURCE_EXHAUSTED with REASON_LIMIT, so that a
+// client knows that sending it again changes nothing (a queued report is given back to the person, not retried).
+func tooLarge(ctx context.Context) error {
+	return StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, say(ctx, msgTooLarge))
 }
 
 type admittedStream struct {

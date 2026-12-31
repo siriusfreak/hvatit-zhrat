@@ -1,5 +1,5 @@
 //! Headless work on the tokio runtime, never touching gpui: a BGTask (`ru.siriusfrk.hvatit.refresh` / `.scan`)
-//! runs `hz_core::background::run`; «Подтвердить все» from a notification runs
+//! runs `hz_core::background::run`; «Записать все» from a notification runs
 //! `hz_core::background::handle_notification`. Both are bounded, so Swift always gets its `hz_ios_bg_done`.
 use std::time::Duration;
 

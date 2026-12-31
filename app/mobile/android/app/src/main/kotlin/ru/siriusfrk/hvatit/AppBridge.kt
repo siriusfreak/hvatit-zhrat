@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.LocaleList
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -53,6 +54,17 @@ object AppBridge {
             .put("installation_id", installationId(context))
     }
 
+    /**
+     * `app.languages`: the person's preferred languages in order ("en-US", "ru-RU"): the system list, or the app's
+     * own language when one is set for it (Android 13 per-app languages change the default list of this process).
+     */
+    fun languages(): JSONObject {
+        val list = LocaleList.getDefault()
+        val tags = org.json.JSONArray()
+        for (i in 0 until list.size()) tags.put(list.get(i).toLanguageTag())
+        return JSONObject().put("languages", tags)
+    }
+
     /** "Google Pixel 8": the model, prefixed with the maker unless the model already says it. */
     fun deviceModel(manufacturer: String = Build.MANUFACTURER ?: "", model: String = Build.MODEL ?: ""): String {
         val maker = manufacturer.replaceFirstChar { it.titlecase(Locale.ROOT) }
@@ -81,7 +93,7 @@ object AppBridge {
 
     suspend fun openUrl(context: Context, a: JSONObject): JSONObject {
         val uri = a.requireString("url").toUri()
-        if (uri.scheme.isNullOrEmpty()) throw BridgeError.invalidArgs("Нет схемы в адресе")
+        if (uri.scheme.isNullOrEmpty()) throw BridgeError.invalidArgs(L10n.tr("Нет схемы в адресе", "The address has no scheme"))
         val opened = withContext(Dispatchers.Main) {
             val host = Foreground.current()
             val web = uri.scheme == "https" || uri.scheme == "http"
@@ -93,7 +105,7 @@ object AppBridge {
     suspend fun shareText(context: Context, a: JSONObject): JSONObject {
         val text = a.requireString("text")
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        start(context, Intent.createChooser(send, context.getString(R.string.share_title)))
+        start(context, Intent.createChooser(send, L10n.string(context, R.string.share_title)))
         return JSONObject()
     }
 
@@ -103,6 +115,13 @@ object AppBridge {
             val view = Foreground.current()?.window?.decorView
             if (view == null || !view.performHapticFeedback(hapticConstant(kind))) vibrate(context, kind)
         }
+        return JSONObject()
+    }
+
+    /** Light clock and battery over a photo or the app's own dark theme, which need not be the system's. */
+    suspend fun statusBar(a: JSONObject): JSONObject {
+        val light = a.optBoolean("light", false)
+        withContext(Dispatchers.Main) { SystemBars.setLight(Foreground.current(), light) }
         return JSONObject()
     }
 
@@ -166,7 +185,7 @@ object AppBridge {
         try {
             if (host != null) host.startActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
-            throw BridgeError.unavailable("На телефоне нет приложения для этого")
+            throw BridgeError.unavailable(L10n.tr("На телефоне нет приложения для этого", "There's no app on the phone for this"))
         }
     }
 }

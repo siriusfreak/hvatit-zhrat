@@ -39,17 +39,17 @@ object AuthBridge {
     suspend fun start(a: JSONObject): JSONObject {
         val url = a.requireString("url")
         val uri = url.toUri()
-        if (uri.scheme != "https") throw BridgeError.invalidArgs("Адрес входа должен быть https")
+        if (uri.scheme != "https") throw BridgeError.invalidArgs(L10n.tr("Адрес входа должен быть https", "The sign-in address must be https"))
         val ephemeral = a.optBoolean("ephemeral", false)
         val result = CompletableDeferred<String>()
         synchronized(lock) {
-            pending?.completeExceptionally(BridgeError.cancelled("Вход начат заново"))
+            pending?.completeExceptionally(BridgeError.cancelled(L10n.tr("Вход начат заново", "Sign-in started over")))
             pending = result
             leftApp = false
         }
         try {
             withContext(Dispatchers.Main) {
-                val host = Foreground.current() ?: throw BridgeError.unavailable("Откройте приложение, чтобы войти")
+                val host = Foreground.current() ?: throw BridgeError.unavailable(L10n.tr("Откройте приложение, чтобы войти", "Open the app to sign in"))
                 launch(host, uri, ephemeral)
             }
             return JSONObject().put("redirect_url", result.await())
@@ -71,7 +71,7 @@ object AuthBridge {
         try {
             tab.launchUrl(host, uri)
         } catch (e: ActivityNotFoundException) {
-            throw BridgeError.unavailable("На телефоне нет браузера для входа")
+            throw BridgeError.unavailable(L10n.tr("На телефоне нет браузера для входа", "There's no browser on the phone to sign in with"))
         }
     }
 
@@ -97,7 +97,7 @@ object AuthBridge {
             val cancel = synchronized(lock) {
                 (pending === p && leftApp).also { if (it) pending = null }
             }
-            if (cancel) p.completeExceptionally(BridgeError.cancelled("Вход отменён"))
+            if (cancel) p.completeExceptionally(BridgeError.cancelled(L10n.tr("Вход отменён", "Sign-in cancelled")))
         }, CANCEL_GRACE_MS)
     }
 

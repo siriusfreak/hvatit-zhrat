@@ -15,7 +15,7 @@ use gpui::{App, Entity};
 use hz_core::server::{AuthMode, ProbeError, ServerAddr};
 
 use crate::{
-    screens::entry::server::{INVITE_REFUSED, ProbeFail, Redeem, ServerIntent, ServerView},
+    screens::entry::server::{ProbeFail, Redeem, ServerIntent, ServerView, invite_refused},
     shell::routes::ScreenId,
     stores::{Gate, Stores, WeakStores},
 };
@@ -48,12 +48,12 @@ pub fn family() -> ServerView {
     ServerView {
         url: "https://dnevnik.ivanovy.example".into(),
         host: "dnevnik.ivanovy.example".into(),
-        instance: "Семейный дневник Ивановых".into(),
+        instance: t!("Семейный дневник Ивановых", "Miller family diary").into(),
         mode: AuthMode::Local,
         issuer_host: String::new(),
         login_insecure: false,
         ai_provider: "OpenAI-совместимая модель (openrouter.ai)".into(),
-        operator: "Иван Иванов".into(),
+        operator: t!("Иван Иванов", "John Miller").into(),
         contact: "ivan@ivanovy.example".into(),
         version: "1.4.0".into(),
         insecure: false,
@@ -166,7 +166,7 @@ pub fn answer(intent: ServerIntent, stores: &WeakStores, cx: &mut App) {
             } else {
                 let _ = stores
                     .server
-                    .update(cx, |s, cx| s.redeemed(Err(INVITE_REFUSED.into()), cx));
+                    .update(cx, |s, cx| s.redeemed(Err(invite_refused().into()), cx));
             }
         }),
         ServerIntent::SignOutAndChange => {
@@ -243,7 +243,7 @@ pub fn stage(screen: ScreenId, stores: &Stores, cx: &mut App) {
             set_server(stores, family(), cx);
             store.update(cx, |s, cx| {
                 s.code = INVITE.into();
-                s.name = "Мама".into();
+                s.name = t!("Мама", "Mom").into();
                 cx.notify();
             });
         }
@@ -262,7 +262,7 @@ pub fn stage(screen: ScreenId, stores: &Stores, cx: &mut App) {
             set_server(stores, family(), cx);
             store.update(cx, |s, cx| {
                 s.code = INVITE_USED.into();
-                s.redeem = Redeem::Failed(INVITE_REFUSED.into());
+                s.redeem = Redeem::Failed(invite_refused().into());
                 cx.notify();
             });
         }

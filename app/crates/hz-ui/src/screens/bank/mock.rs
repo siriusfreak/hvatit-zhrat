@@ -20,7 +20,7 @@ pub fn walk() -> Credit {
     Credit {
         id: 301,
         kind: "walk".into(),
-        title: "Прогулка 25\u{00A0}мин".into(),
+        title: t!("Прогулка 25\u{00A0}мин", "Walk 25\u{00A0}min").into(),
         km: 2.1,
         repaid: WALK_CREDIT,
         source: CreditSource::Health,
@@ -41,7 +41,7 @@ pub fn afternoon() -> Bank {
     Bank {
         norm: NORM,
         days: vec![
-            day(26, vec![("прогулка".into(), WALK_CREDIT)]),
+            day(26, vec![(t!("прогулка", "walk").into(), WALK_CREDIT)]),
             day(27, vec![]),
             day(28, vec![]),
         ],

@@ -37,6 +37,10 @@ void hz_ios_bg_run(const char *task_id, int64_t deadline_ms, uint64_t token); //
                                                            // hz_native_result-like callback: Rust calls
                                                            // hz_ios_bg_done(token, ok) implemented in Swift
 void hz_ios_bg_done(uint64_t token, bool ok);              // Swift side (@_cdecl)
+// The host view controller: what of the full-screen gpui view is covered at its top and bottom (safe area, keyboard),
+// in pixels; the system's dark theme and «Reduce Motion»:
+void hz_ios_insets(int32_t top, int32_t bottom);
+void hz_ios_system(bool dark, bool reduce_motion);
 ```
 
 ### Android (Kotlin, `app/mobile/android/app/src/main/kotlin/ru/siriusfrk/hvatit/NativeBridge.kt`)
@@ -52,6 +56,10 @@ object NativeBridge {
     // (gpui draws edge to edge), and the return of the window focus (gpui-mobile can miss the reactivation):
     @JvmStatic external fun nativeInsets(left: Int, top: Int, right: Int, bottom: Int)
     @JvmStatic external fun nativeWindowFocused()
+    // The system's animations are off (animator duration scale 0): hz-ui moves nothing. Sent on every onResume.
+    @JvmStatic external fun nativeSystem(reduceMotion: Boolean)
+    // The IME event after it is the keyboard's Return, not Back (gpui-mobile has one key for both):
+    @JvmStatic external fun nativeReturn()
     // Headless run from a Worker / JobService / BroadcastReceiver (blocking, on that worker thread):
     @JvmStatic external fun nativeBackgroundRun(ctx: android.content.Context, reason: String, deadlineMs: Long): String
 }
@@ -77,11 +85,17 @@ volume millilitres.
 | op | args | result |
 |---|---|---|
 | `app.info` | `{}` | `{"platform": "ios"\|"android", "os_version": "27.2", "app_version": "1.0.0", "build": "42", "device_model": "iPhone17,1", "flavor": "auto"\|"play"\|"", "locale": "ru_RU", "timezone": "Europe/Berlin", "data_dir": "/…", "cache_dir": "/…", "installation_id": "uuid"}` |
+| `app.languages` | `{}` | `{"languages": ["en-US", "ru-RU"]}` — the person's preferred languages, most wanted first (BCP 47): iOS `Locale.preferredLanguages`, Android `LocaleList.getDefault()`. The interface is Russian when the first is `ru*`, English otherwise, unless the person chose in Settings (ADR-0003). A native side without this op answers `invalid_args`/`not_found`: the core falls back to `app.info.locale` |
+| `app.set_language` | `{"choice": "system"\|"ru"\|"en", "locale": "ru"\|"en"}` | `{}` — the person's choice in Settings «Язык / Language» and the locale it resolves to; the core sends it whenever it sets its language (start, a change). The native side keeps the choice (iOS `UserDefaults` `hz.language`, Android preferences `hz_l10n`) and writes its own texts in that language from then on, also on the next cold start before Rust runs: its error messages, the iOS «Log all» action, the Android notification channels. `system` follows the device (ru* → Russian). Fire and forget: an older native side answers `unavailable`, and its texts follow the device |
 | `app.open_settings` | `{}` | `{}` — the app's page in system settings |
 | `app.open_url` | `{"url": "https://…"}` | `{"opened": true}` (iOS `openURL:options:completionHandler:`) |
 | `app.share_text` | `{"text": "…"}` | `{}` |
 | `app.haptic` | `{"kind": "light"\|"medium"\|"success"\|"warning"\|"error"\|"selection"}` | `{}` |
-| `app.keyboard` | `{"show": true, "kind": "default"\|"number"\|"decimal"\|"email"}` | `{}` |
+| `app.keyboard` | `{"show": true, "kind": "default"\|"number"\|"decimal"\|"email"}` | `{}` — both phones do it in Rust, in the order asked (`hz-mobile/src/keyboard.rs`): a show at once, a hide after 80 ms unless a show takes it back. On iOS only a call from off the main thread goes through Swift |
+| `app.status_bar` | `{"light": bool}` | `{}` — light glyphs of the status bar (over a photo, in the dark theme) or dark ones; the core sends it when the page under the clock changes. An older native side answers an error: the glyphs follow the system's theme |
+| `app.move_to_back` | `{}` | `{}` — Android only: Back on «Сегодня» puts the task behind the Home screen, the app keeps running. iOS has no such button: `unavailable` |
+| `app.shake` | `{"enabled": bool}` | `{"supported": bool}` — shake detection for «Сообщить о проблеме» (ADR-0006 §5) on or off; the core sends it at start, whenever the setting «Встряхнуть, чтобы сообщить» or the server's `feedback` changes. iOS: the system shake gesture reaching `HZWindow` (every iPhone: `supported: true`; the person's «Shake to Undo» in Accessibility can switch it off unseen). Android: `TYPE_ACCELEROMETER` at `SENSOR_DELAY_UI` while `MainActivity` is resumed, never in the background (Square seismic: 13 m/s², 0.5 s window, ≥ 4 samples over ≥ 0.25 s, ¾ accelerating, 3 s quiet); no sensor: `unavailable`. An older native side answers `not_found`/`invalid_args`: no shake, the switch is hidden |
+| `app.screenshot` | `{"max_edge": 2048, "quality": 0.8}` | `{"path": "<cache>/screenshots/<uuid>.jpg", "width": …, "height": …}` — the system's picture of the app's window (ADR-0006 §4.2), the fallback when the app cannot draw itself offscreen: iOS `drawHierarchy(afterScreenUpdates: false)` of the key window, Android `PixelCopy` of the Activity's window (API 26+). One colour everywhere (gpui's surface was not captured) or no window: `unavailable`. Rust reads the file and deletes it |
 
 ### auth (Keycloak login in the system browser session)
 
@@ -110,13 +124,14 @@ iOS Keychain `kSecClassGenericPassword`, service `ru.siriusfrk.hvatit`, accessib
 
 | op | args | result |
 |---|---|---|
-| `photos.status` | `{}` | `{"status": "not_determined"\|"denied"\|"restricted"\|"limited"\|"authorized", "auto_supported": bool}` — `auto_supported` = this build can scan the library without a picker (iOS: always; Android: `auto` flavor) |
+| `photos.status` | `{}` | `{"status": "not_determined"\|"denied"\|"restricted"\|"limited"\|"authorized", "auto_supported": bool, "delete_supported": bool}` — `auto_supported` = this build can scan the library without a picker (iOS: always; Android: `auto` flavor); `delete_supported` = `photos.delete` works here (iOS: always; Android: `auto` flavor on Android 11+; missing = false) |
 | `photos.request` | `{}` | same as `photos.status` after the prompt |
 | `photos.manage_limited` | `{}` | `{}` — iOS limited-library picker; Android: re-request selection |
 | `photos.scan` | `{"since_ms": 1735000000000, "limit": 200, "cursor": "<opaque or empty>"}` | `{"assets": [Asset], "cursor": "<opaque>", "more": bool}` |
 | `photos.export` | `{"id": "<asset id>", "max_edge": 2048, "quality": 0.85}` | `{"path": "<cache file .jpg>", "width": 2048, "height": 1536, "bytes": 812345}` |
 | `photos.pick` | `{"max": 10}` | `{"items": [{"path": "<cache .jpg>", "taken_ms": 1735…\|null, "width": …, "height": …}]}` — system picker (iOS PHPicker, Android Photo Picker), already converted to JPEG ≤ 2048 px |
 | `camera.capture` | `{}` | `{"path": "<cache .jpg>", "width": …, "height": …}` or error `cancelled` |
+| `photos.delete` | `{"ids": ["<asset id>", …], "taken_ms": [<the scan's taken_ms of each>, …]}` | `{"deleted": [ids], "missing": [ids], "kept": [ids], "failed": [ids], "not_shown": false}` — ONE system confirmation for the whole batch, then the photos are in Recently Deleted (iOS) / the trash (Android) for 30 days; `not_shown: true` = no window on screen, nothing asked; error `cancelled` = the person refused, `unavailable` = not on this device (Android 8–10), `denied` = no library access; every other error comes before any dialog |
 
 `Asset`:
 
@@ -133,13 +148,42 @@ iOS Keychain `kSecClassGenericPassword`, service `ru.siriusfrk.hvatit`, accessib
 }
 ```
 
+`photos.delete` is the Settings switch «Удалять фото записанных приёмов из галереи» (`hz_core::photos::cleanup`):
+Rust calls it only in the foreground, only where `delete_supported`, only with ids of `photos.scan` whose meal was
+confirmed, at most 100 per call, each with the `taken_ms` the scan reported (its fingerprint). The native side checks
+again what only it can see, and never shows a second dialog for the same batch:
+- `missing`: the library does not show the id any more (deleted by hand, already in the trash, outside a limited
+  selection), or its capture time is not `taken_ms` (an Android `_ID` reassigned by a media database rebuild names
+  another photo; a date edited on iOS). No `taken_ms` (0) counts as a mismatch;
+- `kept`: the person kept it for something else, left alone: iOS `isFavorite`, `hasAdjustments` (edited), or in any
+  album (`PHAssetCollection.fetchAssetCollectionsContaining(_, with: .album)`); Android `IS_FAVORITE`. PhotoKit has no
+  public way to tell who contributed an asset to an iCloud Shared Library: such a photo is not detected;
+- `failed`: an error after the dialog could have been shown (iOS: any `performChanges` error but a refusal; the ids
+  still in the library are `failed`, the rest `deleted`), or a URI MediaStore refuses in `createTrashRequest` (the
+  request is rebuilt from the URIs it accepts, no second dialog), or one still visible after `RESULT_OK`. Rust never
+  asks about these again;
+- `not_shown`: iOS `applicationState != .active`, Android: the transparent `ProxyActivity` could not start (no
+  foreground Activity, or not within 10 s). Rust retries at the next foreground, not after a day;
+- an id in no list was left alone (Rust counts it as refused).
+
+iOS: `PHAsset.fetchAssets(withLocalIdentifiers:)`, the checks above, then
+`PHPhotoLibrary.performChanges { PHAssetChangeRequest.deleteAssets }` (the system alert; «Не разрешать» is
+`PHPhotosError.userCancelled`, or `NSCocoaErrorDomain` −1 on older systems → `cancelled`). Android 11+: a MediaStore
+query of `_ID`, `DATE_TAKEN`, `DATE_ADDED`, `IS_FAVORITE` (the fingerprint is `DATE_TAKEN`, else EXIF, else
+`DATE_ADDED`, the scanner's order), then `MediaStore.createTrashRequest(resolver, uris, true)` started from
+`ProxyActivity` (`startIntentSenderForResult`; not `RESULT_OK` → `cancelled`); trashed items, recoverable for 30
+days, rather than `createDeleteRequest`. Android 8–10: no batch request exists (a `RecoverableSecurityException`
+dialog per photo on 10, a write permission the app does not hold on 8–9), so `delete_supported` is false, the op
+answers `unavailable` and Settings explains «нужен Android 11 или новее». The desktop's folder library logs the batch
+and deletes nothing (file names never name another photo: no fingerprint check there).
+
 `photos.scan` returns assets created after `since_ms` (or after the cursor) in ascending capture time, skips
 screenshots, videos and other apps' saved images where the platform tells (Android: `RELATIVE_PATH` outside
 `DCIM/`, `Pictures/` camera folders), and classifies every returned asset on the device:
 iOS Vision `VNClassifyImageRequest` (food = any of `food, drink, dessert, fruit, vegetable, baked_goods, meat,
 seafood, …` or a dish label ≥ 0.3 with `hasMinimumPrecision(0.1, forRecall: 0.8)`; receipt = `receipt` or
 `document` + text detected; scale = `weight_scale`), Android ML Kit image labeling (food = labels Food, Meal,
-Cuisine, Lunch, Supper, Fast food, Dish names ≥ 0.6, or Tableware/Cutlery/Cup ≥ 0.75; receipt = text-heavy page via
+Cuisine, Lunch, Supper, Fast food, Dish names ≥ 0.6, or Tableware/Cutlery/Cup ≥ 0.75, unless a flower or plant label is surer by 0.1; receipt = text-heavy page via
 ML Kit is out of scope v1: `other`). `other` assets are still returned (so the cursor moves) but never exported.
 
 ### health (Apple Health / Health Connect)
@@ -178,7 +222,7 @@ with `Metadata.manualEntry(clientRecordId = sync_id, clientRecordVersion = versi
 
 `Notification`: `{"id": "meal-20261226-1330", "at_ms": …, "title": "Обед?", "body": "…", "category": "reminder"
 |"drafts"|"summary"|"water"|"weight", "payload": "hvatit://inbox", "thread": "reminders"}`. Category `drafts`
-carries the action `confirm_all` («Подтвердить все»). iOS: `UNCalendarNotificationTrigger` (non-repeating, from
+carries the action `confirm_all` («Записать все»). iOS: `UNCalendarNotificationTrigger` (non-repeating, from
 `at_ms`), ≤ 60 items (the system keeps 64). Android: channels `reminders`, `drafts`, `summary`; inexact
 `AlarmManager.setWindow(RTC_WAKEUP, at, 10 min)` + `NotificationReceiver`, re-armed after boot, time and zone
 changes from a persisted copy of the last schedule.
@@ -209,6 +253,7 @@ changes from a persisted copy of the last schedule.
 | `photos_changed` | — | the library changed while the app runs (iOS change observer, Android ContentObserver) |
 | `lifecycle` | `state`: `foreground` \| `background` | scene/activity state |
 | `share` | `paths`: [cache .jpg] | images shared into the app (Android `ACTION_SEND(_MULTIPLE)`, later iOS extension) |
+| `shake` | — | the phone was shaken while the app is in front and `app.shake` is on (ADR-0006 §5); the core asks «Сообщить о проблеме?» unless the person is busy |
 
 ## Background run
 

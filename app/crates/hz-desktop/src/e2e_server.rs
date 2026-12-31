@@ -70,7 +70,8 @@ async fn select_all(r: &mut Run, cx: &mut AsyncApp) {
 
 /// Types `text` into the field under `mark` (its earlier text replaced).
 async fn type_into(r: &mut Run, mark: &str, text: &str, cx: &mut AsyncApp) -> bool {
-    if !r.click(mark, cx).await {
+    // Near its top: a field's mark has the message under it, which may be taller than the field.
+    if !r.click_at(mark, 0.3, 0.2, cx).await {
         return false;
     }
     select_all(r, cx).await;
@@ -112,7 +113,7 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
         let p = r.read(cx, probe);
         r.check(
             "plain HTTP to the internet: «только для домашней сети» under the field",
-            matches!(&p, Probe::Invalid(m) if m.contains("только для домашней сети")),
+            matches!(&p, Probe::Invalid(m) if m.contains(hz_core::t!("только для домашней сети", "home network only"))),
             format!("{p:?}"),
         );
         r.shot("server-insecure-refused", cx);
@@ -125,7 +126,7 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
         r.settle(1, cx).await;
         r.check(
             "an unreachable server says «не отвечает»",
-            matches!(r.read(cx, probe), Probe::Failed(_, m) if m.contains("не отвечает"))
+            matches!(r.read(cx, probe), Probe::Failed(_, m) if m.contains(hz_core::t!("не отвечает", "isn't answering")))
                 && marks::bounds("server-error").is_some(),
             format!("{:?}", r.read(cx, probe)),
         );
@@ -177,7 +178,12 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
     });
     r.check(
         "S01 on a local server: the row shows its address (never its name), the note its name",
-        host == "dnevnik.ivanovy.example" && name.as_deref() == Some("Семейный дневник Ивановых"),
+        host == "dnevnik.ivanovy.example"
+            && name.as_deref()
+                == Some(hz_core::t!(
+                    "Семейный дневник Ивановых",
+                    "Miller family diary"
+                )),
         format!("{host} {name:?}"),
     );
     r.shot("login-local", cx);
@@ -237,7 +243,7 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
         });
         r.check(
             "S03: the sentence names the server and «через него к ИИ», the AI on its own line",
-            lead.ends_with("и через него к ИИ уходят:")
+            lead.ends_with(hz_core::t!("и через него к ИИ уходят:", "and on to an AI:"))
                 && marks::bounds("consent-provider").is_some()
                 && marks::bounds("consent-operator").is_some(),
             lead,
@@ -313,7 +319,11 @@ pub async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
             let t = r.read(cx, toast);
             r.check(
                 "«Отозвать»: gone at once, said in a toast with «Отменить»",
-                gone && t.as_deref() == Some("Приглашение «Таня» отозвано")
+                gone && t.as_deref()
+                    == Some(hz_core::t!(
+                        "Приглашение «Таня» отозвано",
+                        "Invite “Таня” revoked"
+                    ))
                     && marks::bounds("toast-action").is_some(),
                 format!("{t:?}"),
             );

@@ -26,6 +26,7 @@ const (
 	DiaryService_DeleteMeal_FullMethodName   = "/hvatit.v1.DiaryService/DeleteMeal"
 	DiaryService_UndoLastMeal_FullMethodName = "/hvatit.v1.DiaryService/UndoLastMeal"
 	DiaryService_ListChanges_FullMethodName  = "/hvatit.v1.DiaryService/ListChanges"
+	DiaryService_SearchFoods_FullMethodName  = "/hvatit.v1.DiaryService/SearchFoods"
 )
 
 // DiaryServiceClient is the client API for DiaryService service.
@@ -46,6 +47,10 @@ type DiaryServiceClient interface {
 	// Meals and water changed or deleted after `after_seq` (one sequence for both), oldest first.
 	// The app mirrors them into the phone's health store; seq/change_seq is the sync version.
 	ListChanges(ctx context.Context, in *ListChangesRequest, opts ...grpc.CallOption) (*ListChangesResponse, error)
+	// Products to add to a meal or a draft by hand (ADR-0004): the person's own history first, then purchases
+	// with known figures, then Open Food Facts (only for a query of ≥ 3 characters, bounded to ~3 s). An empty
+	// query = the most used items of the last 60 days. Nutrition is per 100 g; the app scales it to the grams.
+	SearchFoods(ctx context.Context, in *SearchFoodsRequest, opts ...grpc.CallOption) (*SearchFoodsResponse, error)
 }
 
 type diaryServiceClient struct {
@@ -126,6 +131,16 @@ func (c *diaryServiceClient) ListChanges(ctx context.Context, in *ListChangesReq
 	return out, nil
 }
 
+func (c *diaryServiceClient) SearchFoods(ctx context.Context, in *SearchFoodsRequest, opts ...grpc.CallOption) (*SearchFoodsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchFoodsResponse)
+	err := c.cc.Invoke(ctx, DiaryService_SearchFoods_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DiaryServiceServer is the server API for DiaryService service.
 // All implementations must embed UnimplementedDiaryServiceServer
 // for forward compatibility.
@@ -144,6 +159,10 @@ type DiaryServiceServer interface {
 	// Meals and water changed or deleted after `after_seq` (one sequence for both), oldest first.
 	// The app mirrors them into the phone's health store; seq/change_seq is the sync version.
 	ListChanges(context.Context, *ListChangesRequest) (*ListChangesResponse, error)
+	// Products to add to a meal or a draft by hand (ADR-0004): the person's own history first, then purchases
+	// with known figures, then Open Food Facts (only for a query of ≥ 3 characters, bounded to ~3 s). An empty
+	// query = the most used items of the last 60 days. Nutrition is per 100 g; the app scales it to the grams.
+	SearchFoods(context.Context, *SearchFoodsRequest) (*SearchFoodsResponse, error)
 	mustEmbedUnimplementedDiaryServiceServer()
 }
 
@@ -174,6 +193,9 @@ func (UnimplementedDiaryServiceServer) UndoLastMeal(context.Context, *UndoLastMe
 }
 func (UnimplementedDiaryServiceServer) ListChanges(context.Context, *ListChangesRequest) (*ListChangesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListChanges not implemented")
+}
+func (UnimplementedDiaryServiceServer) SearchFoods(context.Context, *SearchFoodsRequest) (*SearchFoodsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SearchFoods not implemented")
 }
 func (UnimplementedDiaryServiceServer) mustEmbedUnimplementedDiaryServiceServer() {}
 func (UnimplementedDiaryServiceServer) testEmbeddedByValue()                      {}
@@ -322,6 +344,24 @@ func _DiaryService_ListChanges_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DiaryService_SearchFoods_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchFoodsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiaryServiceServer).SearchFoods(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiaryService_SearchFoods_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiaryServiceServer).SearchFoods(ctx, req.(*SearchFoodsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DiaryService_ServiceDesc is the grpc.ServiceDesc for DiaryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -356,6 +396,10 @@ var DiaryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListChanges",
 			Handler:    _DiaryService_ListChanges_Handler,
+		},
+		{
+			MethodName: "SearchFoods",
+			Handler:    _DiaryService_SearchFoods_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -31,6 +31,7 @@ func register(reg grpc.ServiceRegistrar, s *grpc.Server, d *Deps, withReflection
 	hzv1.RegisterReceiptServiceServer(reg, NewReceiptServer(d))
 	hzv1.RegisterRecipeServiceServer(reg, NewRecipeServer(d))
 	hzv1.RegisterAdminServiceServer(reg, NewAdminServer(d))
+	hzv1.RegisterFeedbackServiceServer(reg, NewFeedbackServer(d))
 	hs := health.NewServer()
 	healthgrpc.RegisterHealthServer(reg, hs)
 	if withReflection {

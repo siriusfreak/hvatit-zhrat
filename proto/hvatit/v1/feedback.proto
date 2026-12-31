@@ -1,0 +1,149 @@
+syntax = "proto3";
+
+package hvatit.v1;
+
+import "google/protobuf/timestamp.proto";
+import "hvatit/v1/account.proto";
+
+// Reports from people about the app (ADR-0006): «Сообщить о проблеме» in Settings and shake-to-report.
+// Only approved accounts (pending and blocked ones get PERMISSION_DENIED like every other service and are shown
+// the server's support contact instead). The administrators read the reports in the app (AdminService.ListFeedback)
+// and, when the server has a Telegram bot token and TELEGRAM_ADMIN_USERS, get a Telegram message for each.
+// A server without this service answers UNIMPLEMENTED; GetServerInfoResponse.feedback says so up front.
+service FeedbackService {
+  // Stores one report. Idempotent by client_feedback_id (the app queues it offline and may repeat it): a repeat
+  // answers the stored report with duplicate = true and changes nothing. Needs no AI consent: nothing of it goes to
+  // the AI. Errors: INVALID_ARGUMENT (empty or too long text, a bad id, a screenshot that is not an image),
+  // RESOURCE_EXHAUSTED + REASON_LIMIT (more than 10 reports in 24 hours, or the request is too large),
+  // UNAVAILABLE + REASON_STORAGE_UNAVAILABLE (the screenshot cannot be stored now: repeat later, nothing was kept).
+  rpc SubmitFeedback(SubmitFeedbackRequest) returns (SubmitFeedbackResponse);
+}
+
+enum FeedbackKind {
+  FEEDBACK_KIND_UNSPECIFIED = 0; // stored as OTHER
+  FEEDBACK_KIND_BUG = 1; // «Ошибка» / "Bug"
+  FEEDBACK_KIND_IDEA = 2; // «Идея» / "Idea"
+  FEEDBACK_KIND_OTHER = 3; // «Другое» / "Other"
+}
+
+// Where the person opened the sheet.
+enum FeedbackSource {
+  FEEDBACK_SOURCE_UNSPECIFIED = 0;
+  FEEDBACK_SOURCE_SETTINGS = 1; // Settings → «Сообщить о проблеме»
+  FEEDBACK_SOURCE_SHAKE = 2; // the phone was shaken
+}
+
+// What an administrator did with a report.
+enum FeedbackStatus {
+  FEEDBACK_STATUS_UNSPECIFIED = 0;
+  FEEDBACK_STATUS_NEW = 1; // nobody looked yet
+  FEEDBACK_STATUS_SEEN = 2; // an administrator opened it (set by the app on opening, or by the Telegram button)
+  FEEDBACK_STATUS_DONE = 3; // fixed, answered or not going to be done
+}
+
+// One line of the app's own recent log, already scrubbed on the device (ADR-0006 §3): no tokens, codes, e-mail
+// addresses, URLs' queries, photo data or texts of meals. The server scrubs again and cuts what is over the limits.
+message FeedbackLogLine {
+  google.protobuf.Timestamp at = 1;
+  string level = 2; // error | warn | info
+  string target = 3; // the Rust module, e.g. "hz_core::sync"
+  string message = 4; // ≤ 300 characters
+}
+
+// What the app attaches about itself. The person sees exactly this in the sheet before sending and may leave it
+// out (SubmitFeedbackRequest.diagnostics unset). Every field is optional; the server never trusts it for anything
+// but showing it (the caller's account comes from the token, not from user_id here).
+message FeedbackDiagnostics {
+  string app_version = 1; // "1.0.0"
+  string build = 2; // "42"
+  Platform platform = 3;
+  string os_version = 4; // "27.2", "Android 16 (API 36)"
+  string device_model = 5; // "iPhone17,1", "Google Pixel 9"
+  string flavor = 6; // Android "auto" | "play"; "" elsewhere
+  string locale = 7; // the interface language: "ru" | "en"
+  string device_locale = 8; // the system's: "ru_RU"
+  string timezone = 9; // IANA, the device's
+  string server_url = 10; // the server the app talks to, without credentials or query
+  int64 user_id = 11; // Me.user_id as the app knows it (0 = not known yet)
+  int32 api_revision = 12; // the app's API revision (hz-core::API_REVISION)
+  string screen = 13; // the route the sheet was opened from, e.g. "/today", "/inbox/draft/:id" (ids left out)
+  bool online = 14; // the app believed it had a connection
+  int32 queued_writes = 15; // writes waiting in the app's queue
+  int32 queued_uploads = 16; // photos waiting to upload
+  google.protobuf.Timestamp last_sync_at = 17; // the last successful call to this server
+  repeated FeedbackLogLine log = 18; // the last ≤ 200 lines, oldest first
+  int32 log_dropped = 19; // lines left out (over the limit or removed by the scrubber)
+}
+
+message SubmitFeedbackRequest {
+  string client_feedback_id = 1; // UUID made by the app; idempotency key
+  FeedbackKind kind = 2;
+  string text = 3; // required: 1..4000 characters after trimming
+  FeedbackDiagnostics diagnostics = 4; // unset = the person left it out
+  // The screenshot of the screen the sheet was opened from, if the person kept it: JPEG or PNG, ≤ 2 MB, at most
+  // 4096 px on the long edge. Empty = none. Stored with the person's photos (deleted with the account), never shown
+  // to the AI.
+  bytes screenshot = 5;
+  string screenshot_mime = 6; // image/jpeg | image/png
+  FeedbackSource source = 7;
+  google.protobuf.Timestamp created_at = 8; // when the person pressed «Отправить» (a queued report arrives later)
+}
+
+message SubmitFeedbackResponse {
+  int64 feedback_id = 1; // shown to the person: «Номер обращения 123»
+  bool duplicate = 2; // this client_feedback_id was stored before
+}
+
+// A report as the administrators see it (AdminService).
+message FeedbackReport {
+  int64 id = 1;
+  google.protobuf.Timestamp received_at = 2; // when the server stored it
+  google.protobuf.Timestamp created_at = 3; // SubmitFeedbackRequest.created_at (unset: not sent)
+  int64 user_id = 4; // the author (from the token)
+  string display_name = 5;
+  string username = 6; // Telegram or provider login, "" = none
+  FeedbackKind kind = 7;
+  FeedbackSource source = 8;
+  string text = 9;
+  FeedbackDiagnostics diagnostics = 10; // unset = the person left it out
+  bool has_screenshot = 11; // AdminService.GetFeedbackScreenshot
+  int32 screenshot_width = 12;
+  int32 screenshot_height = 13;
+  FeedbackStatus status = 14;
+  google.protobuf.Timestamp status_at = 15; // the last status change; unset while NEW
+  int64 status_by_user_id = 16; // who changed it (an administrator; 0 = never changed)
+}
+
+message ListFeedbackRequest {
+  repeated FeedbackStatus statuses = 1; // empty = every status
+  int32 limit = 2; // default 50, max 200
+  int64 before_id = 3; // paging: reports with a smaller id; 0 = the newest
+}
+
+message ListFeedbackResponse {
+  repeated FeedbackReport reports = 1; // newest first
+  int32 new_count = 2; // reports in NEW, whatever the filter (the badge of the admin row)
+  int64 next_before_id = 3; // pass as before_id for the next page; 0 = no more
+}
+
+message SetFeedbackStatusRequest {
+  int64 feedback_id = 1;
+  FeedbackStatus status = 2; // NEW, SEEN or DONE; UNSPECIFIED = INVALID_ARGUMENT
+}
+
+message SetFeedbackStatusResponse {
+  FeedbackReport report = 1;
+  int32 new_count = 2;
+}
+
+message GetFeedbackScreenshotRequest {
+  int64 feedback_id = 1;
+  int32 max_edge = 2; // 0 = original size; typical 320 (list) / 1280 (viewer)
+}
+
+message GetFeedbackScreenshotResponse {
+  bytes data = 1;
+  string mime = 2;
+  int32 width = 3;
+  int32 height = 4;
+}

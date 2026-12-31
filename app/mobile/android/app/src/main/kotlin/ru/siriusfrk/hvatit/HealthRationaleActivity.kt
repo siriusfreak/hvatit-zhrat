@@ -36,27 +36,27 @@ class HealthRationaleActivity : Activity() {
             setBackgroundColor(ContextCompat.getColor(this@HealthRationaleActivity, R.color.hz_bg))
         }
         val title = TextView(this).apply {
-            text = getString(R.string.health_rationale_title)
+            text = L10n.string(this@HealthRationaleActivity, R.string.health_rationale_title)
             setTextColor(ink)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             setPadding(pad, pad, pad, dp(8))
         }
         val body = TextView(this).apply {
-            text = getString(R.string.health_rationale_body)
+            text = L10n.string(this@HealthRationaleActivity, R.string.health_rationale_body)
             setTextColor(ink)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setLineSpacing(0f, 1.2f)
             setPadding(pad, 0, pad, dp(12))
         }
         val offline = TextView(this).apply {
-            text = getString(R.string.health_rationale_offline, PRIVACY_URL)
+            text = L10n.localized(this@HealthRationaleActivity).getString(R.string.health_rationale_offline, PRIVACY_URL)
             setTextColor(ink)
             setPadding(pad, dp(12), pad, dp(12))
             visibility = View.GONE
         }
         val openInBrowser = Button(this).apply {
-            text = getString(R.string.health_rationale_open_browser)
+            text = L10n.string(this@HealthRationaleActivity, R.string.health_rationale_open_browser)
             setOnClickListener { openExternally(PRIVACY_URL.toUri()) }
         }
         val web = WebView(this).apply {

@@ -16,7 +16,7 @@ const (
 )
 
 // ReceiptFixError is a user-presentable reason a fix was refused.
-type ReceiptFixError struct{ Msg string }
+type ReceiptFixError struct{ Msg, En string } // Msg in Russian (the bot's), En for the app's English
 
 func (e *ReceiptFixError) Error() string { return e.Msg }
 
@@ -54,7 +54,7 @@ func ApplyItemFix(before domain.ReceiptItem, fix ItemFix) (domain.ReceiptItem, e
 	after.EnrichSource = domain.SourceUser
 	if name := strings.TrimSpace(fix.Name); name != "" {
 		if !ValidNameRU(name) {
-			return before, &ReceiptFixError{"Название нужно по-русски — например, «Индейка копчёная»."}
+			return before, &ReceiptFixError{"Название нужно по-русски — например, «Индейка копчёная».", "The name has to be in Russian — for example, «Индейка копчёная» (smoked turkey)."}
 		}
 		if r := []rune(name); len(r) > 120 {
 			name = string(r[:120])
@@ -70,20 +70,20 @@ func ApplyItemFix(before domain.ReceiptItem, fix ItemFix) (domain.ReceiptItem, e
 	if fix.Per100g != nil {
 		f = *fix.Per100g
 	} else if before.NotFood || before.Kcal100g <= 0 {
-		return before, &ReceiptFixError{"Укажите КБЖУ на 100 г — без цифр строку не поправить."}
+		return before, &ReceiptFixError{"Укажите КБЖУ на 100 г — без цифр строку не поправить.", "Give calories and macros per 100 g — a line can't be fixed without numbers."}
 	}
 	for _, v := range []float64{f.Kcal, f.ProteinG, f.FatG, f.CarbsG, f.FiberG} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return before, &ReceiptFixError{"Цифры КБЖУ не похожи на числа."}
+			return before, &ReceiptFixError{"Цифры КБЖУ не похожи на числа.", "The calories and macros don't look like numbers."}
 		}
 	}
 	switch {
 	case f.Kcal <= 0 || f.Kcal > MaxKcal100g:
-		return before, &ReceiptFixError{"Калорийность на 100 г — больше 0 и не выше 900 ккал."}
+		return before, &ReceiptFixError{"Калорийность на 100 г — больше 0 и не выше 900 ккал.", "Calories per 100 g are above 0 and at most 900 kcal."}
 	case f.ProteinG < 0 || f.FatG < 0 || f.CarbsG < 0 || f.FiberG < 0:
-		return before, &ReceiptFixError{"Белки, жиры, углеводы и клетчатка не бывают отрицательными."}
+		return before, &ReceiptFixError{"Белки, жиры, углеводы и клетчатка не бывают отрицательными.", "Protein, fat, carbs and fiber can't be negative."}
 	case f.ProteinG+f.FatG+f.CarbsG > MaxMacro100g:
-		return before, &ReceiptFixError{"Белков, жиров и углеводов вместе не бывает больше 100 г на 100 г продукта."}
+		return before, &ReceiptFixError{"Белков, жиров и углеводов вместе не бывает больше 100 г на 100 г продукта.", "Protein, fat and carbs together can't exceed 100 g per 100 g of product."}
 	}
 	round := func(x float64) float64 { return math.Round(x*10) / 10 }
 	after.NotFood = false

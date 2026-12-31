@@ -263,7 +263,7 @@ fn refused_scopes_are_skipped_and_remembered() {
 }
 
 #[test]
-fn switching_writing_on_backfills_thirty_days() {
+fn switching_writing_on_writes_the_whole_history() {
     let r = rig("ios");
     r.store
         .update::<Settings, _>(|s| s.health = HealthSettings::default())
@@ -284,30 +284,33 @@ fn switching_writing_on_backfills_thirty_days() {
     .unwrap();
     let st = r.store.load::<HealthSyncState>();
     assert_eq!(st.after_seq, 0);
-    assert!(st.backfill_from_ms > now_ms() - 31 * DAY_MS);
+    assert!(st.catch_up && st.history_v == HISTORY_V, "{st:?}");
     assert_eq!(
         r.parts.health.snapshot().requests.last().unwrap().write,
         vec!["nutrition"]
     );
     r.backend.with(|s| {
         s.changes.push_back(pb::ListChangesResponse {
-            meals: vec![up(meal(1, 3, 40 * 24, 500.0)), up(meal(2, 4, 24, 600.0))],
-            next_seq: 4,
+            meals: vec![
+                up(meal(1, 3, 240 * 24, 500.0)),
+                up(meal(2, 4, 24, 600.0)),
+                up(meal(3, 5, 40 * 24, 700.0)),
+            ],
+            next_seq: 5,
             ..Default::default()
         })
     });
     let rep = r.run();
-    assert_eq!(
-        rep.meals_written, 1,
-        "the 40-day-old meal is outside the backfill"
-    );
+    assert_eq!(rep.meals_written, 3, "meals of any age: {rep:?}");
+    assert_eq!((rep.catching_up, rep.catch_up_written), (false, 3));
+    let health = r.parts.health.snapshot();
+    assert_eq!(health.meals.len(), 3);
+    let old = &health.meals["hvatit:meal:1"];
     assert!(
-        r.parts
-            .health
-            .snapshot()
-            .meals
-            .contains_key("hvatit:meal:2")
+        old.at_ms < now_ms() - 239 * DAY_MS,
+        "written at its own time"
     );
+    assert!(!r.store.load::<HealthSyncState>().catch_up);
 }
 
 #[test]
@@ -496,9 +499,6 @@ fn cache_me(store: &Store, user_id: i64) {
 fn a_telegram_link_restarts_the_feed_for_the_new_diary() {
     let r = rig("ios");
     cache_me(&r.store, -5);
-    r.store
-        .update::<HealthSyncState, _>(|s| s.backfill_from_ms = now_ms() - 90 * DAY_MS)
-        .unwrap();
     r.backend.with(|s| {
         s.changes.push_back(pb::ListChangesResponse {
             meals: vec![up(meal(1, 900, 2, 640.0))],
@@ -515,7 +515,10 @@ fn a_telegram_link_restarts_the_feed_for_the_new_diary() {
     cache_me(&r.store, 4242);
     r.backend.with(|s| {
         s.changes.push_back(pb::ListChangesResponse {
-            meals: vec![up(meal(50, 12, 24 * 20, 500.0)), up(meal(1, 950, 2, 640.0))],
+            meals: vec![
+                up(meal(50, 12, 24 * 200, 500.0)),
+                up(meal(1, 950, 2, 640.0)),
+            ],
             next_seq: 950,
             ..Default::default()
         })
@@ -528,8 +531,8 @@ fn a_telegram_link_restarts_the_feed_for_the_new_diary() {
     assert_eq!((rep.meals_written, rep.after_seq), (2, 950));
     let st = r.store.load::<HealthSyncState>();
     assert_eq!(st.feed_user_id, 4242);
-    // Writing has been on for 90 days: that bound stays (the Telegram diary of that time goes to Health too).
-    assert!(st.backfill_from_ms < now_ms() - 80 * DAY_MS);
+    // The Telegram diary of months ago goes to Health too.
+    assert!(!st.catch_up);
     // Meal 1 was rewritten under the same sync id (an upsert by version), next to the Telegram meal.
     let health = r.parts.health.snapshot();
     assert_eq!(
@@ -548,14 +551,152 @@ fn a_telegram_link_restarts_the_feed_for_the_new_diary() {
 }
 
 #[test]
-fn relink_backfill_keeps_the_older_bound() {
-    let now = 1_000 * DAY_MS;
-    assert_eq!(relink_backfill_from(0, now), now - BACKFILL_MS);
+fn a_phone_that_wrote_only_thirty_days_catches_up_once() {
+    // A build before history v1: writing on for a while, the cursor past every change, only the recent meal written.
+    let r = rig("ios");
+    cache_me(&r.store, 4242);
+    r.store
+        .update::<HealthSyncState, _>(|s| {
+            s.after_seq = 802;
+            s.feed_user_id = 4242;
+            s.written.insert(
+                "hvatit:meal:2".into(),
+                Written {
+                    version: 800,
+                    at_ms: now_ms() - DAY_MS,
+                },
+            );
+        })
+        .unwrap();
+    r.parts.health.with(|h| {
+        let m = health_meal(&meal(2, 800, 24, 600.0)).unwrap();
+        h.meals.insert(m.sync_id.clone(), m);
+    });
+    r.backend.with(|s| {
+        s.changes.push_back(pb::ListChangesResponse {
+            meals: vec![up(meal(1, 47, 200 * 24, 500.0))],
+            water: vec![pb::WaterChange {
+                seq: 48,
+                water_id: 7,
+                deleted: false,
+                entry: Some(pb::WaterEntry {
+                    drunk_at: Some(to_proto(now_ms() - 100 * DAY_MS)),
+                    ..water(7, 48, 300, pb::DataSource::Manual)
+                }),
+            }],
+            next_seq: 400,
+            has_more: true,
+        });
+        s.changes.push_back(pb::ListChangesResponse {
+            meals: vec![up(meal(2, 800, 24, 600.0))],
+            next_seq: 802,
+            has_more: false,
+            ..Default::default()
+        });
+    });
+    let calls = r.parts.health.snapshot().write_calls;
+    let rep = r.run();
+    assert_eq!(rep.errors, Vec::<String>::new());
+    let asked: Vec<i64> = r
+        .backend
+        .with(|s| s.change_requests.iter().map(|q| q.after_seq).collect());
+    assert_eq!(asked, vec![0, 400], "the feed once more from the start");
     assert_eq!(
-        relink_backfill_from(now - 90 * DAY_MS, now),
-        now - 90 * DAY_MS
+        (rep.meals_written, rep.water_written, rep.after_seq),
+        (1, 1, 802),
+        "the old meal and water; the recent meal is already there in this version"
     );
-    assert_eq!(relink_backfill_from(now - DAY_MS, now), now - BACKFILL_MS);
+    assert_eq!((rep.catching_up, rep.catch_up_written), (false, 2));
+    let health = r.parts.health.snapshot();
+    assert_eq!(
+        health.meals.len(),
+        2,
+        "no duplicate: one record per sync id"
+    );
+    assert!(health.water.contains_key("hvatit:water:7"));
+    assert_eq!(health.write_calls, calls + 2);
+    let st = r.store.load::<HealthSyncState>();
+    assert_eq!((st.history_v, st.catch_up), (HISTORY_V, false));
+    // Once: the next run goes on from the cursor.
+    let rep = r.run();
+    assert_eq!((rep.meals_written, rep.after_seq), (0, 802));
+    assert_eq!(
+        r.backend
+            .with(|s| s.change_requests.last().unwrap().after_seq),
+        802
+    );
+}
+
+#[test]
+fn a_state_that_never_wrote_only_takes_the_history_version() {
+    let r = rig("ios");
+    r.store
+        .update::<Settings, _>(|s| {
+            s.health = HealthSettings {
+                read_weight: true,
+                ..Default::default()
+            }
+        })
+        .unwrap();
+    r.store
+        .update::<HealthSyncState, _>(|s| s.after_seq = 30)
+        .unwrap();
+    r.run();
+    let st = r.store.load::<HealthSyncState>();
+    assert_eq!(
+        (st.history_v, st.after_seq, st.catch_up),
+        (HISTORY_V, 30, false)
+    );
+}
+
+#[test]
+fn a_long_history_goes_over_several_runs_and_resumes() {
+    let r = rig("android");
+    // 30 pages of 4 meals a year back: more than one run reads (MAX_PAGES).
+    let pages: Vec<pb::ListChangesResponse> = (0..30i64)
+        .map(|p| pb::ListChangesResponse {
+            meals: (0..4)
+                .map(|k| {
+                    let id = p * 4 + k + 1;
+                    up(meal(id, id, (365 - id) * 24, 400.0))
+                })
+                .collect(),
+            next_seq: (p + 1) * 4,
+            has_more: p < 29,
+            ..Default::default()
+        })
+        .collect();
+    r.backend.with(|s| s.changes.extend(pages.iter().cloned()));
+    r.store
+        .update::<Settings, _>(|s| s.health = HealthSettings::default())
+        .unwrap();
+    block_on({
+        let s = r.sync.clone();
+        async move { s.apply_settings(HealthSettings::all()).await }
+    })
+    .unwrap();
+    let rep = r.run();
+    assert_eq!(rep.meals_written, (MAX_PAGES * 4) as u32);
+    assert!(rep.catching_up && rep.stopped.is_none(), "{rep:?}");
+    assert_eq!(rep.catch_up_written, (MAX_PAGES * 4) as u32);
+    // Health Connect refuses a write (its rate limit): the run ends, the cursor stays at the last whole page.
+    let before = rep.after_seq;
+    r.parts
+        .health
+        .with(|h| h.fail_next_write = Some(ErrorCode::Internal));
+    let rep = r.run();
+    assert!(rep.stopped.is_some() && rep.catching_up, "{rep:?}");
+    assert_eq!(rep.after_seq, before);
+    // (The fake serves pages in order, not by cursor: that page again.)
+    r.backend
+        .with(|s| s.changes.push_front(pages[MAX_PAGES].clone()));
+    // The next run goes on from there: the rest of the diary, nothing twice.
+    let rep = r.run();
+    assert!(!rep.catching_up, "{rep:?}");
+    assert_eq!(rep.catch_up_written, 120);
+    assert_eq!(rep.after_seq, 120);
+    let health = r.parts.health.snapshot();
+    assert_eq!(health.meals.len(), 120);
 }
 
 #[test]
@@ -648,4 +789,67 @@ fn meal_ids_are_read_from_both_forms() {
         SyncIds::for_server("https://a.example/", "https://A.example"),
         SyncIds::classic()
     );
+}
+
+#[test]
+fn a_catch_up_deletes_what_was_deleted_and_ends_when_writing_goes_off() {
+    let r = rig("ios");
+    // Written before; deleted since (its tombstone is in the feed that the catch-up reads from the start).
+    r.parts.health.with(|h| {
+        let m = health_meal(&meal(3, 30, 24 * 150, 400.0)).unwrap();
+        h.meals.insert(m.sync_id.clone(), m);
+    });
+    r.store
+        .update::<HealthSyncState, _>(|s| {
+            s.after_seq = 60;
+            s.written.insert(
+                "hvatit:meal:3".into(),
+                Written {
+                    version: 30,
+                    at_ms: now_ms() - 150 * DAY_MS,
+                },
+            );
+        })
+        .unwrap();
+    r.backend.with(|s| {
+        s.changes.push_back(pb::ListChangesResponse {
+            meals: vec![
+                up(meal(1, 20, 24 * 170, 500.0)),
+                pb::MealChange {
+                    seq: 31,
+                    meal_id: 3,
+                    deleted: true,
+                    meal: None,
+                },
+            ],
+            next_seq: 31,
+            has_more: false,
+            ..Default::default()
+        })
+    });
+    let rep = r.run();
+    assert_eq!((rep.meals_written, rep.meals_deleted), (1, 1), "{rep:?}");
+    let health = r.parts.health.snapshot();
+    assert!(
+        health.meals.contains_key("hvatit:meal:1") && !health.meals.contains_key("hvatit:meal:3")
+    );
+    assert!(
+        !r.store
+            .load::<HealthSyncState>()
+            .written
+            .contains_key("hvatit:meal:3")
+    );
+
+    // A catch-up left unfinished, then writing switched off (reading stays on): no more runs are asked for.
+    r.store
+        .update::<HealthSyncState, _>(|s| s.catch_up = true)
+        .unwrap();
+    r.store
+        .update::<Settings, _>(|s| {
+            s.health.write_meals = false;
+            s.health.write_water = false;
+        })
+        .unwrap();
+    let rep = r.run();
+    assert!(!rep.catching_up, "{rep:?}");
 }

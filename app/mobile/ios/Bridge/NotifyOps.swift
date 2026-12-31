@@ -25,11 +25,17 @@ enum NotifyOps {
     /// AppDelegate, before didFinishLaunching returns: otherwise the tap that launched the app is lost.
     static func install() {
         center.delegate = NotificationDelegate.shared
+        registerCategories()
+    }
+
+    /// The categories and the «Записать все» action, in the language of L10n (the stored choice: they are
+    /// registered before Rust runs, and again when `app.set_language` changes it).
+    static func registerCategories() {
         // Handled without opening the app (Rust confirms the drafts the notification named), behind the passcode:
         // it writes to the diary.
         let confirm = UNNotificationAction(
             identifier: "confirm_all",
-            title: "Подтвердить все",
+            title: L10n.tr("Записать все", "Log all"),
             options: [.authenticationRequired],
             icon: UNNotificationActionIcon(systemImageName: "checkmark.circle")
         )
@@ -75,7 +81,7 @@ enum NotifyOps {
 
     static func item(_ args: Args) throws -> Item {
         let id = try args.string("id")
-        guard !id.isEmpty else { throw BridgeError.invalidArgs("Пустой id уведомления") }
+        guard !id.isEmpty else { throw BridgeError.invalidArgs(L10n.tr("Пустой id уведомления", "Empty notification id")) }
         let content = UNMutableNotificationContent()
         content.title = try args.string("title")
         content.body = args.optionalString("body") ?? ""
@@ -186,8 +192,8 @@ enum NotifyOps {
     static func requireAllowed() async throws {
         switch await center.notificationSettings().authorizationStatus {
         case .authorized, .provisional, .ephemeral: return
-        case .notDetermined: throw BridgeError.denied("Уведомления ещё не разрешены")
-        default: throw BridgeError.denied("Уведомления выключены: их можно включить в настройках")
+        case .notDetermined: throw BridgeError.denied(L10n.tr("Уведомления ещё не разрешены", "Notifications aren't allowed yet"))
+        default: throw BridgeError.denied(L10n.tr("Уведомления выключены: их можно включить в настройках", "Notifications are off: you can turn them on in Settings"))
         }
     }
 
@@ -196,7 +202,7 @@ enum NotifyOps {
         // 1 = notificationsNotAllowed; 2003 = the notification store refused the app as a source (seen with
         // provisional authorization in the iOS 27.3 simulator).
         if ns.domain == UNErrorDomain, ns.code == UNError.Code.notificationsNotAllowed.rawValue || ns.code == 2003 {
-            return BridgeError.denied("Уведомления не разрешены: их можно включить в настройках")
+            return BridgeError.denied(L10n.tr("Уведомления не разрешены: их можно включить в настройках", "Notifications aren't allowed: you can turn them on in Settings"))
         }
         return error
     }
@@ -205,7 +211,7 @@ enum NotifyOps {
 /// UNUserNotificationCenter's delegate: banners while the app is open, taps and actions to Rust. The completion
 /// handler variants, each completion on the main queue: after an action that woke the app in the background,
 /// UIKit's part of the completion updates the app's snapshot and asserts the main thread (the async variants
-/// complete on whatever executor the method ended on, and that crashed the app after «Подтвердить все»).
+/// complete on whatever executor the method ended on, and that crashed the app after «Записать все»).
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationDelegate()
     /// Of the ~30 s iOS gives an action in the background.
@@ -233,7 +239,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         }
         Log.app.notice("notification \(request.identifier, privacy: .public): \(action, privacy: .public)")
         let payload = (info["payload"] as? String) ?? ""
-        // «Подтвердить все» is handled in exactly one place. With a scene in front, by the app's UI: the event
+        // «Записать все» is handled in exactly one place. With a scene in front, by the app's UI: the event
         // below (hz-core `Core::handle_event`). Without one (the lock screen launched or woke the app in the
         // background), by Rust right here, and then no event follows: the UI's first subscription receives the
         // events that waited for it and would confirm the same drafts a second time. iOS keeps the process alive

@@ -4,12 +4,16 @@
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, px,
+    Subscription, Window, div, px,
 };
 
 use crate::{
-    components::{Btn, BtnKind, BtnSize, col, controls::toggle, row, text},
-    design::{BODY, CAPTION, LABEL, NUM_HERO, look},
+    components::{
+        Btn, BtnKind, BtnSize, col,
+        controls::{Amount, amount_row, toggle},
+        row, text,
+    },
+    design::{BODY, CAPTION, look},
     fmt,
     icons::Ic,
     screens::bank::stepper::{Repeat, Stepping, round_button, spin_value, stop_on_blur},
@@ -61,7 +65,7 @@ impl Render for WeightSheet {
         let save = {
             let (charts, nav) = (self.env.stores.charts.clone(), self.env.nav.clone());
             Btn::new("weight-save", BtnKind::Primary, BtnSize::L)
-                .label("Записать")
+                .label(t!("Записать", "Log"))
                 .block()
                 .mark("weight-save")
                 .on_click(move |_, _, cx| {
@@ -72,7 +76,7 @@ impl Render for WeightSheet {
         let profile = toggle(
             &l,
             "weight-profile",
-            "Обновить вес в профиле",
+            t!("Обновить вес в профиле", "Update weight in profile"),
             update,
             false,
             move |_, _, cx| {
@@ -85,33 +89,22 @@ impl Render for WeightSheet {
         col()
             .gap(px(14.))
             .child(
-                row()
-                    .justify_center()
-                    .gap(px(16.))
-                    .pt(px(4.))
-                    .child(round_button(
-                        &l,
-                        "weight-minus",
-                        Ic::Minus,
-                        "Меньше",
-                        -1.,
-                        cx,
-                    ))
-                    .child(spin_value(
-                        col()
+                amount_row(
+                    round_button(&l, "weight-minus", Ic::Minus, t!("Меньше", "Less"), -1., cx),
+                    spin_value(
+                        div()
                             .id("weight-value")
-                            .w(px(140.))
-                            .items_center()
-                            .child(text(&l, NUM_HERO, p.ink, fmt::decimal(kg, 1)))
-                            .child(text(&l, LABEL, p.ink2, "кг")),
+                            .child(Amount::new(fmt::decimal(kg, 1)).unit(fmt::units::kg())),
                         fmt::kg(kg),
                         kg,
                         RANGE.0,
                         RANGE.1,
                         0.1,
                         cx,
-                    ))
-                    .child(round_button(&l, "weight-plus", Ic::Plus, "Больше", 1., cx)),
+                    ),
+                    round_button(&l, "weight-plus", Ic::Plus, t!("Больше", "More"), 1., cx),
+                )
+                .pt(px(4.)),
             )
             .child(
                 row()
@@ -121,12 +114,20 @@ impl Render for WeightSheet {
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(text(&l, BODY, p.ink, "Обновить вес в профиле"))
+                            .child(text(
+                                &l,
+                                BODY,
+                                p.ink,
+                                t!("Обновить вес в профиле", "Update weight in profile"),
+                            ))
                             .child(text(
                                 &l,
                                 CAPTION,
                                 p.ink3,
-                                "Норма пересчитается от нового веса.",
+                                t!(
+                                    "Норма пересчитается от нового веса.",
+                                    "Your target will be recalculated from the new weight."
+                                ),
                             )),
                     )
                     .child(

@@ -58,7 +58,7 @@ func requeue(d *postgres.Draft) {
 	d.Status = postgres.DraftQueued
 	d.Attempts = 0
 	d.Error = ""
-	d.StatusLine = lineQueued
+	d.StatusLine = lineQueued.RU
 	d.Worker = ""
 	d.ClaimedAt = time.Time{}
 }
@@ -93,11 +93,15 @@ func (s *Service) AmendDraft(ctx context.Context, userID, draftID int64, version
 }
 
 // AnswerQuestion answers the draft's question with one of its options
-// (option >= 0) or with free text, and re-runs the AI.
-func (s *Service) AnswerQuestion(ctx context.Context, userID, draftID int64, version, option int, text string) (View, error) {
+// (option >= 0) or with free text, and re-runs the AI. An option that
+// carries its correction (ADR-0004) on a ready proposal is applied at once
+// instead, without the AI (ai = false). gate runs before the AI is asked.
+func (s *Service) AnswerQuestion(ctx context.Context, userID, draftID int64, version, option int, text string, gate AIGate) (v View, ai bool, err error) {
 	text = clipRunes(strings.TrimSpace(text), maxTextRunes)
 	now := s.now()
+	lang := s.langOf(ctx, userID)
 	d, err := s.mutate(ctx, userID, draftID, func(_ *postgres.DraftTx, d *postgres.Draft) error {
+		ai = false
 		if d.Version != version {
 			return fail(KindStale, msgStale)
 		}
@@ -111,10 +115,19 @@ func (s *Service) AnswerQuestion(ctx context.Context, userID, draftID int64, ver
 		answer := text
 		if option >= 0 && option < len(q.Options) {
 			answer = q.Options[option]
+			if p, ok := storedPatch(d, "q", option); ok && instantFits(d, p) {
+				return s.applyInstant(d, p, "q", option, "", now, lang)
+			}
 		}
 		if answer == "" {
 			return fail(KindInvalid, msgAnswerEmpty)
 		}
+		if gate != nil {
+			if err := gate(); err != nil {
+				return err
+			}
+		}
+		ai = true
 		d.Inputs = append(d.Inputs, postgres.DraftInput{Kind: inputAnswer, Text: fmt.Sprintf("Ответ на вопрос «%s»: %s", q.Text, answer), At: now})
 		d.Thread = append(d.Thread, postgres.DraftTurn{Role: "user", Text: answer, At: now})
 		d.Question = nil
@@ -122,16 +135,24 @@ func (s *Service) AnswerQuestion(ctx context.Context, userID, draftID int64, ver
 		return nil
 	})
 	if err != nil {
-		return View{}, err
+		return View{}, false, err
 	}
-	s.kick()
-	return s.view(ctx, d)
+	if ai {
+		s.kick()
+	}
+	v, err = s.view(ctx, d)
+	return v, ai, err
 }
 
-// ApplyRefinement applies one of the draft's one-tap clarifications.
-func (s *Service) ApplyRefinement(ctx context.Context, userID, draftID int64, version, index int) (View, error) {
+// ApplyRefinement applies one of the draft's one-tap clarifications: at
+// once, without the AI, when the chip carries its correction (ADR-0004) and
+// it still fits the proposal (ai = false); otherwise the AI re-runs with the
+// chip's words, gate first.
+func (s *Service) ApplyRefinement(ctx context.Context, userID, draftID int64, version, index int, gate AIGate) (v View, ai bool, err error) {
 	now := s.now()
+	lang := s.langOf(ctx, userID)
 	d, err := s.mutate(ctx, userID, draftID, func(_ *postgres.DraftTx, d *postgres.Draft) error {
+		ai = false
 		if d.Version != version {
 			return fail(KindStale, msgStale)
 		}
@@ -141,6 +162,15 @@ func (s *Service) ApplyRefinement(ctx context.Context, userID, draftID int64, ve
 		if index < 0 || index >= len(d.Refinements) {
 			return fail(KindInvalid, msgNoRefinement)
 		}
+		if p, ok := storedPatch(d, "r", index); ok && instantFits(d, p) {
+			return s.applyInstant(d, p, "r", index, "", now, lang)
+		}
+		if gate != nil {
+			if err := gate(); err != nil {
+				return err
+			}
+		}
+		ai = true
 		r := d.Refinements[index]
 		d.Inputs = append(d.Inputs, postgres.DraftInput{Kind: inputRefine, Text: r, At: now})
 		d.Thread = append(d.Thread, postgres.DraftTurn{Role: "user", Text: r, At: now})
@@ -148,10 +178,13 @@ func (s *Service) ApplyRefinement(ctx context.Context, userID, draftID int64, ve
 		return nil
 	})
 	if err != nil {
-		return View{}, err
+		return View{}, false, err
 	}
-	s.kick()
-	return s.view(ctx, d)
+	if ai {
+		s.kick()
+	}
+	v, err = s.view(ctx, d)
+	return v, ai, err
 }
 
 // AddPhotos joins late photos of the same meal to a draft. Keys it already
@@ -264,7 +297,7 @@ func (s *Service) RetryDraft(ctx context.Context, userID, draftID int64) (View, 
 		}
 		if len(pendingInputs(d.Inputs)) == 0 {
 			for i := len(d.Inputs) - 1; i >= 0; i-- {
-				if d.Inputs[i].Kind != inputReject {
+				if rerunnable(d.Inputs[i].Kind) {
 					d.Inputs[i].Done = false
 					break
 				}
@@ -283,7 +316,10 @@ func (s *Service) RetryDraft(ctx context.Context, userID, draftID int64) (View, 
 // Confirmed is a draft saved into the diary.
 type Confirmed struct {
 	Draft View
-	Meals []domain.MealEntry // in the order saved (split days: day 1 first)
+	Meals []domain.MealEntry // in the order saved (split days: day 1 first); none for a water-only draft
+	// Water are the water entries confirming wrote (Draft.WaterIDs): a water-only draft's, or a meal's water
+	// from a container (ADR-0005).
+	Water []postgres.WaterEntry
 }
 
 // ConfirmDraft saves the proposal. version must be the draft's current one:
@@ -322,7 +358,7 @@ func (s *Service) confirm(ctx context.Context, userID, draftID int64, version in
 		if entry.EatenAt.IsZero() {
 			entry.EatenAt = defaultEatenAt(*d)
 		}
-		ids, err := s.save(tx, d, entry, note)
+		ids, waterIDs, err := s.save(tx, d, entry, note)
 		if errors.Is(err, postgres.ErrMealChanged) {
 			redoEdit(d)
 			mealChanged = true
@@ -333,6 +369,7 @@ func (s *Service) confirm(ctx context.Context, userID, draftID int64, version in
 		}
 		d.Status = postgres.DraftConfirmed
 		d.MealIDs = ids
+		d.WaterIDs = waterIDs
 		d.StatusLine = ""
 		return nil
 	})
@@ -353,6 +390,9 @@ func (s *Service) confirm(ctx context.Context, userID, draftID int64, version in
 			out.Meals = append(out.Meals, m)
 		}
 	}
+	if out.Water, err = s.store.WaterByIDs(ctx, userID, d.WaterIDs); err != nil {
+		return Confirmed{}, err
+	}
 	if out.Draft, err = s.view(ctx, d); err != nil {
 		return Confirmed{}, err
 	}
@@ -366,29 +406,30 @@ func (s *Service) confirm(ctx context.Context, userID, draftID int64, version in
 // proposal every input's words go along, composeCaption).
 func redoEdit(d *postgres.Draft) {
 	d.Entry, d.Question, d.Refinements, d.SplitDays, d.Confident, d.AgentText = nil, nil, nil, 0, false, ""
+	d.RefinementPatches = nil
 	requeue(d)
-	d.StatusLine = lineMealChanged
+	d.StatusLine = lineMealChanged.RU
 }
 
 // save writes the confirmed proposal inside the draft's transaction: the
 // update of the edited meal, or the new meal(s) with their water and the
 // correction thread. An edit is saved only over the version of the meal it
 // was prepared from (postgres.ErrMealChanged otherwise).
-func (s *Service) save(tx *postgres.DraftTx, d *postgres.Draft, entry domain.MealEntry, note string) ([]int64, error) {
+func (s *Service) save(tx *postgres.DraftTx, d *postgres.Draft, entry domain.MealEntry, note string) (mealIDs, waterIDs []int64, err error) {
 	if d.EditMealID > 0 || d.Origin == OriginEdit {
 		if d.EditMealID == 0 {
-			return nil, fail(KindState, msgMealGone)
+			return nil, nil, fail(KindState, msgMealGone)
 		}
 		entry.ID = d.EditMealID
 		if err := tx.UpdateMeal(entry); err != nil {
 			if errors.Is(err, postgres.ErrMealNotFound) {
-				return nil, fail(KindState, msgMealGone)
+				return nil, nil, fail(KindState, msgMealGone)
 			}
-			return nil, err
+			return nil, nil, err
 		}
 		for _, t := range d.Thread {
 			if err := tx.AppendThreadTurn(entry.ID, t.Role, t.Text, nil); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		editNote := threadEditConfirm
@@ -396,9 +437,25 @@ func (s *Service) save(tx *postgres.DraftTx, d *postgres.Draft, entry domain.Mea
 			editNote = note
 		}
 		if err := tx.AppendThreadTurn(entry.ID, "user", editNote, nil); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return []int64{entry.ID}, nil
+		return []int64{entry.ID}, nil, nil
+	}
+
+	var from postgres.WaterFrom
+	if w := entry.Water; w != nil {
+		from = postgres.WaterFrom{ContainerID: w.ContainerID, Fraction: w.Fraction}
+		if w.WaterOnly {
+			// Water and nothing else (ADR-0005 §4.3): one water entry, no meal and no thread (the draft keeps its own).
+			if entry.WaterML < domain.MinPourML {
+				return nil, nil, fail(KindState, msgNothingToSave)
+			}
+			id, err := tx.AddWaterFrom(d.UserID, entry.WaterML, entry.EatenAt, 0, from)
+			if err != nil {
+				return nil, nil, err
+			}
+			return []int64{}, []int64{id}, nil
+		}
 	}
 
 	parts := []domain.MealEntry{entry}
@@ -413,24 +470,32 @@ func (s *Service) save(tx *postgres.DraftTx, d *postgres.Draft, entry domain.Mea
 		p.ID = 0
 		id, err := tx.InsertMeal(p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ids = append(ids, id)
 		if p.WaterML > 0 {
-			if _, err := tx.AddWaterAt(d.UserID, p.WaterML, p.EatenAt, id); err != nil {
-				return nil, err
+			part := from
+			if part.Fraction > 0 && len(parts) > 1 {
+				part.Fraction /= float64(len(parts)) // a meal over several days: the share of the container too
+			}
+			wid, err := tx.AddWaterFrom(d.UserID, p.WaterML, p.EatenAt, id, part)
+			if err != nil {
+				return nil, nil, err
+			}
+			if from.ContainerID > 0 {
+				waterIDs = append(waterIDs, wid)
 			}
 		}
 	}
 	for _, t := range d.Thread {
 		if err := tx.AppendThreadTurn(ids[0], t.Role, t.Text, nil); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err := tx.AppendThreadTurn(ids[0], "user", note, nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return ids, nil
+	return ids, waterIDs, nil
 }
 
 // DraftRef names a draft and the version the person saw.
@@ -441,9 +506,10 @@ type DraftRef struct {
 
 // ConfirmResult is the outcome of one draft of ConfirmDrafts.
 type ConfirmResult struct {
-	DraftID int64
-	MealIDs []int64
-	Err     error // nil = saved
+	DraftID  int64
+	MealIDs  []int64
+	WaterIDs []int64
+	Err      error // nil = saved
 }
 
 // ConfirmDrafts confirms each draft independently («Подтвердить все»): one
@@ -468,7 +534,7 @@ func (s *Service) ConfirmDrafts(ctx context.Context, userID int64, refs []DraftR
 			}
 			res.Err = err
 		} else {
-			res.MealIDs = c.Draft.MealIDs
+			res.MealIDs, res.WaterIDs = c.Draft.MealIDs, c.Draft.WaterIDs
 		}
 		out = append(out, res)
 	}
@@ -522,6 +588,12 @@ func defaultEatenAt(d postgres.Draft) time.Time {
 		return d.CapturedFrom
 	}
 	return d.CreatedAt
+}
+
+// rerunnable is an input kind a run can be made of again (not a rejection,
+// not an instant edit the AI only reads as history).
+func rerunnable(kind string) bool {
+	return kind != inputReject && kind != inputPatch
 }
 
 // pendingInputs are the indexes of the inputs no successful run has covered.

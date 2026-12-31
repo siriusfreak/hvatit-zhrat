@@ -22,6 +22,254 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type FoodSource int32
+
+const (
+	FoodSource_FOOD_SOURCE_UNSPECIFIED   FoodSource = 0
+	FoodSource_FOOD_SOURCE_HISTORY       FoodSource = 1 // an item of the person's saved meals
+	FoodSource_FOOD_SOURCE_PURCHASE      FoodSource = 2 // a receipt line with per-100 g figures
+	FoodSource_FOOD_SOURCE_OPENFOODFACTS FoodSource = 3
+)
+
+// Enum value maps for FoodSource.
+var (
+	FoodSource_name = map[int32]string{
+		0: "FOOD_SOURCE_UNSPECIFIED",
+		1: "FOOD_SOURCE_HISTORY",
+		2: "FOOD_SOURCE_PURCHASE",
+		3: "FOOD_SOURCE_OPENFOODFACTS",
+	}
+	FoodSource_value = map[string]int32{
+		"FOOD_SOURCE_UNSPECIFIED":   0,
+		"FOOD_SOURCE_HISTORY":       1,
+		"FOOD_SOURCE_PURCHASE":      2,
+		"FOOD_SOURCE_OPENFOODFACTS": 3,
+	}
+)
+
+func (x FoodSource) Enum() *FoodSource {
+	p := new(FoodSource)
+	*p = x
+	return p
+}
+
+func (x FoodSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FoodSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_hvatit_v1_diary_proto_enumTypes[0].Descriptor()
+}
+
+func (FoodSource) Type() protoreflect.EnumType {
+	return &file_hvatit_v1_diary_proto_enumTypes[0]
+}
+
+func (x FoodSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FoodSource.Descriptor instead.
+func (FoodSource) EnumDescriptor() ([]byte, []int) {
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{0}
+}
+
+type SearchFoodsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"` // default 20, max 50
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchFoodsRequest) Reset() {
+	*x = SearchFoodsRequest{}
+	mi := &file_hvatit_v1_diary_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchFoodsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchFoodsRequest) ProtoMessage() {}
+
+func (x *SearchFoodsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_diary_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchFoodsRequest.ProtoReflect.Descriptor instead.
+func (*SearchFoodsRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *SearchFoodsRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SearchFoodsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type FoodSuggestion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // as it goes into MealItem.name
+	Brand         string                 `protobuf:"bytes,2,opt,name=brand,proto3" json:"brand,omitempty"`
+	Per_100G      *Macros                `protobuf:"bytes,3,opt,name=per_100g,json=per100g,proto3" json:"per_100g,omitempty"`
+	Grams         float64                `protobuf:"fixed64,4,opt,name=grams,proto3" json:"grams,omitempty"` // a typical portion: the person's last one (history), the pack (purchase), else 100
+	Source        FoodSource             `protobuf:"varint,5,opt,name=source,proto3,enum=hvatit.v1.FoodSource" json:"source,omitempty"`
+	Uses          int32                  `protobuf:"varint,6,opt,name=uses,proto3" json:"uses,omitempty"`                        // history: how many saved meals had it
+	LastUsed      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_used,json=lastUsed,proto3" json:"last_used,omitempty"` // history: last time; purchase: when bought
+	Detail        string                 `protobuf:"bytes,8,opt,name=detail,proto3" json:"detail,omitempty"`                     // a short second line in the person's language: «REWE, 22 дек», «5 раз · последний 150 г»
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FoodSuggestion) Reset() {
+	*x = FoodSuggestion{}
+	mi := &file_hvatit_v1_diary_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FoodSuggestion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FoodSuggestion) ProtoMessage() {}
+
+func (x *FoodSuggestion) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_diary_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FoodSuggestion.ProtoReflect.Descriptor instead.
+func (*FoodSuggestion) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *FoodSuggestion) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FoodSuggestion) GetBrand() string {
+	if x != nil {
+		return x.Brand
+	}
+	return ""
+}
+
+func (x *FoodSuggestion) GetPer_100G() *Macros {
+	if x != nil {
+		return x.Per_100G
+	}
+	return nil
+}
+
+func (x *FoodSuggestion) GetGrams() float64 {
+	if x != nil {
+		return x.Grams
+	}
+	return 0
+}
+
+func (x *FoodSuggestion) GetSource() FoodSource {
+	if x != nil {
+		return x.Source
+	}
+	return FoodSource_FOOD_SOURCE_UNSPECIFIED
+}
+
+func (x *FoodSuggestion) GetUses() int32 {
+	if x != nil {
+		return x.Uses
+	}
+	return 0
+}
+
+func (x *FoodSuggestion) GetLastUsed() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsed
+	}
+	return nil
+}
+
+func (x *FoodSuggestion) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+type SearchFoodsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Foods         []*FoodSuggestion      `protobuf:"bytes,1,rep,name=foods,proto3" json:"foods,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchFoodsResponse) Reset() {
+	*x = SearchFoodsResponse{}
+	mi := &file_hvatit_v1_diary_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchFoodsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchFoodsResponse) ProtoMessage() {}
+
+func (x *SearchFoodsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_diary_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchFoodsResponse.ProtoReflect.Descriptor instead.
+func (*SearchFoodsResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SearchFoodsResponse) GetFoods() []*FoodSuggestion {
+	if x != nil {
+		return x.Foods
+	}
+	return nil
+}
+
 type DayTargets struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	BaseKcal       int32                  `protobuf:"varint,1,opt,name=base_kcal,json=baseKcal,proto3" json:"base_kcal,omitempty"`                   // users.daily_kcal
@@ -38,7 +286,7 @@ type DayTargets struct {
 
 func (x *DayTargets) Reset() {
 	*x = DayTargets{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[0]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -50,7 +298,7 @@ func (x *DayTargets) String() string {
 func (*DayTargets) ProtoMessage() {}
 
 func (x *DayTargets) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[0]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -63,7 +311,7 @@ func (x *DayTargets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DayTargets.ProtoReflect.Descriptor instead.
 func (*DayTargets) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{0}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *DayTargets) GetBaseKcal() int32 {
@@ -136,7 +384,7 @@ type DayLights struct {
 
 func (x *DayLights) Reset() {
 	*x = DayLights{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[1]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -148,7 +396,7 @@ func (x *DayLights) String() string {
 func (*DayLights) ProtoMessage() {}
 
 func (x *DayLights) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[1]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -161,7 +409,7 @@ func (x *DayLights) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DayLights.ProtoReflect.Descriptor instead.
 func (*DayLights) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{1}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DayLights) GetKcal() Light {
@@ -228,7 +476,7 @@ type Day struct {
 
 func (x *Day) Reset() {
 	*x = Day{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[2]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -240,7 +488,7 @@ func (x *Day) String() string {
 func (*Day) ProtoMessage() {}
 
 func (x *Day) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[2]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -253,7 +501,7 @@ func (x *Day) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Day.ProtoReflect.Descriptor instead.
 func (*Day) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{2}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Day) GetDate() *LocalDate {
@@ -363,7 +611,7 @@ type GetDayRequest struct {
 
 func (x *GetDayRequest) Reset() {
 	*x = GetDayRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[3]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -375,7 +623,7 @@ func (x *GetDayRequest) String() string {
 func (*GetDayRequest) ProtoMessage() {}
 
 func (x *GetDayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[3]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -388,7 +636,7 @@ func (x *GetDayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDayRequest.ProtoReflect.Descriptor instead.
 func (*GetDayRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{3}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetDayRequest) GetDate() *LocalDate {
@@ -409,7 +657,7 @@ type GetDayResponse struct {
 
 func (x *GetDayResponse) Reset() {
 	*x = GetDayResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[4]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -421,7 +669,7 @@ func (x *GetDayResponse) String() string {
 func (*GetDayResponse) ProtoMessage() {}
 
 func (x *GetDayResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[4]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -434,7 +682,7 @@ func (x *GetDayResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDayResponse.ProtoReflect.Descriptor instead.
 func (*GetDayResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{4}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetDayResponse) GetDay() *Day {
@@ -472,7 +720,7 @@ type DaySummary struct {
 
 func (x *DaySummary) Reset() {
 	*x = DaySummary{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[5]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -484,7 +732,7 @@ func (x *DaySummary) String() string {
 func (*DaySummary) ProtoMessage() {}
 
 func (x *DaySummary) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[5]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -497,7 +745,7 @@ func (x *DaySummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DaySummary.ProtoReflect.Descriptor instead.
 func (*DaySummary) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{5}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DaySummary) GetDate() *LocalDate {
@@ -552,7 +800,7 @@ type ListDaysRequest struct {
 
 func (x *ListDaysRequest) Reset() {
 	*x = ListDaysRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[6]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -564,7 +812,7 @@ func (x *ListDaysRequest) String() string {
 func (*ListDaysRequest) ProtoMessage() {}
 
 func (x *ListDaysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[6]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -577,7 +825,7 @@ func (x *ListDaysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDaysRequest.ProtoReflect.Descriptor instead.
 func (*ListDaysRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{6}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListDaysRequest) GetFrom() *LocalDate {
@@ -603,7 +851,7 @@ type ListDaysResponse struct {
 
 func (x *ListDaysResponse) Reset() {
 	*x = ListDaysResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[7]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -615,7 +863,7 @@ func (x *ListDaysResponse) String() string {
 func (*ListDaysResponse) ProtoMessage() {}
 
 func (x *ListDaysResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[7]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -628,7 +876,7 @@ func (x *ListDaysResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDaysResponse.ProtoReflect.Descriptor instead.
 func (*ListDaysResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{7}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListDaysResponse) GetDays() []*DaySummary {
@@ -647,7 +895,7 @@ type GetMealRequest struct {
 
 func (x *GetMealRequest) Reset() {
 	*x = GetMealRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[8]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -659,7 +907,7 @@ func (x *GetMealRequest) String() string {
 func (*GetMealRequest) ProtoMessage() {}
 
 func (x *GetMealRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[8]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -672,7 +920,7 @@ func (x *GetMealRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMealRequest.ProtoReflect.Descriptor instead.
 func (*GetMealRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{8}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetMealRequest) GetMealId() int64 {
@@ -691,7 +939,7 @@ type GetMealResponse struct {
 
 func (x *GetMealResponse) Reset() {
 	*x = GetMealResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[9]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -703,7 +951,7 @@ func (x *GetMealResponse) String() string {
 func (*GetMealResponse) ProtoMessage() {}
 
 func (x *GetMealResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[9]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -716,7 +964,7 @@ func (x *GetMealResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMealResponse.ProtoReflect.Descriptor instead.
 func (*GetMealResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{9}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetMealResponse) GetMeal() *Meal {
@@ -739,7 +987,7 @@ type UpdateMealRequest struct {
 
 func (x *UpdateMealRequest) Reset() {
 	*x = UpdateMealRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[10]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -751,7 +999,7 @@ func (x *UpdateMealRequest) String() string {
 func (*UpdateMealRequest) ProtoMessage() {}
 
 func (x *UpdateMealRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[10]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -764,7 +1012,7 @@ func (x *UpdateMealRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMealRequest.ProtoReflect.Descriptor instead.
 func (*UpdateMealRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{10}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpdateMealRequest) GetMealId() int64 {
@@ -811,7 +1059,7 @@ type UpdateMealResponse struct {
 
 func (x *UpdateMealResponse) Reset() {
 	*x = UpdateMealResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[11]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +1071,7 @@ func (x *UpdateMealResponse) String() string {
 func (*UpdateMealResponse) ProtoMessage() {}
 
 func (x *UpdateMealResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[11]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +1084,7 @@ func (x *UpdateMealResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMealResponse.ProtoReflect.Descriptor instead.
 func (*UpdateMealResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{11}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UpdateMealResponse) GetMeal() *Meal {
@@ -855,7 +1103,7 @@ type DeleteMealRequest struct {
 
 func (x *DeleteMealRequest) Reset() {
 	*x = DeleteMealRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[12]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -867,7 +1115,7 @@ func (x *DeleteMealRequest) String() string {
 func (*DeleteMealRequest) ProtoMessage() {}
 
 func (x *DeleteMealRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[12]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -880,7 +1128,7 @@ func (x *DeleteMealRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMealRequest.ProtoReflect.Descriptor instead.
 func (*DeleteMealRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{12}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *DeleteMealRequest) GetMealId() int64 {
@@ -899,7 +1147,7 @@ type DeleteMealResponse struct {
 
 func (x *DeleteMealResponse) Reset() {
 	*x = DeleteMealResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[13]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +1159,7 @@ func (x *DeleteMealResponse) String() string {
 func (*DeleteMealResponse) ProtoMessage() {}
 
 func (x *DeleteMealResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[13]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1172,7 @@ func (x *DeleteMealResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMealResponse.ProtoReflect.Descriptor instead.
 func (*DeleteMealResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{13}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *DeleteMealResponse) GetDeleted() *Meal {
@@ -942,7 +1190,7 @@ type UndoLastMealRequest struct {
 
 func (x *UndoLastMealRequest) Reset() {
 	*x = UndoLastMealRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[14]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -954,7 +1202,7 @@ func (x *UndoLastMealRequest) String() string {
 func (*UndoLastMealRequest) ProtoMessage() {}
 
 func (x *UndoLastMealRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[14]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -967,7 +1215,7 @@ func (x *UndoLastMealRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UndoLastMealRequest.ProtoReflect.Descriptor instead.
 func (*UndoLastMealRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{14}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{17}
 }
 
 type UndoLastMealResponse struct {
@@ -979,7 +1227,7 @@ type UndoLastMealResponse struct {
 
 func (x *UndoLastMealResponse) Reset() {
 	*x = UndoLastMealResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[15]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -991,7 +1239,7 @@ func (x *UndoLastMealResponse) String() string {
 func (*UndoLastMealResponse) ProtoMessage() {}
 
 func (x *UndoLastMealResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[15]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1004,7 +1252,7 @@ func (x *UndoLastMealResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UndoLastMealResponse.ProtoReflect.Descriptor instead.
 func (*UndoLastMealResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{15}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *UndoLastMealResponse) GetDeleted() *Meal {
@@ -1024,7 +1272,7 @@ type ListChangesRequest struct {
 
 func (x *ListChangesRequest) Reset() {
 	*x = ListChangesRequest{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[16]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1036,7 +1284,7 @@ func (x *ListChangesRequest) String() string {
 func (*ListChangesRequest) ProtoMessage() {}
 
 func (x *ListChangesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[16]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1049,7 +1297,7 @@ func (x *ListChangesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChangesRequest.ProtoReflect.Descriptor instead.
 func (*ListChangesRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{16}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListChangesRequest) GetAfterSeq() int64 {
@@ -1078,7 +1326,7 @@ type MealChange struct {
 
 func (x *MealChange) Reset() {
 	*x = MealChange{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[17]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1338,7 @@ func (x *MealChange) String() string {
 func (*MealChange) ProtoMessage() {}
 
 func (x *MealChange) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[17]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1351,7 @@ func (x *MealChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MealChange.ProtoReflect.Descriptor instead.
 func (*MealChange) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{17}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MealChange) GetSeq() int64 {
@@ -1146,7 +1394,7 @@ type WaterChange struct {
 
 func (x *WaterChange) Reset() {
 	*x = WaterChange{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[18]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1406,7 @@ func (x *WaterChange) String() string {
 func (*WaterChange) ProtoMessage() {}
 
 func (x *WaterChange) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[18]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1419,7 @@ func (x *WaterChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaterChange.ProtoReflect.Descriptor instead.
 func (*WaterChange) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{18}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *WaterChange) GetSeq() int64 {
@@ -1214,7 +1462,7 @@ type ListChangesResponse struct {
 
 func (x *ListChangesResponse) Reset() {
 	*x = ListChangesResponse{}
-	mi := &file_hvatit_v1_diary_proto_msgTypes[19]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +1474,7 @@ func (x *ListChangesResponse) String() string {
 func (*ListChangesResponse) ProtoMessage() {}
 
 func (x *ListChangesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_diary_proto_msgTypes[19]
+	mi := &file_hvatit_v1_diary_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +1487,7 @@ func (x *ListChangesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChangesResponse.ProtoReflect.Descriptor instead.
 func (*ListChangesResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{19}
+	return file_hvatit_v1_diary_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListChangesResponse) GetMeals() []*MealChange {
@@ -1274,7 +1522,21 @@ var File_hvatit_v1_diary_proto protoreflect.FileDescriptor
 
 const file_hvatit_v1_diary_proto_rawDesc = "" +
 	"\n" +
-	"\x15hvatit/v1/diary.proto\x12\thvatit.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18hvatit/v1/activity.proto\x1a\x16hvatit/v1/common.proto\"\xf8\x01\n" +
+	"\x15hvatit/v1/diary.proto\x12\thvatit.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18hvatit/v1/activity.proto\x1a\x16hvatit/v1/common.proto\"@\n" +
+	"\x12SearchFoodsRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\x92\x02\n" +
+	"\x0eFoodSuggestion\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05brand\x18\x02 \x01(\tR\x05brand\x12,\n" +
+	"\bper_100g\x18\x03 \x01(\v2\x11.hvatit.v1.MacrosR\aper100g\x12\x14\n" +
+	"\x05grams\x18\x04 \x01(\x01R\x05grams\x12-\n" +
+	"\x06source\x18\x05 \x01(\x0e2\x15.hvatit.v1.FoodSourceR\x06source\x12\x12\n" +
+	"\x04uses\x18\x06 \x01(\x05R\x04uses\x127\n" +
+	"\tlast_used\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\blastUsed\x12\x16\n" +
+	"\x06detail\x18\b \x01(\tR\x06detail\"F\n" +
+	"\x13SearchFoodsResponse\x12/\n" +
+	"\x05foods\x18\x01 \x03(\v2\x19.hvatit.v1.FoodSuggestionR\x05foods\"\xf8\x01\n" +
 	"\n" +
 	"DayTargets\x12\x1b\n" +
 	"\tbase_kcal\x18\x01 \x01(\x05R\bbaseKcal\x12'\n" +
@@ -1371,7 +1633,13 @@ const file_hvatit_v1_diary_proto_rawDesc = "" +
 	"\x05meals\x18\x01 \x03(\v2\x15.hvatit.v1.MealChangeR\x05meals\x12,\n" +
 	"\x05water\x18\x02 \x03(\v2\x16.hvatit.v1.WaterChangeR\x05water\x12\x19\n" +
 	"\bnext_seq\x18\x03 \x01(\x03R\anextSeq\x12\x19\n" +
-	"\bhas_more\x18\x04 \x01(\bR\ahasMore2\x89\x04\n" +
+	"\bhas_more\x18\x04 \x01(\bR\ahasMore*{\n" +
+	"\n" +
+	"FoodSource\x12\x1b\n" +
+	"\x17FOOD_SOURCE_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13FOOD_SOURCE_HISTORY\x10\x01\x12\x18\n" +
+	"\x14FOOD_SOURCE_PURCHASE\x10\x02\x12\x1d\n" +
+	"\x19FOOD_SOURCE_OPENFOODFACTS\x10\x032\xd7\x04\n" +
 	"\fDiaryService\x12=\n" +
 	"\x06GetDay\x12\x18.hvatit.v1.GetDayRequest\x1a\x19.hvatit.v1.GetDayResponse\x12C\n" +
 	"\bListDays\x12\x1a.hvatit.v1.ListDaysRequest\x1a\x1b.hvatit.v1.ListDaysResponse\x12@\n" +
@@ -1381,7 +1649,8 @@ const file_hvatit_v1_diary_proto_rawDesc = "" +
 	"\n" +
 	"DeleteMeal\x12\x1c.hvatit.v1.DeleteMealRequest\x1a\x1d.hvatit.v1.DeleteMealResponse\x12O\n" +
 	"\fUndoLastMeal\x12\x1e.hvatit.v1.UndoLastMealRequest\x1a\x1f.hvatit.v1.UndoLastMealResponse\x12L\n" +
-	"\vListChanges\x12\x1d.hvatit.v1.ListChangesRequest\x1a\x1e.hvatit.v1.ListChangesResponseB\x9f\x01\n" +
+	"\vListChanges\x12\x1d.hvatit.v1.ListChangesRequest\x1a\x1e.hvatit.v1.ListChangesResponse\x12L\n" +
+	"\vSearchFoods\x12\x1d.hvatit.v1.SearchFoodsRequest\x1a\x1e.hvatit.v1.SearchFoodsResponseB\x9f\x01\n" +
 	"\rcom.hvatit.v1B\n" +
 	"DiaryProtoP\x01Z=github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1;hvatitv1\xa2\x02\x03HXX\xaa\x02\tHvatit.V1\xca\x02\tHvatit\\V1\xe2\x02\x15Hvatit\\V1\\GPBMetadata\xea\x02\n" +
 	"Hvatit::V1b\x06proto3"
@@ -1398,90 +1667,101 @@ func file_hvatit_v1_diary_proto_rawDescGZIP() []byte {
 	return file_hvatit_v1_diary_proto_rawDescData
 }
 
-var file_hvatit_v1_diary_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_hvatit_v1_diary_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_hvatit_v1_diary_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_hvatit_v1_diary_proto_goTypes = []any{
-	(*DayTargets)(nil),            // 0: hvatit.v1.DayTargets
-	(*DayLights)(nil),             // 1: hvatit.v1.DayLights
-	(*Day)(nil),                   // 2: hvatit.v1.Day
-	(*GetDayRequest)(nil),         // 3: hvatit.v1.GetDayRequest
-	(*GetDayResponse)(nil),        // 4: hvatit.v1.GetDayResponse
-	(*DaySummary)(nil),            // 5: hvatit.v1.DaySummary
-	(*ListDaysRequest)(nil),       // 6: hvatit.v1.ListDaysRequest
-	(*ListDaysResponse)(nil),      // 7: hvatit.v1.ListDaysResponse
-	(*GetMealRequest)(nil),        // 8: hvatit.v1.GetMealRequest
-	(*GetMealResponse)(nil),       // 9: hvatit.v1.GetMealResponse
-	(*UpdateMealRequest)(nil),     // 10: hvatit.v1.UpdateMealRequest
-	(*UpdateMealResponse)(nil),    // 11: hvatit.v1.UpdateMealResponse
-	(*DeleteMealRequest)(nil),     // 12: hvatit.v1.DeleteMealRequest
-	(*DeleteMealResponse)(nil),    // 13: hvatit.v1.DeleteMealResponse
-	(*UndoLastMealRequest)(nil),   // 14: hvatit.v1.UndoLastMealRequest
-	(*UndoLastMealResponse)(nil),  // 15: hvatit.v1.UndoLastMealResponse
-	(*ListChangesRequest)(nil),    // 16: hvatit.v1.ListChangesRequest
-	(*MealChange)(nil),            // 17: hvatit.v1.MealChange
-	(*WaterChange)(nil),           // 18: hvatit.v1.WaterChange
-	(*ListChangesResponse)(nil),   // 19: hvatit.v1.ListChangesResponse
-	(Light)(0),                    // 20: hvatit.v1.Light
-	(*LocalDate)(nil),             // 21: hvatit.v1.LocalDate
-	(*Macros)(nil),                // 22: hvatit.v1.Macros
-	(*Meal)(nil),                  // 23: hvatit.v1.Meal
-	(*WaterEntry)(nil),            // 24: hvatit.v1.WaterEntry
-	(*ActivityEntry)(nil),         // 25: hvatit.v1.ActivityEntry
-	(*CarryPlan)(nil),             // 26: hvatit.v1.CarryPlan
-	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
-	(*MealItem)(nil),              // 28: hvatit.v1.MealItem
+	(FoodSource)(0),               // 0: hvatit.v1.FoodSource
+	(*SearchFoodsRequest)(nil),    // 1: hvatit.v1.SearchFoodsRequest
+	(*FoodSuggestion)(nil),        // 2: hvatit.v1.FoodSuggestion
+	(*SearchFoodsResponse)(nil),   // 3: hvatit.v1.SearchFoodsResponse
+	(*DayTargets)(nil),            // 4: hvatit.v1.DayTargets
+	(*DayLights)(nil),             // 5: hvatit.v1.DayLights
+	(*Day)(nil),                   // 6: hvatit.v1.Day
+	(*GetDayRequest)(nil),         // 7: hvatit.v1.GetDayRequest
+	(*GetDayResponse)(nil),        // 8: hvatit.v1.GetDayResponse
+	(*DaySummary)(nil),            // 9: hvatit.v1.DaySummary
+	(*ListDaysRequest)(nil),       // 10: hvatit.v1.ListDaysRequest
+	(*ListDaysResponse)(nil),      // 11: hvatit.v1.ListDaysResponse
+	(*GetMealRequest)(nil),        // 12: hvatit.v1.GetMealRequest
+	(*GetMealResponse)(nil),       // 13: hvatit.v1.GetMealResponse
+	(*UpdateMealRequest)(nil),     // 14: hvatit.v1.UpdateMealRequest
+	(*UpdateMealResponse)(nil),    // 15: hvatit.v1.UpdateMealResponse
+	(*DeleteMealRequest)(nil),     // 16: hvatit.v1.DeleteMealRequest
+	(*DeleteMealResponse)(nil),    // 17: hvatit.v1.DeleteMealResponse
+	(*UndoLastMealRequest)(nil),   // 18: hvatit.v1.UndoLastMealRequest
+	(*UndoLastMealResponse)(nil),  // 19: hvatit.v1.UndoLastMealResponse
+	(*ListChangesRequest)(nil),    // 20: hvatit.v1.ListChangesRequest
+	(*MealChange)(nil),            // 21: hvatit.v1.MealChange
+	(*WaterChange)(nil),           // 22: hvatit.v1.WaterChange
+	(*ListChangesResponse)(nil),   // 23: hvatit.v1.ListChangesResponse
+	(*Macros)(nil),                // 24: hvatit.v1.Macros
+	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
+	(Light)(0),                    // 26: hvatit.v1.Light
+	(*LocalDate)(nil),             // 27: hvatit.v1.LocalDate
+	(*Meal)(nil),                  // 28: hvatit.v1.Meal
+	(*WaterEntry)(nil),            // 29: hvatit.v1.WaterEntry
+	(*ActivityEntry)(nil),         // 30: hvatit.v1.ActivityEntry
+	(*CarryPlan)(nil),             // 31: hvatit.v1.CarryPlan
+	(*MealItem)(nil),              // 32: hvatit.v1.MealItem
 }
 var file_hvatit_v1_diary_proto_depIdxs = []int32{
-	20, // 0: hvatit.v1.DayLights.kcal:type_name -> hvatit.v1.Light
-	20, // 1: hvatit.v1.DayLights.protein:type_name -> hvatit.v1.Light
-	20, // 2: hvatit.v1.DayLights.fat:type_name -> hvatit.v1.Light
-	20, // 3: hvatit.v1.DayLights.carbs:type_name -> hvatit.v1.Light
-	20, // 4: hvatit.v1.DayLights.fiber:type_name -> hvatit.v1.Light
-	20, // 5: hvatit.v1.DayLights.water:type_name -> hvatit.v1.Light
-	21, // 6: hvatit.v1.Day.date:type_name -> hvatit.v1.LocalDate
-	22, // 7: hvatit.v1.Day.totals:type_name -> hvatit.v1.Macros
-	0,  // 8: hvatit.v1.Day.targets:type_name -> hvatit.v1.DayTargets
-	23, // 9: hvatit.v1.Day.meals:type_name -> hvatit.v1.Meal
-	24, // 10: hvatit.v1.Day.water:type_name -> hvatit.v1.WaterEntry
-	25, // 11: hvatit.v1.Day.activities:type_name -> hvatit.v1.ActivityEntry
-	1,  // 12: hvatit.v1.Day.lights:type_name -> hvatit.v1.DayLights
-	21, // 13: hvatit.v1.GetDayRequest.date:type_name -> hvatit.v1.LocalDate
-	2,  // 14: hvatit.v1.GetDayResponse.day:type_name -> hvatit.v1.Day
-	26, // 15: hvatit.v1.GetDayResponse.carry_offer:type_name -> hvatit.v1.CarryPlan
-	21, // 16: hvatit.v1.DaySummary.date:type_name -> hvatit.v1.LocalDate
-	22, // 17: hvatit.v1.DaySummary.totals:type_name -> hvatit.v1.Macros
-	20, // 18: hvatit.v1.DaySummary.kcal_light:type_name -> hvatit.v1.Light
-	21, // 19: hvatit.v1.ListDaysRequest.from:type_name -> hvatit.v1.LocalDate
-	21, // 20: hvatit.v1.ListDaysRequest.to:type_name -> hvatit.v1.LocalDate
-	5,  // 21: hvatit.v1.ListDaysResponse.days:type_name -> hvatit.v1.DaySummary
-	23, // 22: hvatit.v1.GetMealResponse.meal:type_name -> hvatit.v1.Meal
-	27, // 23: hvatit.v1.UpdateMealRequest.eaten_at:type_name -> google.protobuf.Timestamp
-	28, // 24: hvatit.v1.UpdateMealRequest.items:type_name -> hvatit.v1.MealItem
-	23, // 25: hvatit.v1.UpdateMealResponse.meal:type_name -> hvatit.v1.Meal
-	23, // 26: hvatit.v1.DeleteMealResponse.deleted:type_name -> hvatit.v1.Meal
-	23, // 27: hvatit.v1.UndoLastMealResponse.deleted:type_name -> hvatit.v1.Meal
-	23, // 28: hvatit.v1.MealChange.meal:type_name -> hvatit.v1.Meal
-	24, // 29: hvatit.v1.WaterChange.entry:type_name -> hvatit.v1.WaterEntry
-	17, // 30: hvatit.v1.ListChangesResponse.meals:type_name -> hvatit.v1.MealChange
-	18, // 31: hvatit.v1.ListChangesResponse.water:type_name -> hvatit.v1.WaterChange
-	3,  // 32: hvatit.v1.DiaryService.GetDay:input_type -> hvatit.v1.GetDayRequest
-	6,  // 33: hvatit.v1.DiaryService.ListDays:input_type -> hvatit.v1.ListDaysRequest
-	8,  // 34: hvatit.v1.DiaryService.GetMeal:input_type -> hvatit.v1.GetMealRequest
-	10, // 35: hvatit.v1.DiaryService.UpdateMeal:input_type -> hvatit.v1.UpdateMealRequest
-	12, // 36: hvatit.v1.DiaryService.DeleteMeal:input_type -> hvatit.v1.DeleteMealRequest
-	14, // 37: hvatit.v1.DiaryService.UndoLastMeal:input_type -> hvatit.v1.UndoLastMealRequest
-	16, // 38: hvatit.v1.DiaryService.ListChanges:input_type -> hvatit.v1.ListChangesRequest
-	4,  // 39: hvatit.v1.DiaryService.GetDay:output_type -> hvatit.v1.GetDayResponse
-	7,  // 40: hvatit.v1.DiaryService.ListDays:output_type -> hvatit.v1.ListDaysResponse
-	9,  // 41: hvatit.v1.DiaryService.GetMeal:output_type -> hvatit.v1.GetMealResponse
-	11, // 42: hvatit.v1.DiaryService.UpdateMeal:output_type -> hvatit.v1.UpdateMealResponse
-	13, // 43: hvatit.v1.DiaryService.DeleteMeal:output_type -> hvatit.v1.DeleteMealResponse
-	15, // 44: hvatit.v1.DiaryService.UndoLastMeal:output_type -> hvatit.v1.UndoLastMealResponse
-	19, // 45: hvatit.v1.DiaryService.ListChanges:output_type -> hvatit.v1.ListChangesResponse
-	39, // [39:46] is the sub-list for method output_type
-	32, // [32:39] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	24, // 0: hvatit.v1.FoodSuggestion.per_100g:type_name -> hvatit.v1.Macros
+	0,  // 1: hvatit.v1.FoodSuggestion.source:type_name -> hvatit.v1.FoodSource
+	25, // 2: hvatit.v1.FoodSuggestion.last_used:type_name -> google.protobuf.Timestamp
+	2,  // 3: hvatit.v1.SearchFoodsResponse.foods:type_name -> hvatit.v1.FoodSuggestion
+	26, // 4: hvatit.v1.DayLights.kcal:type_name -> hvatit.v1.Light
+	26, // 5: hvatit.v1.DayLights.protein:type_name -> hvatit.v1.Light
+	26, // 6: hvatit.v1.DayLights.fat:type_name -> hvatit.v1.Light
+	26, // 7: hvatit.v1.DayLights.carbs:type_name -> hvatit.v1.Light
+	26, // 8: hvatit.v1.DayLights.fiber:type_name -> hvatit.v1.Light
+	26, // 9: hvatit.v1.DayLights.water:type_name -> hvatit.v1.Light
+	27, // 10: hvatit.v1.Day.date:type_name -> hvatit.v1.LocalDate
+	24, // 11: hvatit.v1.Day.totals:type_name -> hvatit.v1.Macros
+	4,  // 12: hvatit.v1.Day.targets:type_name -> hvatit.v1.DayTargets
+	28, // 13: hvatit.v1.Day.meals:type_name -> hvatit.v1.Meal
+	29, // 14: hvatit.v1.Day.water:type_name -> hvatit.v1.WaterEntry
+	30, // 15: hvatit.v1.Day.activities:type_name -> hvatit.v1.ActivityEntry
+	5,  // 16: hvatit.v1.Day.lights:type_name -> hvatit.v1.DayLights
+	27, // 17: hvatit.v1.GetDayRequest.date:type_name -> hvatit.v1.LocalDate
+	6,  // 18: hvatit.v1.GetDayResponse.day:type_name -> hvatit.v1.Day
+	31, // 19: hvatit.v1.GetDayResponse.carry_offer:type_name -> hvatit.v1.CarryPlan
+	27, // 20: hvatit.v1.DaySummary.date:type_name -> hvatit.v1.LocalDate
+	24, // 21: hvatit.v1.DaySummary.totals:type_name -> hvatit.v1.Macros
+	26, // 22: hvatit.v1.DaySummary.kcal_light:type_name -> hvatit.v1.Light
+	27, // 23: hvatit.v1.ListDaysRequest.from:type_name -> hvatit.v1.LocalDate
+	27, // 24: hvatit.v1.ListDaysRequest.to:type_name -> hvatit.v1.LocalDate
+	9,  // 25: hvatit.v1.ListDaysResponse.days:type_name -> hvatit.v1.DaySummary
+	28, // 26: hvatit.v1.GetMealResponse.meal:type_name -> hvatit.v1.Meal
+	25, // 27: hvatit.v1.UpdateMealRequest.eaten_at:type_name -> google.protobuf.Timestamp
+	32, // 28: hvatit.v1.UpdateMealRequest.items:type_name -> hvatit.v1.MealItem
+	28, // 29: hvatit.v1.UpdateMealResponse.meal:type_name -> hvatit.v1.Meal
+	28, // 30: hvatit.v1.DeleteMealResponse.deleted:type_name -> hvatit.v1.Meal
+	28, // 31: hvatit.v1.UndoLastMealResponse.deleted:type_name -> hvatit.v1.Meal
+	28, // 32: hvatit.v1.MealChange.meal:type_name -> hvatit.v1.Meal
+	29, // 33: hvatit.v1.WaterChange.entry:type_name -> hvatit.v1.WaterEntry
+	21, // 34: hvatit.v1.ListChangesResponse.meals:type_name -> hvatit.v1.MealChange
+	22, // 35: hvatit.v1.ListChangesResponse.water:type_name -> hvatit.v1.WaterChange
+	7,  // 36: hvatit.v1.DiaryService.GetDay:input_type -> hvatit.v1.GetDayRequest
+	10, // 37: hvatit.v1.DiaryService.ListDays:input_type -> hvatit.v1.ListDaysRequest
+	12, // 38: hvatit.v1.DiaryService.GetMeal:input_type -> hvatit.v1.GetMealRequest
+	14, // 39: hvatit.v1.DiaryService.UpdateMeal:input_type -> hvatit.v1.UpdateMealRequest
+	16, // 40: hvatit.v1.DiaryService.DeleteMeal:input_type -> hvatit.v1.DeleteMealRequest
+	18, // 41: hvatit.v1.DiaryService.UndoLastMeal:input_type -> hvatit.v1.UndoLastMealRequest
+	20, // 42: hvatit.v1.DiaryService.ListChanges:input_type -> hvatit.v1.ListChangesRequest
+	1,  // 43: hvatit.v1.DiaryService.SearchFoods:input_type -> hvatit.v1.SearchFoodsRequest
+	8,  // 44: hvatit.v1.DiaryService.GetDay:output_type -> hvatit.v1.GetDayResponse
+	11, // 45: hvatit.v1.DiaryService.ListDays:output_type -> hvatit.v1.ListDaysResponse
+	13, // 46: hvatit.v1.DiaryService.GetMeal:output_type -> hvatit.v1.GetMealResponse
+	15, // 47: hvatit.v1.DiaryService.UpdateMeal:output_type -> hvatit.v1.UpdateMealResponse
+	17, // 48: hvatit.v1.DiaryService.DeleteMeal:output_type -> hvatit.v1.DeleteMealResponse
+	19, // 49: hvatit.v1.DiaryService.UndoLastMeal:output_type -> hvatit.v1.UndoLastMealResponse
+	23, // 50: hvatit.v1.DiaryService.ListChanges:output_type -> hvatit.v1.ListChangesResponse
+	3,  // 51: hvatit.v1.DiaryService.SearchFoods:output_type -> hvatit.v1.SearchFoodsResponse
+	44, // [44:52] is the sub-list for method output_type
+	36, // [36:44] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_hvatit_v1_diary_proto_init() }
@@ -1496,13 +1776,14 @@ func file_hvatit_v1_diary_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hvatit_v1_diary_proto_rawDesc), len(file_hvatit_v1_diary_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   20,
+			NumEnums:      1,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_hvatit_v1_diary_proto_goTypes,
 		DependencyIndexes: file_hvatit_v1_diary_proto_depIdxs,
+		EnumInfos:         file_hvatit_v1_diary_proto_enumTypes,
 		MessageInfos:      file_hvatit_v1_diary_proto_msgTypes,
 	}.Build()
 	File_hvatit_v1_diary_proto = out.File

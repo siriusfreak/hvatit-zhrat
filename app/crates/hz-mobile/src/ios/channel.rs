@@ -75,6 +75,11 @@ impl IosChannel {
 
 impl NativeChannel for IosChannel {
     fn call(&self, op: &str, args: Value) -> BoxFuture<'static, Result<Value, PlatformError>> {
+        // Swift answers every call in a task of its own, and two requests of one frame could change places there.
+        if op == "app.keyboard" && sys::on_main() {
+            super::launch::set_keyboard(crate::keyboard::request(&args));
+            return Box::pin(std::future::ready(Ok(serde_json::json!({}))));
+        }
         let rx = self.start(op, &args);
         let op = op.to_string();
         Box::pin(async move {
@@ -165,6 +170,9 @@ mod tests {
 
     #[unsafe(no_mangle)]
     extern "C" fn hz_ios_set_chrome(_rgb: u32) {}
+
+    #[unsafe(no_mangle)]
+    extern "C" fn hz_ios_reload_keyboard() {}
 
     fn call(channel: &IosChannel, op: &str, args: Value) -> Result<Value, PlatformError> {
         futures::executor::block_on(channel.call(op, args))

@@ -53,7 +53,7 @@ impl RedeemSheet {
         // The sheet opens on what the store knows (the code was refused already).
         code.update(cx, |f, cx| f.set_failed(failed, cx));
         let name = cx.new(|cx| {
-            let mut f = TextField::new("Саша", KeyboardKind::Default, window, cx);
+            let mut f = TextField::new(t!("Саша", "Sasha"), KeyboardKind::Default, window, cx);
             if !start_name.is_empty() {
                 f.set_value(&start_name, window, cx);
             }
@@ -126,15 +126,16 @@ impl Render for RedeemSheet {
                 &l,
                 BODY,
                 p.ink2,
-                format!(
+                tf!(
                     "Код даёт администратор сервера «{}»: в приложении — «Люди», «Пригласить».",
+                    "The admin of the “{}” server gives you the code: in the app, People → Invite.",
                     server.name()
                 ),
             ))
             .child(
                 col()
                     .gap(px(6.))
-                    .child(text(&l, LABEL, p.ink2, "Код приглашения"))
+                    .child(text(&l, LABEL, p.ink2, t!("Код приглашения", "Invite code")))
                     .child(self.code.clone())
                     .children(error),
             )
@@ -144,14 +145,14 @@ impl Render for RedeemSheet {
                     .child(
                         row()
                             .justify_between()
-                            .child(text(&l, LABEL, p.ink2, "Как тебя называть"))
-                            .child(text(&l, CAPTION, p.ink3, "необязательно")),
+                            .child(text(&l, LABEL, p.ink2, t!("Как тебя называть", "What should I call you")))
+                            .child(text(&l, CAPTION, p.ink3, t!("необязательно", "optional"))),
                     )
                     .child(marks::marked("redeem-name", self.name.clone())),
             )
             .child(
                 Btn::new("redeem-submit", BtnKind::Primary, BtnSize::M)
-                    .label("Войти")
+                    .label(t!("Войти", "Sign in"))
                     .icon(Ic::LogIn)
                     .block()
                     .busy(redeem == Redeem::Busy)
@@ -164,8 +165,13 @@ impl Render for RedeemSheet {
                     &l,
                     CAPTION,
                     p.ink3,
-                    "Код одноразовый. В аккаунт, который уже есть (второй телефон, вход после выхода), пускает код \
-                     нового входа: администратор создаёт его себе сам, другим — тот, кто ведёт сервер.",
+                    t!(
+                        "Код одноразовый. В аккаунт, который уже есть (второй телефон, вход после выхода), пускает \
+                         код нового входа: администратор создаёт его себе сам, другим — тот, кто ведёт сервер.",
+                        "A code works once. To get into an existing account (a second phone, after signing out) you \
+                         need a new sign-in code: admins make their own, everyone else gets one from whoever runs \
+                         the server."
+                    ),
                 )
                 .text_center()
                 .px(px(12.)),

@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A failed bridge operation. [code] is one of BRIDGE.md's codes; [message] is human text (Russian: the UI may show
- * it as is).
+ * A failed bridge operation. [code] is one of BRIDGE.md's codes; [message] is human text in the app's language
+ * ([L10n.tr]: the UI may show it as is).
  */
 class BridgeError(val code: String, message: String) : Exception(message) {
     init {
@@ -17,7 +17,7 @@ class BridgeError(val code: String, message: String) : Exception(message) {
 
         fun unavailable(message: String) = BridgeError("unavailable", message)
         fun denied(message: String) = BridgeError("denied", message)
-        fun cancelled(message: String = "Отменено") = BridgeError("cancelled", message)
+        fun cancelled(message: String = L10n.tr("Отменено", "Cancelled")) = BridgeError("cancelled", message)
         fun notFound(message: String) = BridgeError("not_found", message)
         fun invalidArgs(message: String) = BridgeError("invalid_args", message)
         fun internal(message: String) = BridgeError("internal", message)
@@ -33,17 +33,17 @@ object BridgeJson {
     /** Maps anything thrown by an operation to the error shape; never throws itself. */
     fun fromThrowable(t: Throwable): JSONObject = when (t) {
         is BridgeError -> error(t.code, t.message ?: t.code)
-        is SecurityException -> error("denied", t.message ?: "Нет разрешения")
-        is org.json.JSONException -> error("invalid_args", t.message ?: "Неверные аргументы")
-        is IllegalArgumentException -> error("invalid_args", t.message ?: "Неверные аргументы")
-        else -> error("internal", "${t.javaClass.simpleName}: ${t.message ?: "без описания"}")
+        is SecurityException -> error("denied", t.message ?: L10n.tr("Нет разрешения", "No permission"))
+        is org.json.JSONException -> error("invalid_args", t.message ?: L10n.tr("Неверные аргументы", "Invalid arguments"))
+        is IllegalArgumentException -> error("invalid_args", t.message ?: L10n.tr("Неверные аргументы", "Invalid arguments"))
+        else -> error("internal", "${t.javaClass.simpleName}: ${t.message ?: L10n.tr("без описания", "no description")}")
     }
 
     /** Parses the arguments of a call: an empty string is `{}`. */
     fun args(json: String): JSONObject = if (json.isBlank()) JSONObject() else JSONObject(json)
 
     fun JSONObject.requireString(key: String): String {
-        if (!has(key) || isNull(key)) throw BridgeError.invalidArgs("Нет аргумента «$key»")
+        if (!has(key) || isNull(key)) throw BridgeError.invalidArgs(L10n.tr("Нет аргумента «$key»", "Missing argument “$key”"))
         return getString(key)
     }
 

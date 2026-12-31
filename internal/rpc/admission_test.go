@@ -123,12 +123,17 @@ func TestAdmissionRequestCaps(t *testing.T) {
 	}
 	var out []byte
 	var err error
+	var trailer metadata.MD
 	grew := heapPeak(func() {
 		err = ts.conn.Invoke(coreCtx(t, tok), hzv1.ActivityService_ImportWorkouts_FullMethodName,
-			bytes.Repeat([]byte{0x0a, 0x00}, 3<<20), &out, grpc.ForceCodecV2(rawCodec{}))
+			bytes.Repeat([]byte{0x0a, 0x00}, 3<<20), &out, grpc.ForceCodecV2(rawCodec{}), grpc.Trailer(&trailer))
 	})
 	if status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("6 MiB of workouts: %v", err)
+	}
+	// REASON_LIMIT: the app's queues give such a request back instead of sending it again and again.
+	if got := trailer.Get("hz-reason"); len(got) != 1 || got[0] != "LIMIT" {
+		t.Errorf("a refusal by size has hz-reason %v, want LIMIT", got)
 	}
 	if grew > 64<<20 {
 		t.Errorf("the heap grew by %d MiB for a refused request", grew>>20)
@@ -150,10 +155,14 @@ func TestAdmissionRequestCaps(t *testing.T) {
 		{&hzv1.UploadPhotoRequest{}, photoRequestCap}, {&hzv1.SubmitVoiceRequest{}, audioRequestCap},
 		{&hzv1.TranscribeRequest{}, audioRequestCap}, {&hzv1.AddReceiptRequest{}, pdfRequestCap},
 		{&hzv1.ImportWorkoutsRequest{}, smallRequestCap}, {&hzv1.GetMeRequest{}, smallRequestCap},
+		{&hzv1.SubmitFeedbackRequest{}, feedbackRequestCap},
 	} {
 		if got := requestCap(c.v); got != c.want {
 			t.Errorf("requestCap(%T) = %d, want %d", c.v, got, c.want)
 		}
+	}
+	if bigRequests[hzv1.FeedbackService_SubmitFeedback_FullMethodName] != feedbackRequestCap || feedbackRequestCap != 2<<20+256<<10 {
+		t.Errorf("SubmitFeedback's bound: %d", feedbackRequestCap)
 	}
 	if MaxRecvMsgSize != audioRequestCap || MaxRecvMsgSize >= 24<<20 {
 		t.Errorf("MaxRecvMsgSize %d", MaxRecvMsgSize)

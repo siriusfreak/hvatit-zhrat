@@ -6,7 +6,7 @@
 //! - Calls go through [`Api::unary`] / [`Api::upload`] / [`Api::call`]: the bearer comes from the
 //!   [`TokenSource`] (refreshed when it expires within 30 s), the request gets a deadline (20 s unary, 120 s
 //!   uploads, none on streams), and an UNAUTHENTICATED answer is retried once after a forced refresh. Every
-//!   error is an [`ApiError`] with the gRPC code, the `hz-reason` trailer and a Russian message.
+//!   error is an [`ApiError`] with the gRPC code, the `hz-reason` trailer and a message in the person's language.
 //! - [`Api::clients`] / [`Api::capture`] … give the raw clients of all 12 services for anything else.
 //! - [`Api::watch_drafts`] is the `WatchDrafts` subscription as a `Stream` that outlives disconnects.
 //! - [`Backend`] is the subset of RPCs the automation (photos, health, background) uses, as a trait, so those
@@ -27,9 +27,8 @@ use std::{
 
 use futures::{SinkExt as _, Stream, channel::mpsc, future::BoxFuture};
 /// The gRPC status code of an [`ApiError`] (for callers that do not depend on tonic themselves).
-pub use tonic::Code;
+pub use tonic::{Code, Status};
 use tonic::{
-    Status,
     metadata::{Ascii, MetadataValue},
     service::{Interceptor, interceptor::InterceptedService},
     transport::{Channel, ClientTlsConfig, Endpoint},
@@ -44,6 +43,9 @@ use crate::{
 
 pub const UNARY_TIMEOUT: Duration = Duration::from_secs(20);
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// A call the server answers with its reasoning model (`SuggestRecipe`: the server gives the model 2 min, as the
+/// bot does): the 20 s of [`UNARY_TIMEOUT`] would cut every recipe off.
+pub const AI_TIMEOUT: Duration = Duration::from_secs(150);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(45);
 /// No message (not even a heartbeat, the server sends one every 30 s) for this long → reconnect.
@@ -70,13 +72,23 @@ pub fn install_crypto() {
 pub struct ApiError {
     pub code: Code,
     pub reason: pb::Reason,
-    /// Russian, presentable: the server's own text, or ours for transport failures.
+    /// Presentable, in the person's language: the server's own text, or ours for transport failures.
     pub message: String,
     /// The original status message (logs, diagnostics).
     pub detail: String,
     /// The typed details of the status (`grpc-status-details-bin`, a `google.rpc.Status`): the server sends the
     /// `LinkPreview` of a Telegram key with `NEEDS_CONFIRM` this way ([`ApiError::link_preview`]).
     pub details: Vec<prost_types::Any>,
+    /// `detail` is words for a person (the server's own message, or a text the core made), not a transport's or a
+    /// library's: a server marks its messages with the `hz-lang` trailer (older ones wrote only Russian, so Cyrillic
+    /// counts too).
+    pub human: bool,
+}
+
+/// Whether a status carries a message of our server for a person: the `hz-lang` trailer, or Cyrillic (servers
+/// before ADR-0003 answered only in Russian and sent no trailer).
+pub fn is_human_status(s: &Status) -> bool {
+    s.metadata().contains_key("hz-lang") || has_cyrillic(s.message())
 }
 
 /// `google.rpc.Status`, as far as the details go (prost-types has no copy of it).
@@ -114,24 +126,47 @@ const TONIC_TIMEOUT: &str = "Timeout expired";
 /// Our own guard when even tonic's deadline did not fire (see [`Api::call`]).
 const CLIENT_DEADLINE: &str = "client-side deadline";
 
-/// Our text for a code when the server sent none in Russian.
+/// Our text for a code when the server sent none of its own (in the current language).
 pub fn default_message(code: Code) -> &'static str {
     match code {
         Code::Ok => "",
-        Code::Cancelled => "Запрос отменён.",
-        Code::Unknown | Code::Unavailable => {
-            "Нет связи с сервером. Проверь интернет — я попробую ещё раз."
+        Code::Cancelled => t!("Запрос отменён.", "Request cancelled."),
+        Code::Unknown | Code::Unavailable => t!(
+            "Нет связи с сервером. Проверь интернет — я попробую ещё раз.",
+            "Can't reach the server. Check your connection — I'll try again."
+        ),
+        Code::DeadlineExceeded => t!(
+            "Сервер не ответил вовремя. Попробуй ещё раз чуть позже.",
+            "The server took too long to answer. Try again in a bit."
+        ),
+        Code::InvalidArgument | Code::OutOfRange => {
+            t!("Сервер не принял данные.", "The server didn't accept that.")
         }
-        Code::DeadlineExceeded => "Сервер не ответил вовремя. Попробуй ещё раз чуть позже.",
-        Code::InvalidArgument | Code::OutOfRange => "Сервер не принял данные.",
-        Code::NotFound => "Не нашлось: возможно, это уже удалили.",
-        Code::AlreadyExists => "Такое уже есть.",
-        Code::PermissionDenied => "Нет доступа.",
-        Code::ResourceExhausted => "Слишком много за раз. Попробуй позже.",
-        Code::FailedPrecondition | Code::Aborted => "Сейчас это сделать нельзя.",
-        Code::Unimplemented => "Сервер этого пока не умеет: нужно обновить приложение или сервер.",
-        Code::Internal | Code::DataLoss => "Ошибка сервера, попробуй ещё раз.",
-        Code::Unauthenticated => "Нужно войти заново.",
+        Code::NotFound => t!(
+            "Не нашлось: возможно, это уже удалили.",
+            "Not found: it may have been deleted already."
+        ),
+        Code::AlreadyExists => t!("Такое уже есть.", "That already exists."),
+        Code::PermissionDenied => t!("Нет доступа.", "No access."),
+        Code::ResourceExhausted => t!(
+            "Слишком много за раз. Попробуй позже.",
+            "Too much at once. Try again later."
+        ),
+        Code::FailedPrecondition | Code::Aborted => {
+            t!(
+                "Сейчас это сделать нельзя.",
+                "That can't be done right now."
+            )
+        }
+        Code::Unimplemented => t!(
+            "Сервер этого пока не умеет: нужно обновить приложение или сервер.",
+            "The server can't do this yet: the app or the server needs an update."
+        ),
+        Code::Internal | Code::DataLoss => t!(
+            "Ошибка сервера, попробуй ещё раз.",
+            "Server error, please try again."
+        ),
+        Code::Unauthenticated => t!("Нужно войти заново.", "Please sign in again."),
     }
 }
 
@@ -152,6 +187,7 @@ impl ApiError {
             detail: message.clone(),
             message,
             details: Vec::new(),
+            human: true,
         }
     }
 
@@ -159,20 +195,27 @@ impl ApiError {
     pub fn no_server() -> Self {
         Self::new(
             Code::FailedPrecondition,
-            "Сервер не выбран: укажи его на экране входа.",
+            t!(
+                "Сервер не выбран: укажи его на экране входа.",
+                "No server chosen: pick one on the sign-in screen."
+            ),
         )
     }
 
     pub fn is_no_server(&self) -> bool {
-        self.code == Code::FailedPrecondition && self.detail == Self::no_server().detail
+        use crate::i18n::{Locale, with_locale};
+        self.code == Code::FailedPrecondition
+            && Locale::ALL
+                .iter()
+                .any(|&l| with_locale(l, || self.detail == Self::no_server().detail))
     }
 
-    /// The error's own Russian words — the server's status message (it knows its limits and windows better than the
+    /// The error's own words — the server's status message (it knows its limits and windows better than the
     /// app does), or the text of an error the core made itself. None when the message is only the app's default
-    /// for the code (a transport failure, a server that said nothing in Russian).
+    /// for the code (a transport failure, a server that said nothing for a person).
     pub fn server_message(&self) -> Option<&str> {
         let m = self.message.trim();
-        (!m.is_empty() && m == self.detail.trim() && has_cyrillic(m)).then_some(m)
+        (!m.is_empty() && m == self.detail.trim() && self.human).then_some(m)
     }
 
     /// The same error with a machine reason (tests, errors made on the client).
@@ -208,7 +251,7 @@ impl ApiError {
             .and_then(|v| v.to_str().ok())
             .map(parse_reason)
             .unwrap_or_default();
-        let from_server = has_cyrillic(&detail);
+        let from_server = is_human_status(s);
         let mut code = s.code();
         // tonic reports a failed connection as UNKNOWN ("Service was not ready: transport error", h2 errors);
         // our server never answers UNKNOWN on purpose.
@@ -237,6 +280,7 @@ impl ApiError {
             message,
             detail,
             details: status_details(s.details()),
+            human: from_server,
         }
     }
 
@@ -251,22 +295,34 @@ impl ApiError {
             ),
             AuthError::Network(_) => (
                 Code::Unavailable,
-                "Нет связи с сервером входа. Проверь интернет.".to_string(),
+                t!(
+                    "Нет связи с сервером входа. Проверь интернет.",
+                    "Can't reach the sign-in server. Check your connection."
+                )
+                .to_string(),
             ),
             AuthError::Storage(_) => (
                 Code::Unavailable,
-                "Не получилось прочитать вход на этом устройстве — попробую ещё раз чуть позже."
-                    .to_string(),
+                t!(
+                    "Не получилось прочитать вход на этом устройстве — попробую ещё раз чуть позже.",
+                    "Couldn't read the sign-in on this device — I'll try again in a bit."
+                )
+                .to_string(),
             ),
             AuthError::Protocol(_) | AuthError::Cancelled | AuthError::StateMismatch => (
                 Code::Unavailable,
-                "Сервер входа ответил что-то странное — попробую ещё раз чуть позже.".to_string(),
+                t!(
+                    "Сервер входа ответил что-то странное — попробую ещё раз чуть позже.",
+                    "The sign-in server answered something odd — I'll try again in a bit."
+                )
+                .to_string(),
             ),
         };
         Self {
             code,
             reason: pb::Reason::Unspecified,
             message,
+            human: has_cyrillic(&format!("{e:?}")),
             detail: format!("{e:?}"),
             details: Vec::new(),
         }
@@ -284,7 +340,7 @@ impl ApiError {
     /// The channel should be rebuilt: the connection failed, or a call got no answer in time (on a phone that is
     /// usually a connection that died silently, e.g. after a network change, not a slow server).
     pub fn needs_new_channel(&self) -> bool {
-        self.is_transport() || (self.is_timeout() && !has_cyrillic(&self.detail))
+        self.is_transport() || (self.is_timeout() && !self.human)
     }
 
     /// No connection, a broken connection or no answer in time: worth retrying later as is.
@@ -295,7 +351,7 @@ impl ApiError {
 
     /// The connection itself failed (not an answer of the server): the channel should be rebuilt.
     pub fn is_transport(&self) -> bool {
-        self.code == Code::Unavailable && !has_cyrillic(&self.detail)
+        self.code == Code::Unavailable && !self.human
     }
 
     pub fn has_reason(&self, r: pb::Reason) -> bool {
@@ -310,8 +366,9 @@ impl ApiError {
     }
 }
 
-/// Puts `authorization: Bearer <access token>` on every request. The slot is refreshed by [`Api`] before
-/// each call; clients taken from [`Api::clients`] use the latest token it has seen.
+/// Puts `authorization: Bearer <access token>` on every request, and `hz-locale: ru|en` (the language the server
+/// answers in, ADR-0003). The slot is refreshed by [`Api`] before each call; clients taken from [`Api::clients`]
+/// use the latest token it has seen.
 #[derive(Clone, Default)]
 pub struct Bearer {
     slot: Arc<RwLock<Option<MetadataValue<Ascii>>>>,
@@ -341,14 +398,29 @@ impl Interceptor for Bearer {
         {
             req.metadata_mut().insert("authorization", v);
         }
+        req.metadata_mut().insert(
+            "hz-locale",
+            MetadataValue::from_static(crate::i18n::current().code()),
+        );
+        // The protocol this app speaks: a server sends what an older app cannot apply (ADR-0005 `set_water`) in
+        // a form it can, when this is missing or lower.
+        req.metadata_mut()
+            .insert("hz-api", MetadataValue::from_static(API_REVISION_STR));
         Ok(req)
     }
 }
 
+/// [`crate::API_REVISION`] as the `hz-api` metadata value.
+const API_REVISION_STR: &str = "4";
+const _: () = assert!(
+    crate::API_REVISION == 4,
+    "API_REVISION_STR follows API_REVISION"
+);
+
 /// The channel type of every client.
 pub type Svc = InterceptedService<Channel, Bearer>;
 
-/// Clients of all 12 services over one channel and one bearer (cheap to create, cheap to clone).
+/// Clients of all 13 services over one channel and one bearer (cheap to create, cheap to clone).
 #[derive(Clone)]
 pub struct Clients {
     channel: Channel,
@@ -401,6 +473,7 @@ clients! {
     receipts: receipt_service_client::ReceiptServiceClient,
     recipe: recipe_service_client::RecipeServiceClient,
     admin: admin_service_client::AdminServiceClient,
+    feedback: feedback_service_client::FeedbackServiceClient,
 }
 
 type AuthLostHook = Arc<dyn Fn() + Send + Sync>;
@@ -438,7 +511,10 @@ fn endpoint_of(server: &str, user_agent: &str) -> Result<Option<Endpoint>, ApiEr
     let bad = |e: &dyn std::fmt::Display| {
         ApiError::new(
             Code::InvalidArgument,
-            format!("Неверный адрес сервера {server}: {e}"),
+            tf!(
+                "Неверный адрес сервера {server}: {e}",
+                "Invalid server address {server}: {e}"
+            ),
         )
     };
     let mut endpoint = Endpoint::from_shared(server.to_string())
@@ -455,7 +531,10 @@ fn endpoint_of(server: &str, user_agent: &str) -> Result<Option<Endpoint>, ApiEr
             .tls_config(ClientTlsConfig::new().with_webpki_roots())
             .map_err(|e| bad(&e))?;
     } else if !server.starts_with("http://") {
-        return Err(bad(&"нужен http:// или https://"));
+        return Err(bad(&t!(
+            "нужен http:// или https://",
+            "needs http:// or https://"
+        )));
     }
     Ok(Some(endpoint))
 }
@@ -819,6 +898,26 @@ impl Api {
         }
     }
 
+    /// `RecipeService.GetRecipeContext`: what is left of today's norm and the week's edible purchases (20 s).
+    pub async fn recipe_context(&self) -> Result<pb::GetRecipeContextResponse, ApiError> {
+        self.unary(pb::GetRecipeContextRequest {}, |c, r| async move {
+            c.recipe().get_recipe_context(r).await
+        })
+        .await
+    }
+
+    /// `RecipeService.SuggestRecipe` («Что приготовить», the bot's 🍳 Рецепт) with the AI's deadline
+    /// ([`AI_TIMEOUT`]). A follow-up carries the previous answer: the service keeps no thread.
+    pub async fn suggest_recipe(
+        &self,
+        req: pb::SuggestRecipeRequest,
+    ) -> Result<pb::SuggestRecipeResponse, ApiError> {
+        self.call(Some(AI_TIMEOUT), req, |c, r| async move {
+            c.recipe().suggest_recipe(r).await
+        })
+        .await
+    }
+
     /// `CaptureService.WatchDrafts` as a stream that survives disconnects (backoff 1, 2, 4 … 30 s with
     /// jitter), reconnects when nothing arrived for 90 s, and re-authenticates when the server ends it with
     /// UNAUTHENTICATED (the access token expired). Drop the stream to stop.
@@ -987,7 +1086,10 @@ async fn watch_once(api: &Api, tx: &mut mpsc::Sender<DraftEvent>, attempt: &mut 
                 return WatchEnd::Reconnect {
                     error: Some(ApiError::new(
                         Code::Unavailable,
-                        "Связь с сервером замерла — переподключаюсь.",
+                        t!(
+                            "Связь с сервером замерла — переподключаюсь.",
+                            "The connection to the server stalled — reconnecting."
+                        ),
                     )),
                     immediate: false,
                 };
@@ -1418,6 +1520,64 @@ mod tests {
     }
 
     #[test]
+    fn recipes_come_from_the_recipe_service_with_the_ais_deadline() {
+        use crate::testing::{FakeGrpc, Reply};
+        let server = FakeGrpc::start(|path| match path {
+            "/hvatit.v1.RecipeService/GetRecipeContext" => {
+                Reply::message(&pb::GetRecipeContextResponse {
+                    remaining: Some(pb::Macros {
+                        kcal: 905.,
+                        protein_g: 85.,
+                        ..Default::default()
+                    }),
+                    purchases: vec!["Творог 5%".into()],
+                    targets_set: true,
+                })
+            }
+            "/hvatit.v1.RecipeService/SuggestRecipe" => {
+                Reply::message(&pb::SuggestRecipeResponse {
+                    text: "**Ужин ~19:00 — Творожная запеканка**".into(),
+                    remaining: None,
+                })
+            }
+            _ => Reply::Status(Code::Unimplemented, "нет такого метода"),
+        });
+        let api = Api::new(&server.url, "1.0", None).unwrap();
+        let a = api.clone();
+        let ctx = crate::rt::block_on(async move { a.recipe_context().await }).unwrap();
+        assert!(ctx.targets_set);
+        assert_eq!(ctx.remaining.unwrap().kcal, 905.);
+        assert_eq!(ctx.purchases, vec!["Творог 5%".to_string()]);
+        let a = api.clone();
+        let got = crate::rt::block_on(async move {
+            a.suggest_recipe(pb::SuggestRecipeRequest {
+                pantry: "творог, яйца".into(),
+                ..Default::default()
+            })
+            .await
+        })
+        .unwrap();
+        assert!(got.text.contains("Творожная запеканка"));
+        // The server's own refusal (the norm is used up) reaches the screen in its words.
+        let refusing = FakeGrpc::start(|_| {
+            Reply::Status(
+                Code::FailedPrecondition,
+                "Дневная норма на сегодня уже исчерпана",
+            )
+        });
+        let api = Api::new(&refusing.url, "1.0", None).unwrap();
+        let err = crate::rt::block_on(async move {
+            api.suggest_recipe(pb::SuggestRecipeRequest::default())
+                .await
+        })
+        .unwrap_err();
+        assert_eq!(err.code, Code::FailedPrecondition);
+        assert_eq!(err.message, "Дневная норма на сегодня уже исчерпана");
+        // The model gets two minutes on the server: the app waits longer than that, not the 20 s of a unary.
+        assert!(AI_TIMEOUT > Duration::from_secs(120) && AI_TIMEOUT > UNARY_TIMEOUT);
+    }
+
+    #[test]
     fn backoff_grows_to_thirty_seconds_with_jitter() {
         for (attempt, base) in [
             (0u32, 1.0f64),
@@ -1446,6 +1606,8 @@ mod tests {
         b.set(Some("abc"));
         let req = b.call(tonic::Request::new(())).unwrap();
         assert_eq!(req.metadata().get("authorization").unwrap(), "Bearer abc");
+        let locale = req.metadata().get("hz-locale").unwrap().to_str().unwrap();
+        assert!(locale == "ru" || locale == "en", "{locale}");
         b.set(None);
         assert!(!b.is_set());
     }

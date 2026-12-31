@@ -9,15 +9,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, Rgba, WindowOptions};
+use gpui::{AnyWindowHandle, App, AsyncApp, Rgba, WindowOptions};
 use gpui_component::ActiveTheme;
 use hz_core::platform::{KeyboardKind, Platform};
+
+use crate::keyboard::{self, HIDE_GRACE};
 
 use super::sys;
 
 thread_local! {
     // UIKit owns the run loop: the handle keeps gpui (and the window pointers Swift holds) alive for the process.
     static APP: RefCell<Option<gpui::ApplicationHandle>> = const { RefCell::new(None) };
+    // For what UIKit asks of the window outside gpui's own events: Return (`press_return`).
+    static WINDOW: RefCell<Option<(AnyWindowHandle, AsyncApp)>> = const { RefCell::new(None) };
 }
 
 pub fn start(platform: Platform) {
@@ -38,24 +42,28 @@ pub fn start(platform: Platform) {
 
 fn open_main_window(platform: Platform, cx: &mut App) {
     hz_ui::init(platform, cx);
+    crate::capture::install(cx);
     // Phone windows are full screen: no bounds. The window's size comes from the host view's layout.
-    let _window = match cx.open_window(WindowOptions::default(), hz_ui::build_root) {
+    let window = match cx.open_window(WindowOptions::default(), hz_ui::build_root) {
         Ok(window) => window,
         Err(e) => {
             log::error!("cannot open the main window: {e:#}");
             return;
         }
     };
+    WINDOW.with(|w| *w.borrow_mut() = Some((window.into(), cx.to_async())));
     #[cfg(feature = "e2e")]
-    super::e2e::watch_marks(_window.into(), super::paths().cache.clone(), cx);
+    super::e2e::watch_marks(window.into(), super::paths().cache.clone(), cx);
+    crate::insets::follow(window.into(), cx);
+    crate::system::follow(window.into(), cx);
     sync_chrome(cx);
     cx.observe_global::<gpui_component::Theme>(sync_chrome)
         .detach();
     log::info!("main window open");
 }
 
-/// UIKit paints the safe-area margins around the gpui view (status bar, home indicator, keyboard edge) in the
-/// theme's background, so they read as part of the page in light and dark mode.
+/// UIKit paints what shows around and under the gpui view (the first moment of a launch, the edges of an iPad's
+/// window, a keyboard on its way) in the theme's background.
 fn sync_chrome(cx: &mut App) {
     sys::set_chrome(rgb(cx.theme().background.into()));
 }
@@ -65,12 +73,19 @@ fn rgb(c: Rgba) -> u32 {
     (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
 }
 
-/// `System::keyboard`: gpui inputs do not raise the iOS keyboard by themselves. Main thread only.
-pub fn keyboard(show: bool, kind: KeyboardKind) {
-    if !show {
-        gpui_mobile::hide_keyboard();
+/// `System::keyboard`: gpui inputs do not raise the iOS keyboard by themselves. None hides it, after
+/// [`HIDE_GRACE`]. Main thread only.
+pub fn set_keyboard(kind: Option<KeyboardKind>) {
+    let Some(kind) = kind else {
+        let generation = keyboard::state().hide();
+        sys::on_main_after(HIDE_GRACE, move || {
+            if keyboard::state().still(generation) {
+                gpui_mobile::hide_keyboard();
+            }
+        });
         return;
-    }
+    };
+    let another = keyboard::state().show(kind);
     let kind = match kind {
         KeyboardKind::Default => gpui_mobile::KeyboardType::Default,
         KeyboardKind::Number => gpui_mobile::KeyboardType::NumberPad,
@@ -78,6 +93,23 @@ pub fn keyboard(show: bool, kind: KeyboardKind) {
         KeyboardKind::Email => gpui_mobile::KeyboardType::EmailAddress,
     };
     gpui_mobile::show_keyboard_with_type(kind);
+    if another {
+        sys::reload_keyboard();
+    }
+}
+
+/// Return of the software keyboard. gpui-mobile types it as a line break, which a field of one line drops; there it
+/// is Enter (`hz_ui::keyboard::press_return`). True: done, UIKit types nothing. Main thread only, from UIKit's
+/// `insertText:`, outside any gpui update (as gpui-mobile's own handling of it).
+pub fn press_return() -> bool {
+    let Some((window, mut cx)) = WINDOW.with(|w| w.borrow().clone()) else {
+        return false;
+    };
+    window
+        .update(&mut cx, |_, window, cx| {
+            hz_ui::keyboard::press_return(window, cx)
+        })
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

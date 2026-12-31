@@ -128,6 +128,7 @@ func MealItemToProto(it domain.MealItem) *hzv1.MealItem {
 		Grams:  it.Grams,
 		Macros: MacrosOf(it.Kcal, it.ProteinG, it.FatG, it.CarbsG, it.FiberG),
 		Source: ItemSourceToProto(it.Source),
+		Key:    it.Key,
 	}
 }
 

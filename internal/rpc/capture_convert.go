@@ -1,25 +1,28 @@
 package rpc
 
 import (
+	"context"
 	"time"
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/diary"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
 
 // Conversions of CaptureService (drafts, photos) between internal/diary and the API.
 
-// draftToProto is the API's view of a draft. The proposal is a Meal with id 0 whose eaten_at is the
+// draftToProto is the API's view of a draft, the texts the service stored shown in the caller's language. The proposal is a Meal with id 0 whose eaten_at is the
 // first photo's capture time unless the person named another; photos carry their sizes and times.
-func draftToProto(v diary.View, loc *time.Location) *hzv1.Draft {
+func draftToProto(ctx context.Context, v diary.View, loc *time.Location) *hzv1.Draft {
+	lang := i18n.From(ctx)
 	out := &hzv1.Draft{
 		Id:            v.ID,
 		Version:       int32(v.Version),
 		Origin:        originToProto(v.Origin),
 		Status:        draftStatusToProto(v.Status),
-		StatusLine:    v.StatusLine,
+		StatusLine:    diary.Localize(v.StatusLine, lang),
 		CreatedAt:     Ts(v.CreatedAt),
 		UpdatedAt:     Ts(v.UpdatedAt),
 		CapturedFrom:  Ts(v.CapturedFrom),
@@ -28,20 +31,32 @@ func draftToProto(v diary.View, loc *time.Location) *hzv1.Draft {
 		ClientGroupId: v.ClientGroupID,
 		Refinements:   append([]string(nil), v.Refinements...),
 		SplitDays:     int32(v.SplitDays),
-		AgentText:     v.AgentText,
+		AgentText:     diary.Localize(v.AgentText, lang),
 		Confident:     v.Confident,
 		EditMealId:    v.EditMealID,
-		Error:         v.Error,
+		Error:         diary.Localize(v.Error, lang),
 		MealIds:       append([]int64(nil), v.MealIDs...),
+		WaterIds:      append([]int64(nil), v.WaterIDs...),
 		Hint:          hintToProto(v.Hint),
 	}
 	for _, p := range v.Photos {
 		out.Photos = append(out.Photos, &hzv1.Photo{Key: p.Key, Width: int32(p.Width), Height: int32(p.Height), TakenAt: Ts(p.TakenAt)})
 	}
+	var proposal *domain.MealEntry
 	if v.Entry != nil {
 		m := *v.Entry
 		m.ID = 0
+		m.Items = append([]domain.MealItem(nil), v.Entry.Items...)
+		domain.EnsureItemKeys(&m)
+		proposal = &m
 		out.Proposal = draftMealToProto(m, loc, v.PhotoDims)
+		out.Proposal.NextItemKey = int32(m.NextKey)
+		if w := m.Water; w != nil {
+			out.Water = &hzv1.DraftWater{ContainerId: w.ContainerID, ContainerName: w.Name, Fraction: w.Fraction,
+				Ml: int32(m.WaterML), WaterOnly: w.WaterOnly}
+		}
+		// The chips' corrections, each tried on the proposal as it is now (ADR-0004 §3.5).
+		out.RefinementPatches = patchesToProto(v.Refinements, v.RefinementPatches, proposal, knowsPours(ctx))
 	}
 	if v.Question != nil {
 		q := &hzv1.DraftQuestion{Text: v.Question.Text, Options: append([]string(nil), v.Question.Options...), DefaultOption: -1}
@@ -49,8 +64,14 @@ func draftToProto(v diary.View, loc *time.Location) *hzv1.Draft {
 		// question_options): with a proposal on screen that option is preselected, without one nothing is.
 		if out.Proposal != nil && len(q.Options) > 0 {
 			q.DefaultOption = 0
+			q.OptionPatches = patchesToProto(q.Options, v.Question.OptionPatches, proposal, knowsPours(ctx))
 		}
 		out.Question = q
+	}
+	out.CanUndo = v.CanUndo()
+	for _, j := range v.Joins {
+		out.Joins = append(out.Joins, &hzv1.DraftJoin{ClientGroupId: j.ClientGroupID, PhotoKeys: append([]string(nil), j.Keys...),
+			Origin: originToProto(j.Origin), At: Ts(j.At)})
 	}
 	if v.Receipt != nil {
 		out.Receipt = ReceiptToProto(*v.Receipt)
@@ -172,6 +193,10 @@ func hintToDB(h hzv1.PhotoHint) string {
 		return "receipt"
 	case hzv1.PhotoHint_PHOTO_HINT_SCALE:
 		return "scale"
+	case hzv1.PhotoHint_PHOTO_HINT_DRINK:
+		return "drink"
+	case hzv1.PhotoHint_PHOTO_HINT_CONTAINER:
+		return "container"
 	}
 	return ""
 }
@@ -184,6 +209,10 @@ func hintToProto(s string) hzv1.PhotoHint {
 		return hzv1.PhotoHint_PHOTO_HINT_RECEIPT
 	case "scale":
 		return hzv1.PhotoHint_PHOTO_HINT_SCALE
+	case "drink":
+		return hzv1.PhotoHint_PHOTO_HINT_DRINK
+	case "container":
+		return hzv1.PhotoHint_PHOTO_HINT_CONTAINER
 	}
 	return hzv1.PhotoHint_PHOTO_HINT_UNSPECIFIED
 }

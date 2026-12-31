@@ -58,17 +58,25 @@ pub struct ServerAddr {
 /// Why a typed address is not one the app connects to.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AddrError {
-    #[error("Впиши адрес сервера — например, hvatit.example.org.")]
+    #[error("{}", t!(
+        "Впиши адрес сервера — например, hvatit.example.org.",
+        "Enter the server address — for example, hvatit.example.org."
+    ))]
     Empty,
-    #[error(
-        "Это не похоже на адрес сервера. Нужно так: hvatit.example.org или https://hvatit.example.org."
-    )]
+    #[error("{}", t!(
+        "Это не похоже на адрес сервера. Нужно так: hvatit.example.org или https://hvatit.example.org.",
+        "That doesn't look like a server address. It should be like hvatit.example.org or https://hvatit.example.org."
+    ))]
     Malformed,
-    #[error("Адрес сервера начинается с https:// (или с http:// — только для домашней сети).")]
+    #[error("{}", t!(
+        "Адрес сервера начинается с https:// (или с http:// — только для домашней сети).",
+        "A server address starts with https:// (or http://, for a home network only)."
+    ))]
     Scheme,
-    #[error(
-        "Незащищённое соединение (http://) — только для домашней сети. Для сервера в интернете нужен https://."
-    )]
+    #[error("{}", t!(
+        "Незащищённое соединение (http://) — только для домашней сети. Для сервера в интернете нужен https://.",
+        "An unencrypted connection (http://) is for a home network only. A server on the internet needs https://."
+    ))]
     Insecure,
 }
 
@@ -295,8 +303,14 @@ fn dev_allowed(url: &str, debug: bool) -> bool {
 }
 
 /// What the login screen says when a development server is refused.
-pub const DEV_SERVER_REFUSED: &str = "Это сервер для разработки: на нём нет входа, и все, кто к нему подключится, \
-     пишут в один общий дневник. Приложение подключается к такому серверу только в домашней сети.";
+pub fn dev_server_refused() -> &'static str {
+    t!(
+        "Это сервер для разработки: на нём нет входа, и все, кто к нему подключится, \
+         пишут в один общий дневник. Приложение подключается к такому серверу только в домашней сети.",
+        "This is a development server: it has no sign-in, and everyone who connects to it \
+         writes to one shared diary. The app connects to such a server only on a home network."
+    )
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // How a domain reads
@@ -426,9 +440,15 @@ impl AuthMode {
     /// «по приглашению», for «Вход: …».
     pub fn words(self) -> &'static str {
         match self {
-            AuthMode::Oidc => "через страницу входа в браузере",
-            AuthMode::Local => "по приглашению",
-            AuthMode::Off => "без входа — сервер для разработки",
+            AuthMode::Oidc => t!(
+                "через страницу входа в браузере",
+                "through a sign-in page in the browser"
+            ),
+            AuthMode::Local => t!("по приглашению", "by invite"),
+            AuthMode::Off => t!(
+                "без входа — сервер для разработки",
+                "no sign-in — a development server"
+            ),
         }
     }
 }
@@ -452,6 +472,11 @@ pub struct ServerInfo {
     pub telegram_bot: String,
     pub voice: bool,
     pub web_search: bool,
+    /// WaterService's containers are there (ADR-0005); false = an older server, the app hides them.
+    pub water_containers: bool,
+    /// FeedbackService is there (ADR-0006); false = an older server: «Сообщить о проблеме» opens the support
+    /// contact, no shake, no «Отзывы» for the admin.
+    pub feedback: bool,
 }
 
 /// How long what a server says about itself may be on the screen (characters).
@@ -474,6 +499,8 @@ impl From<&pb::GetServerInfoResponse> for ServerInfo {
             telegram_bot: clean_text(&r.telegram_bot, MAX_NAME),
             voice: r.voice,
             web_search: r.web_search,
+            water_containers: r.water_containers,
+            feedback: r.feedback,
         }
     }
 }
@@ -491,10 +518,10 @@ impl ServerInfo {
         self.api_revision < 2 || !self.telegram_bot.is_empty()
     }
 
-    /// The name to show: the server's own, else «Хватит жрать».
+    /// The name to show: the server's own, else the app's name («Хватит жрать» / «Stop Overeating»).
     pub fn display_name(&self) -> &str {
         if self.instance_name.is_empty() {
-            DEFAULT_INSTANCE_NAME
+            crate::i18n::app_name()
         } else {
             &self.instance_name
         }
@@ -520,33 +547,48 @@ pub enum ProbeError {
     Address(#[from] AddrError),
     /// No connection, or no answer in time.
     #[error("{}", if *home {
-        "Сервер не отвечает. Проверь адрес и что телефон в той же сети, что и сервер."
+        t!(
+            "Сервер не отвечает. Проверь адрес и что телефон в той же сети, что и сервер.",
+            "The server isn't answering. Check the address and that your phone is on the same network as the server."
+        )
     } else {
-        "Сервер не отвечает. Проверь адрес и интернет."
+        t!(
+            "Сервер не отвечает. Проверь адрес и интернет.",
+            "The server isn't answering. Check the address and your connection."
+        )
     })]
     Unreachable { home: bool },
     /// Something answered, but not a «Хватит жрать» server (another site, a proxy without HTTP/2 for gRPC).
-    #[error(
+    #[error("{}", t!(
         "Это не сервер «Хватит жрать»: по этому адресу отвечает что-то другое. Проверь адрес — или прокси, если он \
-         не пропускает gRPC (HTTP/2)."
-    )]
+         не пропускает gRPC (HTTP/2).",
+        "This isn't a Stop Overeating server: something else answers at this address. Check the address — or the \
+         proxy, if it doesn't pass gRPC (HTTP/2)."
+    ))]
     NotHvatit,
     /// TLS: a self-signed, expired or foreign certificate.
-    #[error(
+    #[error("{}", t!(
         "Сертификат сервера не прошёл проверку. Приложение доверяет только публичным центрам сертификации — \
-         например, Let's Encrypt."
-    )]
+         например, Let's Encrypt.",
+        "The server's certificate didn't pass the check. The app trusts only public certificate authorities — \
+         Let's Encrypt, for example."
+    ))]
     Certificate,
-    #[error("Нужно обновить приложение: этот сервер его версию уже не обслуживает.")]
+    #[error("{}", t!(
+        "Нужно обновить приложение: этот сервер его версию уже не обслуживает.",
+        "Please update the app: this server no longer supports this version."
+    ))]
     UpdateRequired,
     /// Its OIDC login goes over plain HTTP to the internet: codes and tokens would cross it in the clear.
-    #[error(
+    #[error("{}", t!(
         "Вход на этом сервере идёт без шифрования: сервис входа работает по http:// через интернет. Приложение к \
-         такому серверу не подключается — нужен https://."
-    )]
+         такому серверу не подключается — нужен https://.",
+        "This server's sign-in isn't encrypted: its sign-in service runs over http:// across the internet. The \
+         app won't connect to such a server — it needs https://."
+    ))]
     InsecureLogin,
     /// A development server (no login) out on the internet, in a release build ([`dev_server_allowed`]).
-    #[error("{}", DEV_SERVER_REFUSED)]
+    #[error("{}", dev_server_refused())]
     DevServer,
     /// A «Хватит жрать» server answered with an error of its own (its Russian text).
     #[error("{0}")]
@@ -589,7 +631,7 @@ fn seen(st: &Status) -> Seen {
     {
         return Seen::Timeout;
     }
-    if crate::api::has_cyrillic(st.message()) {
+    if crate::api::is_human_status(st) {
         return Seen::Server(st.message().to_string());
     }
     Seen::Transport
@@ -645,8 +687,11 @@ fn judge(
                         Err(AddrError::Insecure) => return Err(ProbeError::InsecureLogin),
                         Err(_) => {
                             return Err(ProbeError::Server(
-                                "Сервер не сообщил, где входить: у него не настроен сервис входа (OIDC_ISSUER)."
-                                    .into(),
+                                t!(
+                                    "Сервер не сообщил, где входить: у него не настроен сервис входа (OIDC_ISSUER).",
+                                    "The server didn't say where to sign in: its sign-in service isn't set up (OIDC_ISSUER)."
+                                )
+                                .into(),
                             ));
                         }
                     }
@@ -752,11 +797,14 @@ pub async fn probe(
 /// Why the server cannot be switched now (`Core::switch_server`).
 #[derive(Debug, thiserror::Error)]
 pub enum SwitchError {
-    #[error("Сначала выйди: сервер меняется только без входа.")]
+    #[error("{}", t!(
+        "Сначала выйди: сервер меняется только без входа.",
+        "Sign out first: the server can only be changed while signed out."
+    ))]
     SignedIn,
     #[error("{0}")]
     Api(#[from] crate::api::ApiError),
-    #[error("Сервер не запомнился: {0}")]
+    #[error("{}", not_saved(.0))]
     Storage(#[from] std::io::Error),
 }
 
@@ -972,6 +1020,10 @@ fn find_param(part: &str, key: &str) -> Option<String> {
 }
 
 /// The name of this device in the admin's list of sessions («iPhone», «Pixel 9 · Android 16»), from `app.info`.
+fn not_saved(e: &std::io::Error) -> String {
+    tf!("Сервер не запомнился: {e}", "Couldn't save the server: {e}")
+}
+
 pub fn device_name(info: &crate::platform::AppInfo) -> String {
     let model = info.device_model.trim();
     let os = info.os_version.trim();
@@ -980,7 +1032,7 @@ pub fn device_name(info: &crate::platform::AppInfo) -> String {
         "ios" => "iPhone".to_string(),
         "android" if !model.is_empty() => model.to_string(),
         "android" => "Android".to_string(),
-        _ => "Компьютер".to_string(),
+        _ => t!("Компьютер", "Computer").to_string(),
     };
     match (info.platform.as_str(), os.is_empty()) {
         (_, true) => name,

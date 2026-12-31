@@ -30,7 +30,7 @@ final class Recorder {
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
                 if once.claim() {
                     Log.bridge.error("audio: no answer from the audio system in \(timeout, privacy: .public) s")
-                    continuation.resume(throwing: BridgeError.unavailable("Микрофон не отвечает: попробуйте ещё раз"))
+                    continuation.resume(throwing: BridgeError.unavailable(L10n.tr("Микрофон не отвечает: попробуйте ещё раз", "The microphone isn't responding: try again")))
                 }
             }
         }
@@ -61,9 +61,9 @@ final class Recorder {
         switch AVAudioApplication.shared.recordPermission {
         case .granted: break
         case .undetermined:
-            guard await AVAudioApplication.requestRecordPermission() else { throw BridgeError.denied("Нет доступа к микрофону") }
-        case .denied: throw BridgeError.denied("Нет доступа к микрофону: его можно включить в настройках")
-        @unknown default: throw BridgeError.denied("Нет доступа к микрофону")
+            guard await AVAudioApplication.requestRecordPermission() else { throw BridgeError.denied(L10n.tr("Нет доступа к микрофону", "No access to the microphone")) }
+        case .denied: throw BridgeError.denied(L10n.tr("Нет доступа к микрофону: его можно включить в настройках", "No access to the microphone: you can turn it on in Settings"))
+        @unknown default: throw BridgeError.denied(L10n.tr("Нет доступа к микрофону", "No access to the microphone"))
         }
         let url = try AppPaths.cache("audio").appendingPathComponent(UUID().uuidString.lowercased()).appendingPathExtension("m4a")
         let once = Once()
@@ -74,7 +74,7 @@ final class Recorder {
                 try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
                 try session.setActive(true)
             } catch {
-                throw BridgeError.unavailable("Микрофон занят: \(error.localizedDescription)")
+                throw BridgeError.unavailable(L10n.tr("Микрофон занят: \(error.localizedDescription)", "The microphone is busy: \(error.localizedDescription)"))
             }
             let settings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -87,12 +87,12 @@ final class Recorder {
                 recorder = try AVAudioRecorder(url: url, settings: settings)
             } catch {
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
-                throw BridgeError.internal("Не удалось начать запись: \(error.localizedDescription)")
+                throw BridgeError.internal(L10n.tr("Не удалось начать запись: \(error.localizedDescription)", "Couldn't start recording: \(error.localizedDescription)"))
             }
             recorder.isMeteringEnabled = true
             guard recorder.record() else {
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
-                throw BridgeError.unavailable("Запись не началась: микрофон занят другим приложением?")
+                throw BridgeError.unavailable(L10n.tr("Запись не началась: микрофон занят другим приложением?", "Recording didn't start: is another app using the microphone?"))
             }
             if once.isDone {
                 // The watchdog already answered `unavailable`: nobody will stop this recording.
@@ -108,7 +108,7 @@ final class Recorder {
 
     func stop() async throws -> JSONObject {
         try await onQueue(timeout: 5) {
-            guard let recorder = self.recorder else { throw BridgeError.notFound("Запись не идёт") }
+            guard let recorder = self.recorder else { throw BridgeError.notFound(L10n.tr("Запись не идёт", "Not recording")) }
             let duration = recorder.currentTime
             recorder.stop()
             self.recorder = nil

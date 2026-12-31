@@ -1,5 +1,5 @@
 //! The stepper of DESIGN.md §9.7 with its long-press repeat: two 56 round `subtle` buttons (`minus` / `plus` 26,
-//! stroke 2,4) around a 150-wide value (`NUM_HERO` + a `LABEL` unit). A tap steps once; holding repeats every
+//! stroke 2,4) around the value. A tap steps once; holding repeats every
 //! 120 ms, with the big step after a second. With a mouse the hold starts on press (after 400 ms); on a touch
 //! screen it is the long press, which the button claims so the list under it does not scroll.
 //!
@@ -17,9 +17,10 @@ use gpui::{
 };
 
 use crate::{
-    components::{col, row, text},
-    design::{LABEL, Look, NUM_HERO},
+    components::controls::{Amount, amount_row},
+    design::Look,
     icons::{Ic, icon_w},
+    keyboard::KeepsKeyboard as _,
     marks,
 };
 
@@ -172,6 +173,7 @@ fn button<V: Steps>(
     );
     div()
         .id(ElementId::Name(name.clone().into()))
+        .keeps_keyboard()
         .relative()
         .size(px(56.))
         .flex_none()
@@ -221,19 +223,26 @@ pub fn stepper<V: Steps>(
     unit: &str,
     this: WeakEntity<V>,
 ) -> gpui::Div {
-    let p = l.p;
-    row()
-        .justify_center()
-        .gap(px(16.))
-        .child(button(l, id, "minus", Ic::Minus, "Меньше", -1, &this))
-        .child(
-            col()
-                .w(px(150.))
-                .items_center()
-                .child(text(l, NUM_HERO, p.ink, value.to_string()))
-                .child(text(l, LABEL, p.ink2, unit.to_string())),
-        )
-        .child(button(l, id, "plus", Ic::Plus, "Больше", 1, &this))
+    framed(
+        l,
+        id,
+        Amount::new(value.to_string()).under(unit.to_string()),
+        this,
+    )
+}
+
+/// The same buttons around another value (the typed grams of S22).
+pub fn framed<V: Steps>(
+    l: &Look,
+    id: &str,
+    value: impl IntoElement,
+    this: WeakEntity<V>,
+) -> gpui::Div {
+    amount_row(
+        button(l, id, "minus", Ic::Minus, t!("Меньше", "Less"), -1, &this),
+        value,
+        button(l, id, "plus", Ic::Plus, t!("Больше", "More"), 1, &this),
+    )
 }
 
 #[cfg(test)]

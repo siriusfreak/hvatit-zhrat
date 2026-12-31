@@ -164,9 +164,10 @@ impl ReceiptsStore {
         self.expanded.remove(&id);
         cx.notify();
         self.backend.send(Intent::DeleteReceipt { id }, cx);
-        let text = format!(
-            "Чек удалён — {} из журнала покупок",
-            fmt::count(r.positions as i64, fmt::words::ITEMS)
+        let items = fmt::count(r.positions as i64, fmt::words::ITEMS);
+        let text = tf!(
+            "Чек удалён — {items} из журнала покупок",
+            "Receipt deleted: {items} gone from the purchase log"
         );
         self.toasts.update(cx, |t, cx| {
             t.show(Ic::Trash, text, None, Some(TOAST_INFO), false, cx);

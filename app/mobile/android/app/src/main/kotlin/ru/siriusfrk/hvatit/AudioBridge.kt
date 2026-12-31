@@ -23,11 +23,11 @@ object AudioBridge {
 
     suspend fun start(context: Context): JSONObject {
         val granted = ProxyActivity.requestPermissions(context, arrayOf(Manifest.permission.RECORD_AUDIO))
-        if (granted[Manifest.permission.RECORD_AUDIO] != true) throw BridgeError.denied("Нет доступа к микрофону")
+        if (granted[Manifest.permission.RECORD_AUDIO] != true) throw BridgeError.denied(L10n.tr("Нет доступа к микрофону", "No access to the microphone"))
         synchronized(lock) {
             release(deleteFile = true)
             val dir = File(context.cacheDir, "hz-audio")
-            if (!dir.isDirectory && !dir.mkdirs()) throw BridgeError.internal("Нет места для записи")
+            if (!dir.isDirectory && !dir.mkdirs()) throw BridgeError.internal(L10n.tr("Нет места для записи", "No room for the recording"))
             dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L) it.delete() }
             val out = File(dir, "voice-${System.currentTimeMillis()}.m4a")
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
@@ -45,7 +45,7 @@ object AudioBridge {
                 Log.w(TAG, "recorder failed to start", e)
                 r.release()
                 out.delete()
-                throw BridgeError.internal("Не удалось включить микрофон")
+                throw BridgeError.internal(L10n.tr("Не удалось включить микрофон", "Couldn't turn on the microphone"))
             }
             recorder = r
             file = out
@@ -55,7 +55,7 @@ object AudioBridge {
     }
 
     fun stop(): JSONObject = synchronized(lock) {
-        val r = recorder ?: throw BridgeError.invalidArgs("Запись не идёт")
+        val r = recorder ?: throw BridgeError.invalidArgs(L10n.tr("Запись не идёт", "Not recording"))
         val f = file!!
         val duration = SystemClock.elapsedRealtime() - startedAt
         recorder = null
@@ -65,7 +65,7 @@ object AudioBridge {
         } catch (e: RuntimeException) {
             // MediaRecorder throws when nothing usable was recorded (stopped right after start).
             f.delete()
-            throw BridgeError.cancelled("Запись слишком короткая")
+            throw BridgeError.cancelled(L10n.tr("Запись слишком короткая", "The recording is too short"))
         } finally {
             r.release()
         }

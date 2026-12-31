@@ -86,6 +86,12 @@ impl Log for IosLogger {
         }
         let line = format!("[{}] {}", record.target(), record.args());
         sys::os_log(level_code(record.level()), &line);
+        // The app's recent log of «Сообщить о проблеме» (scrubbed there, ADR-0006 §3.2).
+        hz_core::diag::record(
+            record.level(),
+            record.target(),
+            &format!("{}", record.args()),
+        );
         if self.stderr {
             let _ = writeln!(std::io::stderr().lock(), "{:<5} {line}", record.level());
         }
@@ -99,6 +105,7 @@ impl Log for IosLogger {
 fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        hz_core::diag::record_panic(info);
         let thread = std::thread::current();
         let msg = format!(
             "panic in thread {}: {info}",

@@ -54,6 +54,7 @@ pub(crate) fn describe(event: &PlatformEvent) -> String {
         PlatformEvent::PhotosChanged => "photos_changed".into(),
         PlatformEvent::Lifecycle { state } => format!("lifecycle {state}"),
         PlatformEvent::Share { paths } => format!("share {} image(s)", paths.len()),
+        PlatformEvent::Shake => "shake".into(),
     }
 }
 

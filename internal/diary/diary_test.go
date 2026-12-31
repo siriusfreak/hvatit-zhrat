@@ -314,7 +314,7 @@ func TestRetryAndStaleReclaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := e.waitStatus(user, v.ID, postgres.DraftFailed)
-	if failed.Error != msgAgentFailed || failed.Inputs[0].Done {
+	if failed.Error != msgAgentFailed.RU || failed.Inputs[0].Done {
 		t.Fatalf("failed draft: %q %+v", failed.Error, failed.Inputs)
 	}
 	if _, err := e.svc.ConfirmDraft(ctx, user, v.ID, failed.Version, time.Time{}); KindOf(err) != KindState {
@@ -344,13 +344,13 @@ func TestRetryAndStaleReclaim(t *testing.T) {
 	e.exec(`UPDATE meal_drafts SET claimed_at = NOW() - INTERVAL '20 minutes' WHERE id = $1`, w.ID)
 	e.svc.maintainOnce(ctx)
 	back, _ := e.svc.GetDraft(ctx, user, w.ID)
-	if back.Status != postgres.DraftQueued || back.Worker != "" || back.StatusLine != lineRetrying || back.Attempts != 1 {
+	if back.Status != postgres.DraftQueued || back.Worker != "" || back.StatusLine != lineRetrying.RU || back.Attempts != 1 {
 		t.Fatalf("reclaimed: %s worker=%q line=%q attempts=%d", back.Status, back.Worker, back.StatusLine, back.Attempts)
 	}
 	e.exec(`UPDATE meal_drafts SET status = 'processing', worker = 'dead', attempts = 3, claimed_at = NOW() - INTERVAL '20 minutes' WHERE id = $1`, w.ID)
 	e.svc.maintainOnce(ctx)
 	gaveUp, _ := e.svc.GetDraft(ctx, user, w.ID)
-	if gaveUp.Status != postgres.DraftFailed || gaveUp.Error != msgGaveUp {
+	if gaveUp.Status != postgres.DraftFailed || gaveUp.Error != msgGaveUp.RU {
 		t.Fatalf("after three attempts: %s %q", gaveUp.Status, gaveUp.Error)
 	}
 	// A fresh claim is left alone.
@@ -364,7 +364,7 @@ func TestRetryAndStaleReclaim(t *testing.T) {
 	}
 	// A late result of the dead worker is dropped.
 	plan := turnPlan{pending: []int{0}, sent: map[string]bool{}}
-	if _, err := e.svc.finish(ctx, back.Draft, "dead-worker", plan, turnOutcome{status: postgres.DraftNotFood, agentText: "x"}); !errors.Is(err, errClaimLost) {
+	if _, _, err := e.svc.finish(ctx, back.Draft, "dead-worker", plan, turnOutcome{status: postgres.DraftNotFood, agentText: "x"}); !errors.Is(err, errClaimLost) {
 		t.Errorf("a stale worker's result was accepted: %v", err)
 	}
 }
@@ -455,11 +455,11 @@ func TestQuestionThenAnswer(t *testing.T) {
 	if _, err := e.svc.ConfirmDraft(ctx, user, v.ID, q.Version, time.Time{}); KindOf(err) != KindState {
 		t.Fatalf("confirming without a proposal: %v", err)
 	}
-	if _, err := e.svc.AnswerQuestion(ctx, user, v.ID, q.Version, 7, ""); KindOf(err) != KindInvalid {
+	if _, _, err := e.svc.AnswerQuestion(ctx, user, v.ID, q.Version, 7, "", nil); KindOf(err) != KindInvalid {
 		t.Fatalf("an answer that is neither an option nor text: %v", err)
 	}
-	a, err := e.svc.AnswerQuestion(ctx, user, v.ID, q.Version, 0, "")
-	if err != nil || a.Question != nil {
+	a, ai, err := e.svc.AnswerQuestion(ctx, user, v.ID, q.Version, 0, "", nil)
+	if err != nil || a.Question != nil || !ai {
 		t.Fatalf("answer: %v %+v", err, a.Question)
 	}
 	ready := e.waitStatus(user, v.ID, postgres.DraftReady)
@@ -474,13 +474,25 @@ func TestQuestionThenAnswer(t *testing.T) {
 		t.Errorf("thread: %v", roles)
 	}
 
-	// A refinement re-runs with the proposal.
-	r, err := e.svc.ApplyRefinement(ctx, user, v.ID, ready.Version, 0)
-	if err != nil || r.Status != postgres.DraftQueued {
-		t.Fatalf("refinement: %v %s", err, r.Status)
+	// A refinement with its correction applies at once (ADR-0004): no AI run, the chip is used up.
+	r, ai, err := e.svc.ApplyRefinement(ctx, user, v.ID, ready.Version, 0, func() error { t.Error("the AI gate ran for an instant chip"); return nil })
+	if err != nil || ai || r.Status != postgres.DraftReady || r.Version != ready.Version+1 || !r.CanUndo() {
+		t.Fatalf("instant refinement: %v ai=%v %s v%d", err, ai, r.Status, r.Version)
 	}
-	refined := e.wait(user, v.ID, "refined", func(v View) bool { return v.Status == postgres.DraftReady && v.Version > r.Version })
-	if last := refined.Entry.Items[len(refined.Entry.Items)-1].Name; !strings.Contains(last, "Порция больше") {
+	if r.Entry.TotalKcal != ready.Entry.TotalKcal*1.5 || len(r.Refinements) != 1 || r.Refinements[0] != "Без соуса" || len(r.RefinementPatches) != 1 {
+		t.Fatalf("instant refinement result: %.1f→%.1f %v", ready.Entry.TotalKcal, r.Entry.TotalKcal, r.Refinements)
+	}
+	// A chip without one (a single item: «Без соуса» has nothing to remove) goes to the AI, through the gate.
+	gateErr := errors.New("quota")
+	if _, _, err := e.svc.ApplyRefinement(ctx, user, v.ID, r.Version, 0, func() error { return gateErr }); !errors.Is(err, gateErr) {
+		t.Fatalf("the gate must stop the AI path: %v", err)
+	}
+	r2, ai, err := e.svc.ApplyRefinement(ctx, user, v.ID, r.Version, 0, nil)
+	if err != nil || !ai || r2.Status != postgres.DraftQueued {
+		t.Fatalf("refinement in words: %v ai=%v %s", err, ai, r2.Status)
+	}
+	refined := e.wait(user, v.ID, "refined", func(v View) bool { return v.Status == postgres.DraftReady && v.Version > r2.Version })
+	if last := refined.Entry.Items[len(refined.Entry.Items)-1].Name; !strings.Contains(last, "Без соуса") {
 		t.Errorf("refinement not applied: %q", last)
 	}
 }
@@ -1151,15 +1163,15 @@ func TestOutcomeMapping(t *testing.T) {
 		{"report_not_food", fresh, agent.ProcessResult{NotFood: " на фото кот ", Response: "мяу"}, nil, postgres.DraftNotFood, "на фото кот", nil},
 		{"only words", fresh, agent.ProcessResult{Response: "<b>Воду</b> запишите на экране «Вода»"}, nil, postgres.DraftNotFood,
 			"Воду запишите на экране «Вода»", nil},
-		{"nothing at all is not food, as the ADR says", fresh, agent.ProcessResult{}, nil, postgres.DraftNotFood, msgNotFoodDefault, nil},
+		{"nothing at all is not food, as the ADR says", fresh, agent.ProcessResult{}, nil, postgres.DraftNotFood, msgNotFoodDefault.RU, nil},
 
 		// Errors.
 		{"an error", withProposal, agent.ProcessResult{}, errors.New("boom"), postgres.DraftFailed, "",
-			func(o turnOutcome) string { return unless(o.errMsg == msgAgentFailed, o.errMsg) }},
+			func(o turnOutcome) string { return unless(o.errMsg == msgAgentFailed.RU, o.errMsg) }},
 		{"a timeout", withProposal, agent.ProcessResult{}, errTurnTimeout, postgres.DraftFailed, "",
-			func(o turnOutcome) string { return unless(o.errMsg == msgTimeout, o.errMsg) }},
+			func(o turnOutcome) string { return unless(o.errMsg == msgTimeout.RU, o.errMsg) }},
 		{"consent withdrawn", fresh, agent.ProcessResult{}, fail(KindState, msgNoConsent), postgres.DraftFailed, "",
-			func(o turnOutcome) string { return unless(o.errMsg == msgNoConsent, o.errMsg) }},
+			func(o turnOutcome) string { return unless(o.errMsg == msgNoConsent.RU, o.errMsg) }},
 	}
 	for _, c := range cases {
 		o := s.outcome(c.d, plan, c.res, c.err)
@@ -1286,10 +1298,10 @@ func TestNothingGoesToTheAIWithoutConsentOrAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.run()
-	if got := e.waitStatus(user, v.ID, postgres.DraftFailed); got.Error != msgNoConsent || got.Inputs[0].Done {
+	if got := e.waitStatus(user, v.ID, postgres.DraftFailed); got.Error != msgNoConsent.RU || got.Inputs[0].Done {
 		t.Fatalf("without consent: %q %+v", got.Error, got.Inputs)
 	}
-	if got := e.waitStatus(blocked, b.ID, postgres.DraftFailed); got.Error != msgNoAccess {
+	if got := e.waitStatus(blocked, b.ID, postgres.DraftFailed); got.Error != msgNoAccess.RU {
 		t.Fatalf("blocked: %q", got.Error)
 	}
 	if n := runner.calls.Load(); n != 0 {
@@ -1323,7 +1335,7 @@ func TestNothingGoesToAnotherAIProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.run()
-	if got := e.waitStatus(user, v.ID, postgres.DraftFailed); got.Error != msgNoConsent || got.Inputs[0].Done {
+	if got := e.waitStatus(user, v.ID, postgres.DraftFailed); got.Error != msgNoConsent.RU || got.Inputs[0].Done {
 		t.Fatalf("a consent for another provider: %q %+v", got.Error, got.Inputs)
 	}
 	if n := runner.calls.Load(); n != 0 {

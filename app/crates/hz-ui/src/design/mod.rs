@@ -1,6 +1,6 @@
-//! Design system «Кухонный стол» (docs/app/DESIGN.md): a kitchen table, not a gym. Cream tablecloth, porcelain
-//! cards, dish names set like a menu (Vollkorn), the app's voice in Vollkorn italic, every number in Rubik. Each
-//! colour is an ingredient with one job; colour never speaks alone.
+//! Design system «Эмаль» (docs/app/DESIGN.md): white enamelware with a thin cobalt rim on a cool kitchen table.
+//! One typeface, Rubik; flat white surfaces, the rim where something is a vessel (the plate, a photo, the tab
+//! bar, a sheet). Each colour is an ingredient with one job; colour never speaks alone.
 //!
 //! - [`tokens`]: palette roles (light / dark), space, radii, elevation, motion, and the WCAG contrast test;
 //! - [`typography`]: the type roles and the bundled fonts' checks;
@@ -8,12 +8,13 @@
 //!   gpui-component's theme reconciled with the palette, text scale, reduce motion, and [`Look`]: what every
 //!   component reads.
 
+pub mod measure;
 pub mod tokens;
 pub mod typography;
 
 use std::borrow::Cow;
 
-use gpui::{App, Global, Pixels, SharedString, Styled, TextRun, Window, WindowAppearance, px};
+use gpui::{App, Global, Pixels, Styled, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode};
 
 pub use tokens::*;
@@ -43,23 +44,21 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeChoice::System => "Авто",
-            ThemeChoice::Light => "Светлая",
-            ThemeChoice::Dark => "Тёмная",
+            ThemeChoice::System => t!("Авто", "Auto"),
+            ThemeChoice::Light => t!("Светлая", "Light"),
+            ThemeChoice::Dark => t!("Тёмная", "Dark"),
         }
     }
 }
 
 /// How the person sees text and motion: the system text scale (bridge `ui.text_scale`, 0,85…1,6), reduce
-/// motion (`ui.reduce_motion`), the theme choice and the last window appearance, and whether the text system
-/// applies the small-caps features (measured once per process).
+/// motion (`ui.reduce_motion`), the theme choice and the last window appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Appearance {
     pub theme: ThemeChoice,
     pub system: WindowAppearance,
     pub text_scale: f32,
     pub reduce_motion: bool,
-    pub small_caps: bool,
 }
 
 impl Default for Appearance {
@@ -69,7 +68,6 @@ impl Default for Appearance {
             system: WindowAppearance::Light,
             text_scale: 1.0,
             reduce_motion: false,
-            small_caps: true,
         }
     }
 }
@@ -83,12 +81,11 @@ pub struct Look {
     pub p: Palette,
     pub text_scale: f32,
     pub reduce_motion: bool,
-    pub small_caps: bool,
 }
 
 impl Look {
     pub fn resolve(&self, role: Role) -> Resolved {
-        typography::resolve(role, self.text_scale, self.small_caps)
+        typography::resolve(role, self.text_scale)
     }
 
     /// Styles `el` (and the text it holds) in `role`.
@@ -105,15 +102,6 @@ impl Look {
     pub fn large_text(&self) -> bool {
         self.text_scale >= 1.2
     }
-
-    /// The text of an overline as it is drawn: lower case with small caps, upper case in the fallback.
-    pub fn overline_text(&self, s: &str) -> SharedString {
-        if self.small_caps {
-            SharedString::from(s.to_string())
-        } else {
-            SharedString::from(s.to_uppercase())
-        }
-    }
 }
 
 pub fn appearance(cx: &App) -> Appearance {
@@ -125,8 +113,8 @@ pub fn look(cx: &App) -> Look {
     Look {
         p: pal(cx),
         text_scale: a.text_scale,
-        reduce_motion: a.reduce_motion,
-        small_caps: a.small_caps,
+        // gpui follows the system's setting by itself (its animations jump to their end): the app's own pieces with it.
+        reduce_motion: a.reduce_motion || cx.reduce_motion(),
     }
 }
 
@@ -135,10 +123,8 @@ pub fn font_files() -> Vec<Cow<'static, [u8]>> {
     vec![
         Cow::Borrowed(include_bytes!("../../assets/fonts/Rubik-Regular.ttf")),
         Cow::Borrowed(include_bytes!("../../assets/fonts/Rubik-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../../assets/fonts/Vollkorn-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!(
-            "../../assets/fonts/Vollkorn-MediumItalic.ttf"
-        )),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Rubik-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Rubik-Bold.ttf")),
     ]
 }
 
@@ -293,45 +279,6 @@ fn reconcile(t: &mut Theme, p: &Palette) {
     c.tab_foreground = p.ink3;
 }
 
-/// Measures «обед» in OVERLINE with and without the small-caps features; equal widths mean the text system
-/// ignored them, and overlines switch to upper-cased Rubik Medium 12/16 (§4.2). Needs a window (shaping).
-pub fn detect_small_caps(window: &mut Window, cx: &mut App) {
-    let width = |caps: bool| {
-        let r = typography::resolve(OVERLINE, 1.0, caps);
-        let mut font = gpui::font(r.family);
-        font.weight = r.weight;
-        if caps {
-            font.features = r.features.clone();
-        }
-        let text = "обед";
-        let run = TextRun {
-            len: text.len(),
-            font,
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        window
-            .text_system()
-            .layout_line(text, r.size, &[run], None)
-            .width
-    };
-    let (plain, caps) = (width(false), width(true));
-    let ok = (caps - plain).abs() > px(0.5);
-    if !ok {
-        log::warn!(
-            "small caps: the text system ignored smcp/c2sc ({plain:?} = {caps:?}); overlines fall back to upper case"
-        );
-    }
-    let mut a = appearance(cx);
-    if a.small_caps != ok {
-        a.small_caps = ok;
-        cx.set_global(a);
-        cx.refresh_windows();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,19 +294,15 @@ mod tests {
     }
 
     #[test]
-    fn overline_text_follows_small_caps_support() {
+    fn large_text_starts_at_one_fifth_more() {
         let mut l = Look {
             p: tokens::light(),
             text_scale: 1.0,
             reduce_motion: false,
-            small_caps: true,
         };
-        assert_eq!(l.overline_text("обед · 13:05").as_ref(), "обед · 13:05");
-        l.small_caps = false;
-        assert_eq!(l.overline_text("обед · 13:05").as_ref(), "ОБЕД · 13:05");
         assert!(!l.large_text());
         l.text_scale = 1.3;
         assert!(l.large_text());
-        assert_eq!(l.line(BODY), px(28.5));
+        assert_eq!(l.line(BODY), px(27.5));
     }
 }

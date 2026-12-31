@@ -33,6 +33,8 @@ pub struct ChartsStore {
     loading: HashSet<Period>,
     /// `LoadReport` failed for these periods.
     failed: HashMap<Period, LoadError>,
+    /// Drawn, but something was written since: asked again when the screen shows it.
+    stale: HashSet<Period>,
     /// «Таблица»: every chart as rows.
     pub table: bool,
     /// The bar under the finger; None = the report's default (the last finished day).
@@ -49,6 +51,7 @@ impl ChartsStore {
             reports: HashMap::new(),
             loading: HashSet::new(),
             failed: HashMap::new(),
+            stale: HashSet::new(),
             table: false,
             selected: None,
             reveal: None,
@@ -77,7 +80,10 @@ impl ChartsStore {
     /// `GetReport` of `period` failed: nothing is cached for it, the screen shows `error` with «Повторить».
     pub fn report_failed(&mut self, period: Period, error: LoadError, cx: &mut Context<Self>) {
         self.loading.remove(&period);
-        self.failed.insert(period, error);
+        // The report on screen stays: the next change or the next return asks again.
+        if !self.reports.contains_key(&period) {
+            self.failed.insert(period, error);
+        }
         cx.notify();
     }
 
@@ -100,19 +106,26 @@ impl ChartsStore {
         self.reports.clear();
         self.loading.clear();
         self.failed.clear();
+        self.stale.clear();
         self.selected = None;
         cx.notify();
         self.ensure(cx);
+    }
+
+    /// Meals, weight or workouts changed, or the app was away: what is drawn stays until the new report comes.
+    pub fn outdated(&mut self, cx: &mut Context<Self>) {
+        // Also one on its way: it may have been read before the change.
+        self.stale.extend(self.reports.keys().chain(&self.loading));
+        cx.notify();
     }
 
     /// Asks for the report of the period on screen unless it is known, on its way or failed (its «Повторить»
     /// asks again).
     pub fn ensure(&mut self, cx: &mut Context<Self>) {
         let period = self.period;
-        if !self.reports.contains_key(&period)
-            && !self.failed.contains_key(&period)
-            && self.loading.insert(period)
-        {
+        let wanted = !self.reports.contains_key(&period) || self.stale.contains(&period);
+        if wanted && !self.failed.contains_key(&period) && self.loading.insert(period) {
+            self.stale.remove(&period);
             self.backend.send(Intent::LoadReport { period }, cx);
         }
     }
@@ -193,7 +206,7 @@ impl ChartsStore {
                 w.weigh_ins.push((last, kg));
             }
         }
-        let text = format!("Записал {}", fmt::kg(kg));
+        let text = tf!("Записал {}", "Logged {}", fmt::kg(kg));
         self.toasts.update(cx, |t, cx| {
             t.info(Ic::Scale, text, None, cx);
         });

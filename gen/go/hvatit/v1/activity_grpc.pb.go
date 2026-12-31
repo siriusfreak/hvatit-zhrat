@@ -19,10 +19,16 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WaterService_GetWater_FullMethodName      = "/hvatit.v1.WaterService/GetWater"
-	WaterService_AddWater_FullMethodName      = "/hvatit.v1.WaterService/AddWater"
-	WaterService_UndoLastWater_FullMethodName = "/hvatit.v1.WaterService/UndoLastWater"
-	WaterService_DeleteWater_FullMethodName   = "/hvatit.v1.WaterService/DeleteWater"
+	WaterService_GetWater_FullMethodName              = "/hvatit.v1.WaterService/GetWater"
+	WaterService_AddWater_FullMethodName              = "/hvatit.v1.WaterService/AddWater"
+	WaterService_UndoLastWater_FullMethodName         = "/hvatit.v1.WaterService/UndoLastWater"
+	WaterService_DeleteWater_FullMethodName           = "/hvatit.v1.WaterService/DeleteWater"
+	WaterService_ListContainers_FullMethodName        = "/hvatit.v1.WaterService/ListContainers"
+	WaterService_AnalyzeContainerPhoto_FullMethodName = "/hvatit.v1.WaterService/AnalyzeContainerPhoto"
+	WaterService_CreateContainer_FullMethodName       = "/hvatit.v1.WaterService/CreateContainer"
+	WaterService_UpdateContainer_FullMethodName       = "/hvatit.v1.WaterService/UpdateContainer"
+	WaterService_DeleteContainer_FullMethodName       = "/hvatit.v1.WaterService/DeleteContainer"
+	WaterService_ReorderContainers_FullMethodName     = "/hvatit.v1.WaterService/ReorderContainers"
 )
 
 // WaterServiceClient is the client API for WaterService service.
@@ -37,6 +43,28 @@ type WaterServiceClient interface {
 	// Removes the newest directly logged glass of today (never meal-linked water).
 	UndoLastWater(ctx context.Context, in *UndoLastWaterRequest, opts ...grpc.CallOption) (*UndoLastWaterResponse, error)
 	DeleteWater(ctx context.Context, in *DeleteWaterRequest, opts ...grpc.CallOption) (*DeleteWaterResponse, error)
+	// The person's own water containers (docs/app/ADR-0005-water-containers.md): «Зелёная бутылка, 750 мл» with a
+	// photo and the features the AI recognises it by. At most 30 live containers per person (RESOURCE_EXHAUSTED +
+	// LIMIT). Every write answers with the whole list and its seq, so a device just replaces what it cached.
+	// Servers without containers answer UNIMPLEMENTED (GetServerInfoResponse.water_containers = false).
+	//
+	// The list (deleted ones only with include_deleted), or `unchanged` when after_seq is the current seq.
+	ListContainers(ctx context.Context, in *ListContainersRequest, opts ...grpc.CallOption) (*ListContainersResponse, error)
+	// One vision call on an uploaded photo (UploadPhoto with hint CONTAINER): what the container is, its volume, a
+	// short name and its distinguishing features. Stores nothing: the app pre-fills the editor with the suggestion
+	// and saves with CreateContainer / UpdateContainer. Needs the AI consent (FAILED_PRECONDITION +
+	// CONSENT_REQUIRED) and takes one run of the AI quota (RESOURCE_EXHAUSTED); waits for the model (≤ 45 s).
+	AnalyzeContainerPhoto(ctx context.Context, in *AnalyzeContainerPhotoRequest, opts ...grpc.CallOption) (*AnalyzeContainerPhotoResponse, error)
+	// Idempotent by client_container_id. The first container of a person becomes the default one.
+	CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error)
+	// Changes only the fields that are set.
+	UpdateContainer(ctx context.Context, in *UpdateContainerRequest, opts ...grpc.CallOption) (*UpdateContainerResponse, error)
+	// Soft delete: water already logged keeps its name. A deleted default passes the default on to the first
+	// remaining container. Idempotent (deleting a deleted container answers the list).
+	DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error)
+	// The order of the buttons: the ids given first, in that order; the containers not named keep their relative
+	// order after them. Ids that are not the caller's live containers are INVALID_ARGUMENT.
+	ReorderContainers(ctx context.Context, in *ReorderContainersRequest, opts ...grpc.CallOption) (*ReorderContainersResponse, error)
 }
 
 type waterServiceClient struct {
@@ -87,6 +115,66 @@ func (c *waterServiceClient) DeleteWater(ctx context.Context, in *DeleteWaterReq
 	return out, nil
 }
 
+func (c *waterServiceClient) ListContainers(ctx context.Context, in *ListContainersRequest, opts ...grpc.CallOption) (*ListContainersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListContainersResponse)
+	err := c.cc.Invoke(ctx, WaterService_ListContainers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *waterServiceClient) AnalyzeContainerPhoto(ctx context.Context, in *AnalyzeContainerPhotoRequest, opts ...grpc.CallOption) (*AnalyzeContainerPhotoResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AnalyzeContainerPhotoResponse)
+	err := c.cc.Invoke(ctx, WaterService_AnalyzeContainerPhoto_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *waterServiceClient) CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateContainerResponse)
+	err := c.cc.Invoke(ctx, WaterService_CreateContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *waterServiceClient) UpdateContainer(ctx context.Context, in *UpdateContainerRequest, opts ...grpc.CallOption) (*UpdateContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateContainerResponse)
+	err := c.cc.Invoke(ctx, WaterService_UpdateContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *waterServiceClient) DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteContainerResponse)
+	err := c.cc.Invoke(ctx, WaterService_DeleteContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *waterServiceClient) ReorderContainers(ctx context.Context, in *ReorderContainersRequest, opts ...grpc.CallOption) (*ReorderContainersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReorderContainersResponse)
+	err := c.cc.Invoke(ctx, WaterService_ReorderContainers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WaterServiceServer is the server API for WaterService service.
 // All implementations must embed UnimplementedWaterServiceServer
 // for forward compatibility.
@@ -99,6 +187,28 @@ type WaterServiceServer interface {
 	// Removes the newest directly logged glass of today (never meal-linked water).
 	UndoLastWater(context.Context, *UndoLastWaterRequest) (*UndoLastWaterResponse, error)
 	DeleteWater(context.Context, *DeleteWaterRequest) (*DeleteWaterResponse, error)
+	// The person's own water containers (docs/app/ADR-0005-water-containers.md): «Зелёная бутылка, 750 мл» with a
+	// photo and the features the AI recognises it by. At most 30 live containers per person (RESOURCE_EXHAUSTED +
+	// LIMIT). Every write answers with the whole list and its seq, so a device just replaces what it cached.
+	// Servers without containers answer UNIMPLEMENTED (GetServerInfoResponse.water_containers = false).
+	//
+	// The list (deleted ones only with include_deleted), or `unchanged` when after_seq is the current seq.
+	ListContainers(context.Context, *ListContainersRequest) (*ListContainersResponse, error)
+	// One vision call on an uploaded photo (UploadPhoto with hint CONTAINER): what the container is, its volume, a
+	// short name and its distinguishing features. Stores nothing: the app pre-fills the editor with the suggestion
+	// and saves with CreateContainer / UpdateContainer. Needs the AI consent (FAILED_PRECONDITION +
+	// CONSENT_REQUIRED) and takes one run of the AI quota (RESOURCE_EXHAUSTED); waits for the model (≤ 45 s).
+	AnalyzeContainerPhoto(context.Context, *AnalyzeContainerPhotoRequest) (*AnalyzeContainerPhotoResponse, error)
+	// Idempotent by client_container_id. The first container of a person becomes the default one.
+	CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error)
+	// Changes only the fields that are set.
+	UpdateContainer(context.Context, *UpdateContainerRequest) (*UpdateContainerResponse, error)
+	// Soft delete: water already logged keeps its name. A deleted default passes the default on to the first
+	// remaining container. Idempotent (deleting a deleted container answers the list).
+	DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error)
+	// The order of the buttons: the ids given first, in that order; the containers not named keep their relative
+	// order after them. Ids that are not the caller's live containers are INVALID_ARGUMENT.
+	ReorderContainers(context.Context, *ReorderContainersRequest) (*ReorderContainersResponse, error)
 	mustEmbedUnimplementedWaterServiceServer()
 }
 
@@ -120,6 +230,24 @@ func (UnimplementedWaterServiceServer) UndoLastWater(context.Context, *UndoLastW
 }
 func (UnimplementedWaterServiceServer) DeleteWater(context.Context, *DeleteWaterRequest) (*DeleteWaterResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteWater not implemented")
+}
+func (UnimplementedWaterServiceServer) ListContainers(context.Context, *ListContainersRequest) (*ListContainersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListContainers not implemented")
+}
+func (UnimplementedWaterServiceServer) AnalyzeContainerPhoto(context.Context, *AnalyzeContainerPhotoRequest) (*AnalyzeContainerPhotoResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AnalyzeContainerPhoto not implemented")
+}
+func (UnimplementedWaterServiceServer) CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateContainer not implemented")
+}
+func (UnimplementedWaterServiceServer) UpdateContainer(context.Context, *UpdateContainerRequest) (*UpdateContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateContainer not implemented")
+}
+func (UnimplementedWaterServiceServer) DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteContainer not implemented")
+}
+func (UnimplementedWaterServiceServer) ReorderContainers(context.Context, *ReorderContainersRequest) (*ReorderContainersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReorderContainers not implemented")
 }
 func (UnimplementedWaterServiceServer) mustEmbedUnimplementedWaterServiceServer() {}
 func (UnimplementedWaterServiceServer) testEmbeddedByValue()                      {}
@@ -214,6 +342,114 @@ func _WaterService_DeleteWater_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WaterService_ListContainers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListContainersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WaterServiceServer).ListContainers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WaterService_ListContainers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WaterServiceServer).ListContainers(ctx, req.(*ListContainersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WaterService_AnalyzeContainerPhoto_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AnalyzeContainerPhotoRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WaterServiceServer).AnalyzeContainerPhoto(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WaterService_AnalyzeContainerPhoto_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WaterServiceServer).AnalyzeContainerPhoto(ctx, req.(*AnalyzeContainerPhotoRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WaterService_CreateContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WaterServiceServer).CreateContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WaterService_CreateContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WaterServiceServer).CreateContainer(ctx, req.(*CreateContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WaterService_UpdateContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WaterServiceServer).UpdateContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WaterService_UpdateContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WaterServiceServer).UpdateContainer(ctx, req.(*UpdateContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WaterService_DeleteContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WaterServiceServer).DeleteContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WaterService_DeleteContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WaterServiceServer).DeleteContainer(ctx, req.(*DeleteContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WaterService_ReorderContainers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReorderContainersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WaterServiceServer).ReorderContainers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WaterService_ReorderContainers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WaterServiceServer).ReorderContainers(ctx, req.(*ReorderContainersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WaterService_ServiceDesc is the grpc.ServiceDesc for WaterService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -236,6 +472,30 @@ var WaterService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteWater",
 			Handler:    _WaterService_DeleteWater_Handler,
+		},
+		{
+			MethodName: "ListContainers",
+			Handler:    _WaterService_ListContainers_Handler,
+		},
+		{
+			MethodName: "AnalyzeContainerPhoto",
+			Handler:    _WaterService_AnalyzeContainerPhoto_Handler,
+		},
+		{
+			MethodName: "CreateContainer",
+			Handler:    _WaterService_CreateContainer_Handler,
+		},
+		{
+			MethodName: "UpdateContainer",
+			Handler:    _WaterService_UpdateContainer_Handler,
+		},
+		{
+			MethodName: "DeleteContainer",
+			Handler:    _WaterService_DeleteContainer_Handler,
+		},
+		{
+			MethodName: "ReorderContainers",
+			Handler:    _WaterService_ReorderContainers_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

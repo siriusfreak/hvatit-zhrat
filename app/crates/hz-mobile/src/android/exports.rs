@@ -3,10 +3,11 @@
 
 use jni::errors::LogErrorAndDefault;
 use jni::objects::{JClass, JObject, JString};
-use jni::sys::{jint, jlong};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{EnvUnowned, jni_mangle};
 
-use super::{active, background, channel, events, insets, jvm, logging};
+use super::{active, background, channel, events, jvm, logging};
+use crate::{insets, system};
 
 /// `nativeInit(context)`, from `App.onCreate` on the main thread, before anything else in the process.
 #[jni_mangle("ru.siriusfrk.hvatit.NativeBridge")]
@@ -67,6 +68,22 @@ pub fn native_insets<'l>(
         left,
         right,
     });
+}
+
+/// `nativeSystem(reduceMotion)`: the animator duration scale is 0, from MainActivity on every resume (Java main
+/// thread). The theme comes with gpui-mobile's own configuration callback.
+#[jni_mangle("ru.siriusfrk.hvatit.NativeBridge")]
+pub fn native_system<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>, reduce_motion: jboolean) {
+    system::publish(system::System {
+        dark: None,
+        reduce_motion: reduce_motion != jboolean::default(),
+    });
+}
+
+/// `nativeReturn()`: the keyboard's Return, just before gpui-mobile's IME event of it (Java main thread).
+#[jni_mangle("ru.siriusfrk.hvatit.NativeBridge")]
+pub fn native_return<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
+    hz_ui::keyboard::return_coming();
 }
 
 /// `nativeWindowFocused()`: MainActivity has the window focus again (`onWindowFocusChanged(true)`, Java main thread).

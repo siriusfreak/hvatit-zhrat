@@ -32,9 +32,9 @@ use crate::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
-    #[error("платформа: {0}")]
+    #[error("{}", tf!("платформа: {}", "platform: {}", .0))]
     Platform(#[from] PlatformError),
-    #[error("хранилище: {0}")]
+    #[error("{}", tf!("хранилище: {}", "storage: {}", .0))]
     Storage(#[from] io::Error),
     #[error("{0}")]
     Api(#[from] ApiError),
@@ -115,13 +115,13 @@ pub enum EventOutcome {
     Open(Link),
     /// The session changed (an OAuth redirect was redeemed).
     Session(Box<SessionView>),
-    /// Photos shared into the app became this draft.
-    Draft(Box<pb::Draft>),
-    /// «Подтвердить все» from a notification ran.
+    /// Photos shared into the app became this draft, or joined the draft of their meal.
+    Sent(Box<crate::photos::Sent>),
+    /// «Записать все» from a notification ran.
     Confirmed(ActionReport),
     /// A sync pass ran (back in the foreground, photos changed).
     Synced(Box<Report>),
-    /// Russian, presentable.
+    /// In the person's language, presentable.
     Error(String),
 }
 
@@ -149,6 +149,10 @@ impl Core {
     pub async fn new(platform: Platform) -> Result<Self, CoreError> {
         let info = platform.system.info().await?;
         let store = Store::open(&info.data_dir)?;
+        // The recent log of «Сообщить о проблеме» keeps a file there too (ADR-0006 §3.2).
+        crate::diag::set_dir(&info.data_dir);
+        // Texts of this process (notifications of a background run, errors) are in the person's language.
+        Self::apply_locale(&platform, &store).await;
         let chosen = store.load::<Settings>().server_or(&platform.server);
         let http = Http::new()?;
         let tokens = TokenSource::new(http.clone(), platform.secure.clone());
@@ -219,6 +223,39 @@ impl Core {
             health,
             zone,
         }
+    }
+
+    /// Sets the process's language ([`crate::i18n::set_current`]) from Settings «Язык / Language», the device's
+    /// languages for «Как в системе» (`app.languages`). Returns it.
+    pub async fn apply_locale(platform: &Platform, store: &Store) -> crate::i18n::Locale {
+        let choice = store.load::<Settings>().language;
+        let system = Self::system_locale(platform).await;
+        let locale = choice.resolve(system);
+        crate::i18n::set_current(locale);
+        platform.system.set_language(choice, locale);
+        locale
+    }
+
+    /// The language the device asks for (ru* → Russian, anything else → English).
+    pub async fn system_locale(platform: &Platform) -> crate::i18n::Locale {
+        match platform.system.languages().await {
+            Ok(tags) => crate::i18n::Locale::from_languages(&tags),
+            Err(e) => {
+                log::warn!("core: app.languages: {e}");
+                crate::i18n::Locale::Ru
+            }
+        }
+    }
+
+    /// Settings «Язык / Language»: stores the choice, sets the process's language and tells the server (UpdateMe,
+    /// for the texts it writes in the background). Returns the language now in effect.
+    pub async fn set_language(&self, choice: crate::i18n::LanguageChoice) -> crate::i18n::Locale {
+        if let Err(e) = self.store.update::<Settings, _>(|s| s.language = choice) {
+            log::warn!("core: language not saved: {e}");
+        }
+        let locale = Self::apply_locale(&self.platform, &self.store).await;
+        self.session.sync_locale().await;
+        locale
     }
 
     /// The device zone now.
@@ -383,7 +420,7 @@ impl Core {
         .await
     }
 
-    /// `named`: the confirmable drafts the «Черновики ждут» reminders offer to «Подтвердить все».
+    /// `named`: the confirmable drafts the «Черновики ждут» reminders offer to «Записать все».
     pub(crate) async fn schedule_reminders(
         &self,
         day: Option<&pb::GetDayResponse>,
@@ -424,14 +461,14 @@ impl Core {
         on_rt(async move { background::run_core(&s, reason, deadline).await }).await
     }
 
-    /// «Подтвердить все» of a notification whose payload is not at hand: the drafts the notifications this device
+    /// «Записать все» of a notification whose payload is not at hand: the drafts the notifications this device
     /// showed named, at the versions they named (a draft changed since stays in the inbox).
     pub async fn confirm_all(&self) -> ActionReport {
         let s = self.clone();
         on_rt(async move { background::confirm_named(&s, None).await }).await
     }
 
-    /// «Подтвердить все» of the notification with this payload: exactly the drafts it names, at those versions.
+    /// «Записать все» of the notification with this payload: exactly the drafts it names, at those versions.
     pub async fn confirm_notification(&self, payload: &str) -> ActionReport {
         let (s, payload) = (self.clone(), payload.to_string());
         on_rt(async move { background::confirm_named(&s, Some(&payload)).await }).await
@@ -472,10 +509,12 @@ impl Core {
                 }
             }
             PlatformEvent::Share { paths } => match self.photos.share(paths, String::new()).await {
-                Ok(d) => EventOutcome::Draft(Box::new(d)),
+                Ok(d) => EventOutcome::Sent(Box::new(d)),
                 Err(CaptureError::Empty) => EventOutcome::Nothing,
                 Err(e) => EventOutcome::Error(e.to_string()),
             },
+            // The UI asks «Сообщить о проблеме?» itself (ADR-0006 §5.4).
+            PlatformEvent::Shake => EventOutcome::Nothing,
         }
     }
 }

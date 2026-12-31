@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
@@ -47,9 +48,11 @@ class ProxyActivity : Activity() {
             when (req) {
                 is Request.Permissions -> requestPermissions(req.permissions, REQUEST_CODE)
                 is Request.ForResult -> startActivityForResult(req.build(this), REQUEST_CODE)
+                // A system confirmation (MediaStore.createTrashRequest): its result comes to onActivityResult.
+                is Request.ForSender -> startIntentSenderForResult(req.sender, REQUEST_CODE, null, 0, 0, 0)
             }
         } catch (e: ActivityNotFoundException) {
-            req.outcome.completeExceptionally(BridgeError.unavailable("На телефоне нет приложения для этого"))
+            req.outcome.completeExceptionally(BridgeError.unavailable(L10n.tr("На телефоне нет приложения для этого", "There's no app on the phone for this")))
             finish()
         } catch (e: Exception) {
             Log.w(TAG, "proxy request failed", e)
@@ -115,6 +118,9 @@ class ProxyActivity : Activity() {
 
         /** [build] makes the Intent on the proxy's own Context (contracts need one). */
         class ForResult(val build: (Context) -> Intent, val hold: Boolean) : Request()
+
+        /** A PendingIntent's sender: a system dialog such as MediaStore's trash request. */
+        class ForSender(val sender: IntentSender) : Request()
     }
 
     companion object {
@@ -150,19 +156,22 @@ class ProxyActivity : Activity() {
         suspend fun startForResult(hold: Boolean = false, build: (Context) -> Intent): Outcome =
             launch(Request.ForResult(build, hold))
 
+        /** `startIntentSenderForResult` of [sender] (a system confirmation); returns its result code. */
+        suspend fun startForSender(sender: IntentSender): Outcome = launch(Request.ForSender(sender))
+
         private suspend fun launch(req: Request): Outcome {
             val id = ids.getAndIncrement()
             pending[id] = req
             try {
                 withContext(Dispatchers.Main) {
                     val host = Foreground.current()
-                        ?: throw BridgeError.unavailable("Откройте приложение: запрос можно показать только на экране")
+                        ?: throw BridgeError.unavailable(L10n.tr("Откройте приложение: запрос можно показать только на экране", "Open the app: the request can only be shown on screen"))
                     // No transition: the theme (HzProxy) is translucent without window animations.
                     host.startActivity(Intent(host, ProxyActivity::class.java).putExtra(EXTRA_ID, id))
                 }
                 // Android may refuse to start it (the app went to the background a moment ago).
                 withTimeoutOrNull(START_TIMEOUT_MS) { req.started.await() }
-                    ?: throw BridgeError.unavailable("Окно запроса не открылось: откройте приложение и попробуйте ещё раз")
+                    ?: throw BridgeError.unavailable(L10n.tr("Окно запроса не открылось: откройте приложение и попробуйте ещё раз", "The request window didn't open: open the app and try again"))
                 return req.outcome.await()
             } finally {
                 pending.remove(id)

@@ -20,6 +20,37 @@ service DiaryService {
   // Meals and water changed or deleted after `after_seq` (one sequence for both), oldest first.
   // The app mirrors them into the phone's health store; seq/change_seq is the sync version.
   rpc ListChanges(ListChangesRequest) returns (ListChangesResponse);
+  // Products to add to a meal or a draft by hand (ADR-0004): the person's own history first, then purchases
+  // with known figures, then Open Food Facts (only for a query of ≥ 3 characters, bounded to ~3 s). An empty
+  // query = the most used items of the last 60 days. Nutrition is per 100 g; the app scales it to the grams.
+  rpc SearchFoods(SearchFoodsRequest) returns (SearchFoodsResponse);
+}
+
+message SearchFoodsRequest {
+  string query = 1;
+  int32 limit = 2; // default 20, max 50
+}
+
+enum FoodSource {
+  FOOD_SOURCE_UNSPECIFIED = 0;
+  FOOD_SOURCE_HISTORY = 1; // an item of the person's saved meals
+  FOOD_SOURCE_PURCHASE = 2; // a receipt line with per-100 g figures
+  FOOD_SOURCE_OPENFOODFACTS = 3;
+}
+
+message FoodSuggestion {
+  string name = 1; // as it goes into MealItem.name
+  string brand = 2;
+  Macros per_100g = 3;
+  double grams = 4; // a typical portion: the person's last one (history), the pack (purchase), else 100
+  FoodSource source = 5;
+  int32 uses = 6; // history: how many saved meals had it
+  google.protobuf.Timestamp last_used = 7; // history: last time; purchase: when bought
+  string detail = 8; // a short second line in the person's language: «REWE, 22 дек», «5 раз · последний 150 г»
+}
+
+message SearchFoodsResponse {
+  repeated FoodSuggestion foods = 1;
 }
 
 message DayTargets {

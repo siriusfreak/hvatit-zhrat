@@ -118,6 +118,16 @@ func (s *Service) views(ctx context.Context, userID int64, drafts []postgres.Dra
 	if err != nil {
 		return nil, err
 	}
+	var containerIDs []int64
+	for _, d := range drafts {
+		if d.Entry != nil && d.Entry.Water != nil && d.Entry.Water.ContainerID > 0 {
+			containerIDs = append(containerIDs, d.Entry.Water.ContainerID)
+		}
+	}
+	containers, err := s.store.ContainersByID(ctx, userID, containerIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]View, 0, len(drafts))
 	for _, d := range drafts {
 		v := View{Draft: d, PhotoDims: map[string]PhotoInfo{}}
@@ -144,6 +154,16 @@ func (s *Service) views(ctx context.Context, userID int64, drafts []postgres.Dra
 					}
 					v.PhotoDims[k] = p
 				}
+			}
+		}
+		if d.Entry != nil && d.Entry.Water != nil {
+			// The container's current name (renamed since the proposal); a deleted one keeps its own.
+			if c, ok := containers[d.Entry.Water.ContainerID]; ok && !c.Deleted() && c.Name != d.Entry.Water.Name {
+				e := *d.Entry
+				w := *e.Water
+				w.Name = c.Name
+				e.Water = &w
+				v.Entry = &e
 			}
 		}
 		if r, ok := receipts[d.ReceiptID]; ok && d.ReceiptID > 0 {

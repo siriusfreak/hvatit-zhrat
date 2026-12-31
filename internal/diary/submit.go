@@ -47,58 +47,19 @@ type PhotoGroup struct {
 	Origin        string // auto | camera | gallery | share ("" = gallery)
 	Hint          string // food | receipt | scale | ""
 	Timezone      string // the caller's zone (users.timezone)
+	// JoinNearby: photos the person took, picked or shared (not AUTO) with real capture times join the
+	// open draft of the same meal, or a saved meal of that time (ADR-0004 §5).
+	JoinNearby bool
 }
 
 // SubmitPhotoGroup creates a queued draft from 1..MaxPhotos uploaded photos,
 // ordered by capture time. The same client group id returns the draft it
-// created with duplicate=true. Groups the app found by itself count against
-// AutoDraftsPerDay.
+// created (or joined) with duplicate=true. Groups the app found by itself
+// count against AutoDraftsPerDay. With JoinNearby the photos may join the
+// draft of the same meal instead (SubmitPhotos tells which).
 func (s *Service) SubmitPhotoGroup(ctx context.Context, userID int64, g PhotoGroup) (View, bool, error) {
-	cgid := clipRunes(strings.TrimSpace(g.ClientGroupID), maxGroupIDLen)
-	if v, ok, err := s.existingGroup(ctx, userID, cgid); ok || err != nil {
-		return v, ok, err
-	}
-	origin := g.Origin
-	if origin == "" {
-		origin = OriginGallery
-	}
-	switch origin {
-	case OriginAuto, OriginCamera, OriginGallery, OriginShare:
-	default:
-		return View{}, false, fail(KindInvalid, msgBadOrigin)
-	}
-	keys := uniqueKeys(g.Keys)
-	if len(keys) == 0 || len(keys) > s.opts.MaxPhotos {
-		return View{}, false, failf(KindInvalid, msgPhotoCount, s.opts.MaxPhotos)
-	}
-	keys, times, err := s.ownedPhotos(ctx, userID, keys)
-	if err != nil {
-		return View{}, false, err
-	}
-	from, to := timeRange(times)
-	now := s.now()
-	caption := clipRunes(strings.TrimSpace(g.Caption), maxCaptionRunes)
-	nd := postgres.NewDraft{
-		UserID:        userID,
-		ClientGroupID: cgid,
-		Origin:        origin,
-		Hint:          clipRunes(g.Hint, 32),
-		Inputs:        []postgres.DraftInput{{Kind: inputPhotos, Text: caption, ImageKeys: keys, At: now}},
-		ImageKeys:     keys,
-		PhotoTimes:    times,
-		CapturedFrom:  from,
-		CapturedTo:    to,
-		Timezone:      g.Timezone,
-		Caption:       caption,
-		StatusLine:    lineQueued,
-	}
-	if caption != "" {
-		nd.Thread = []postgres.DraftTurn{{Role: "user", Text: caption, At: now}}
-	}
-	if origin == OriginAuto {
-		nd.DailyLimit = s.opts.AutoDraftsPerDay
-	}
-	return s.insert(ctx, nd)
+	out, err := s.SubmitPhotos(ctx, userID, g)
+	return out.View, out.Duplicate, err
 }
 
 // TextInput is a meal described in words (typed or transcribed).
@@ -138,7 +99,7 @@ func (s *Service) SubmitText(ctx context.Context, userID int64, in TextInput) (V
 		Timezone:      in.Timezone,
 		Caption:       text,
 		Thread:        []postgres.DraftTurn{{Role: "user", Text: text, At: now}},
-		StatusLine:    lineQueued,
+		StatusLine:    lineQueued.RU,
 	})
 }
 
@@ -300,7 +261,7 @@ func (s *Service) EditMealWithText(ctx context.Context, userID, mealID int64, te
 		Caption:      text,
 		EditMealID:   meal.ID,
 		Thread:       []postgres.DraftTurn{{Role: "user", Text: text, At: now}},
-		StatusLine:   lineQueued,
+		StatusLine:   lineQueued.RU,
 	})
 	return v, err
 }

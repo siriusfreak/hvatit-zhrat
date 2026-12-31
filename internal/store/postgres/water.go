@@ -78,30 +78,69 @@ type WaterEntry struct {
 	Source     string // manual | apple_health | health_connect | telegram
 	ExternalID string // "" = none
 	ChangeSeq  int64
+	// From one of the person's containers (ADR-0005): its id, its current name (deleted ones keep theirs) and
+	// the share of it; 0, "", 0 without one.
+	ContainerID   int64
+	ContainerName string
+	Fraction      float64
 }
 
 // ErrWaterNotFound is returned for a water id that is not the user's.
 var ErrWaterNotFound = errors.New("water entry not found")
 
-const waterCols = `id, drunk_at, ml, COALESCE(meal_id, 0), source, COALESCE(external_id, ''), change_seq`
+// waterCols reads a row of water_entries (also in RETURNING: the container's name is a subquery, not a join).
+const waterCols = `id, drunk_at, ml, COALESCE(meal_id, 0), source, COALESCE(external_id, ''), change_seq,
+	COALESCE(container_id, 0), COALESCE((SELECT c.name FROM water_containers c WHERE c.id = water_entries.container_id), ''),
+	COALESCE(fraction, 0)::float8`
 
 func scanWater(row pgx.Row) (WaterEntry, error) {
 	var w WaterEntry
-	err := row.Scan(&w.ID, &w.DrunkAt, &w.ML, &w.MealID, &w.Source, &w.ExternalID, &w.ChangeSeq)
+	err := row.Scan(&w.ID, &w.DrunkAt, &w.ML, &w.MealID, &w.Source, &w.ExternalID, &w.ChangeSeq,
+		&w.ContainerID, &w.ContainerName, &w.Fraction)
 	return w, err
 }
+
+// WaterFrom names the container a glass came from (ADR-0005): ContainerID 0 = none. A container that is not
+// the person's or is deleted is left out (the water is logged anyway).
+type WaterFrom struct {
+	ContainerID int64
+	Fraction    float64 // 0 = not said
+}
+
+// fractionArg is the fraction column's value: NULL when not said.
+func fractionArg(f float64) any {
+	if f <= 0 {
+		return nil
+	}
+	return f
+}
+
+// liveContainerJoin finds the container to link (alias c): the person's live container of that id, else no
+// row (c.id NULL, and the fraction is dropped with it). $1 is the person.
+const liveContainerJoin = `FROM (SELECT 1) one LEFT JOIN water_containers c
+	ON c.id = NULLIF($%d::bigint, 0) AND c.tg_user_id = $1 AND c.deleted_at IS NULL`
 
 // AddWaterEntry logs ml of water drunk at `at`. With an external id the write is idempotent per
 // (source, external id): a repeat inserts nothing and returns the row already there, duplicate = true.
 func (s *Store) AddWaterEntry(ctx context.Context, tgUserID int64, ml int, at time.Time, source, externalID string) (WaterEntry, bool, error) {
+	return s.AddWaterFrom(ctx, tgUserID, ml, at, source, externalID, WaterFrom{})
+}
+
+// AddWaterFrom is AddWaterEntry from one of the person's containers (from.ContainerID 0 = none).
+func (s *Store) AddWaterFrom(ctx context.Context, tgUserID int64, ml int, at time.Time, source, externalID string, from WaterFrom) (WaterEntry, bool, error) {
 	if source == "" {
 		source = "manual"
 	}
+	frac := from.Fraction
+	if from.ContainerID == 0 {
+		frac = 0
+	}
 	w, err := scanWater(s.pool.QueryRow(ctx, `
-		INSERT INTO water_entries (tg_user_id, ml, drunk_at, source, external_id)
-		VALUES ($1, $2, $3, $4, NULLIF($5, ''))
+		INSERT INTO water_entries (tg_user_id, ml, drunk_at, source, external_id, container_id, fraction)
+		SELECT $1, $2, $3, $4, NULLIF($5, ''), c.id, CASE WHEN c.id IS NULL THEN NULL ELSE $7::numeric END
+		`+fmt.Sprintf(liveContainerJoin, 6)+`
 		ON CONFLICT (tg_user_id, source, external_id) WHERE external_id IS NOT NULL DO NOTHING
-		RETURNING `+waterCols, tgUserID, ml, at, source, externalID))
+		RETURNING `+waterCols, tgUserID, ml, at, source, externalID, from.ContainerID, fractionArg(frac)))
 	if err == nil {
 		return w, false, nil
 	}
@@ -171,6 +210,25 @@ func (s *Store) UndoLastGlass(ctx context.Context, tgUserID int64, from, to time
 		return WaterEntry{}, false, fmt.Errorf("undo last glass: %w", err)
 	}
 	return w, true, nil
+}
+
+// WaterByIDs loads the user's water rows with these ids, in the order of ids (missing ones left out).
+func (s *Store) WaterByIDs(ctx context.Context, tgUserID int64, ids []int64) ([]WaterEntry, error) {
+	list, err := s.waterByIDs(ctx, tgUserID, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]WaterEntry, len(list))
+	for _, w := range list {
+		byID[w.ID] = w
+	}
+	out := make([]WaterEntry, 0, len(ids))
+	for _, id := range ids {
+		if w, ok := byID[id]; ok {
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 
 // waterByIDs loads the user's water rows with these ids (order not kept).

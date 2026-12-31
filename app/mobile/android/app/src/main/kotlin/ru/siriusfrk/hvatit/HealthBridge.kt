@@ -56,8 +56,11 @@ object HealthBridge {
     private const val KEY_REQUESTED = "requested"
     private const val HC_PACKAGE = "com.google.android.apps.healthdata"
 
-    private const val READ_IN_FOREGROUND_ONLY =
-        "Health Connect отдаёт данные только открытому приложению: заберу их, когда заглянете"
+    private val READ_IN_FOREGROUND_ONLY: String
+        get() = L10n.tr(
+            "Health Connect отдаёт данные только открытому приложению: заберу их, когда заглянете",
+            "Health Connect only gives data to an open app: I'll pick it up next time you open it",
+        )
 
     /** Health Connect accepts at most 1000 records per insert. */
     private const val CHUNK = 500
@@ -70,8 +73,8 @@ object HealthBridge {
     private fun client(context: Context): HealthConnectClient = when (sdkStatus(context)) {
         HealthConnectClient.SDK_AVAILABLE -> HealthConnectClient.getOrCreate(context)
         HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED ->
-            throw BridgeError.unavailable("Установите или обновите Health Connect")
-        else -> throw BridgeError.unavailable("Health Connect недоступен на этом телефоне")
+            throw BridgeError.unavailable(L10n.tr("Установите или обновите Health Connect", "Install or update Health Connect"))
+        else -> throw BridgeError.unavailable(L10n.tr("Health Connect недоступен на этом телефоне", "Health Connect isn't available on this phone"))
     }
 
     suspend fun status(context: Context): JSONObject {
@@ -258,7 +261,7 @@ object HealthBridge {
         val days = a.optInt("days", 7).coerceIn(1, 90)
         val granted = client.permissionController.getGrantedPermissions()
         val needed = listOf(HealthScopes.READ_STEPS, HealthScopes.READ_ACTIVE_CALORIES).filter { it in granted }
-        if (needed.isEmpty()) throw BridgeError.denied("Нет доступа к шагам и активности в Health Connect")
+        if (needed.isEmpty()) throw BridgeError.denied(L10n.tr("Нет доступа к шагам и активности в Health Connect", "No access to steps and activity in Health Connect"))
         return reading(granted, needed) { daily(client, days, granted) }
     }
 
@@ -334,7 +337,7 @@ object HealthBridge {
                 ).setPackage("com.android.vending"),
                 Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=$HC_PACKAGE".toUri()),
             )
-            else -> throw BridgeError.unavailable("Health Connect недоступен на этом телефоне")
+            else -> throw BridgeError.unavailable(L10n.tr("Health Connect недоступен на этом телефоне", "Health Connect isn't available on this phone"))
         }
         withContext(Dispatchers.Main) {
             val host = Foreground.current()
@@ -350,7 +353,7 @@ object HealthBridge {
                     false
                 }
             }
-            if (!opened) throw BridgeError.unavailable("Не удалось открыть Health Connect")
+            if (!opened) throw BridgeError.unavailable(L10n.tr("Не удалось открыть Health Connect", "Couldn't open Health Connect"))
         }
         return JSONObject()
     }
@@ -383,7 +386,7 @@ object HealthBridge {
         val end = start.plusSeconds(60)
         val rules = ZoneId.systemDefault().rules
         val ml = w.getDouble("ml")
-        if (ml <= 0) throw BridgeError.invalidArgs("Объём воды должен быть больше нуля")
+        if (ml <= 0) throw BridgeError.invalidArgs(L10n.tr("Объём воды должен быть больше нуля", "The amount of water must be above zero"))
         return HydrationRecord(
             startTime = start,
             startZoneOffset = rules.getOffset(start),

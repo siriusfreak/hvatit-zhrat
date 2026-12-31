@@ -27,7 +27,9 @@ use crate::{
     icons::{Ic, icon, icon_w},
     marks,
     screens::{
-        onboarding::kit::{self, back_action, back_label, bottom, centred, modal, screen, top},
+        onboarding::kit::{
+            self, back_action, back_label, bottom, centred, modal, screen_with, top,
+        },
         settings::account::{AccountStore, Busy},
     },
     shell::{Env, routes::Route},
@@ -151,7 +153,7 @@ impl DeleteScreen {
             .border_color(p.bad_ink)
             .cursor_pointer()
             .role(Role::Button)
-            .aria_label("Удалить аккаунт и данные")
+            .aria_label(t!("Удалить аккаунт и данные", "Delete account and data"))
             .children(fill)
             .child(
                 l.role(row(), BUTTON_L)
@@ -164,9 +166,9 @@ impl DeleteScreen {
                     .text_color(p.bad_ink)
                     .child(div().flex_none().child(lead))
                     .child(div().min_w_0().text_center().child(if deleting {
-                        "Удаляю…"
+                        t!("Удаляю…", "Deleting…")
                     } else {
-                        "Удерживай, чтобы удалить"
+                        t!("Удерживай, чтобы удалить", "Hold to delete")
                     })),
             )
             .on_mouse_down(
@@ -206,11 +208,14 @@ impl DeleteScreen {
         let cancel2 = cancel.clone();
         let card = dialog(
             &l,
-            "Удалить навсегда?",
-            "Удалится всё, и вернуть не получится.",
+            t!("Удалить навсегда?", "Delete for good?"),
+            t!(
+                "Удалится всё, и вернуть не получится.",
+                "Everything goes, and there's no getting it back.",
+            ),
             vec![
                 Btn::new("delete-confirm", BtnKind::DangerOutline, BtnSize::M)
-                    .label("Удалить аккаунт и данные")
+                    .label(t!("Удалить аккаунт и данные", "Delete account and data"))
                     .block()
                     .mark("delete-confirm")
                     .on_click(move |_, _, cx| {
@@ -222,7 +227,7 @@ impl DeleteScreen {
                     })
                     .into_any_element(),
                 Btn::new("delete-cancel", BtnKind::Tertiary, BtnSize::M)
-                    .label("Отмена")
+                    .label(t!("Отмена", "Cancel"))
                     .block()
                     .mark("delete-cancel")
                     .on_click(move |_, w, cx| cancel2(w, cx))
@@ -270,20 +275,22 @@ impl Render for DeleteScreen {
                 .into_any_element(),
         };
         let meals = summary.as_ref().map(|s| {
-            format!(
-                "{}, вода, движение и вес",
-                count(s.meals as i64, words::MEALS_FOOD)
+            let meals = count(s.meals as i64, words::MEALS_FOOD);
+            tf!(
+                "{meals}, вода, движение и вес",
+                "{meals}, water, movement and weight"
             )
         });
         let photos = summary.as_ref().map(|s| {
+            let photos = count(s.photos as i64, words::PHOTOS);
             if s.receipts > 0 {
-                format!(
-                    "{} на сервере и {}",
-                    count(s.photos as i64, words::PHOTOS),
-                    count(s.receipts as i64, words::RECEIPTS)
+                let receipts = count(s.receipts as i64, words::RECEIPTS);
+                tf!(
+                    "{photos} на сервере и {receipts}",
+                    "{photos} on the server and {receipts}"
                 )
             } else {
-                format!("{} на сервере", count(s.photos as i64, words::PHOTOS))
+                tf!("{photos} на сервере", "{photos} on the server")
             }
         });
         let retry = failed.as_ref().map(|e| {
@@ -311,12 +318,23 @@ impl Render for DeleteScreen {
                     col()
                         .flex_1()
                         .min_w_0()
-                        .child(text(&l, BODY_M, p.ink, "Дневник в Telegram тоже удалится"))
+                        .child(text(
+                            &l,
+                            BODY_M,
+                            p.ink,
+                            t!(
+                                "Дневник в Telegram тоже удалится",
+                                "Your Telegram diary goes too",
+                            ),
+                        ))
                         .child(text(
                             &l,
                             CAPTION,
                             p.ink2,
-                            "Он привязан к этому аккаунту: бот начнёт с нуля.",
+                            t!(
+                                "Он привязан к этому аккаунту: бот начнёт с нуля.",
+                                "It's linked to this account: the bot starts from scratch.",
+                            ),
                         )),
                 )
         });
@@ -325,8 +343,19 @@ impl Render for DeleteScreen {
             .flex_1()
             .px(px(20.))
             .pt(px(4.))
-            .child(text(&l, H1, p.ink, "Удалить аккаунт?"))
-            .child(text(&l, BODY, p.ink2, "Удалится всё, и вернуть не получится:").mt(px(8.)))
+            .child(text(&l, H1, p.ink, Route::DeleteAccount.title()))
+            .child(
+                text(
+                    &l,
+                    BODY,
+                    p.ink2,
+                    t!(
+                        "Удалится всё, и вернуть не получится:",
+                        "Everything goes, and there's no getting it back:",
+                    ),
+                )
+                .mt(px(8.)),
+            )
             .child(
                 col()
                     .gap(px(10.))
@@ -335,15 +364,24 @@ impl Render for DeleteScreen {
                         Ic::Utensils,
                         "delete-meals-loading",
                         meals,
-                        "Все приёмы пищи, вода, движение и вес",
+                        t!(
+                            "Все приёмы пищи, вода, движение и вес",
+                            "All meals, water, movement and weight",
+                        ),
                     ))
                     .child(counted(
                         Ic::Images,
                         "delete-photos-loading",
                         photos,
-                        "Все фото на сервере и чеки",
+                        t!(
+                            "Все фото на сервере и чеки",
+                            "All photos on the server and receipts",
+                        ),
                     ))
-                    .child(item(Ic::PiggyBank, "Профиль, норма и банк".into())),
+                    .child(item(
+                        Ic::PiggyBank,
+                        t!("Профиль, норма и банк", "Profile, targets and bank").into(),
+                    )),
             )
             .children(retry)
             .children(warning)
@@ -352,33 +390,37 @@ impl Render for DeleteScreen {
                     &l,
                     CAPTION,
                     p.ink3,
-                    "Фото на телефоне и в Здоровье останутся. Вход через Google или Яндекс тоже останется — он общий для других приложений.",
+                    t!(
+                        "Фото на телефоне и в Здоровье останутся. Вход через Google или Яндекс тоже останется — он общий для других приложений.",
+                        "Photos on the phone and in Health stay. Your Google or Yandex sign-in stays too: it's shared with other apps.",
+                    ),
                 )
                 .mt(px(12.)),
-            )
-            .child(
-                bottom(cx, 0., 42.)
+            );
+        let foot = bottom(cx, 20., 42.)
                     .child(self.hold_button(cx))
                     .child(
                         text(
                             &l,
                             CAPTION,
                             p.ink3,
-                            "2\u{00A0}секунды · с VoiceOver и TalkBack — двойное касание и подтверждение",
+                            t!(
+                                "2\u{00A0}секунды · с VoiceOver и TalkBack — двойное касание и подтверждение",
+                                "2\u{00A0}seconds · with VoiceOver or TalkBack: double-tap and confirm",
+                            ),
                         )
                         .text_center(),
                     )
                     .child(centred(
                         Btn::new("delete-keep", BtnKind::Tertiary, BtnSize::M)
-                            .label("Оставить всё как есть")
+                            .label(t!("Оставить всё как есть", "Keep everything as it is"))
                             .mark("delete-keep")
                             .on_click(move |_, _, cx| {
                                 nav.update(cx, |n, cx| {
                                     n.back(cx);
                                 })
                             }),
-                    )),
-            );
+                    ));
         let top_bar = top(
             &l,
             Some((
@@ -389,6 +431,6 @@ impl Render for DeleteScreen {
             None,
         );
         let dialog = self.confirm.then(|| self.confirm_dialog(window, cx));
-        screen("delete", &l, top_bar, body, cx).children(dialog)
+        screen_with("delete", &l, top_bar, body, foot, cx).children(dialog)
     }
 }

@@ -22,10 +22,18 @@
 //!
 //! Manual input (picker, camera, «Поделиться») is a [`ManualJob`]: uploaded and submitted at once, retried by
 //! later passes when the network was away.
+//!
+//! [`cleanup`]: Settings «Удалять фото записанных приёмов из галереи» (the library photos of confirmed meals,
+//! in batches behind one system confirmation).
+pub mod cleanup;
+
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64},
+    },
     time::{Duration, Instant},
 };
 
@@ -165,6 +173,29 @@ fn is_closed(g: &Group, now_ms: i64) -> bool {
     }
 }
 
+/// What a manual submission ended with: the draft, and whether the photos joined an existing one (ADR-0004 §5)
+/// — a draft of the same meal, or an EDIT draft of a saved meal (`joined_meal_id`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sent {
+    pub draft: pb::Draft,
+    pub joined: bool,
+    pub joined_meal_id: i64,
+    /// The group's own id: `DetachDraftPhotos.join_id` splits these photos off again.
+    pub group_id: String,
+}
+
+/// Whether photos sent by hand ask to join the draft of their meal: only with a real capture time (the camera's
+/// shot; every picked photo dated by the library; every shared file dated by its EXIF).
+pub fn joins_nearby(origin: pb::DraftOrigin, images: &[ExportedImage]) -> bool {
+    match origin {
+        pb::DraftOrigin::Camera => true,
+        pb::DraftOrigin::Gallery | pb::DraftOrigin::Share => {
+            !images.is_empty() && images.iter().all(|i| i.taken_ms.is_some())
+        }
+        _ => false,
+    }
+}
+
 /// A stable UUID (version 8) for `kind` of `asset` on this installation: the same asset gives the same id
 /// after the state files are lost.
 pub fn derive_id(kind: &str, installation_id: &str, asset: &str) -> String {
@@ -247,15 +278,39 @@ pub enum StopReason {
 impl StopReason {
     pub fn message(self) -> &'static str {
         match self {
-            StopReason::Deadline => "Не успел всё — догружу в следующий раз",
-            StopReason::UploadCap => "Остальное догружу чуть позже",
-            StopReason::Offline => "Нет связи — догружу, когда появится",
-            StopReason::StorageDown => "Хранилище фото на сервере прилегло — попробую позже",
-            StopReason::ConsentRequired => "Нужно согласие на распознавание фото",
-            StopReason::Limit => "На сегодня лимит фото исчерпан — продолжу завтра",
-            StopReason::NoAccess => "Нет доступа к фото — разреши его в настройках",
-            StopReason::SignedOut => "Нужно войти заново",
-            StopReason::AccountClosed => "Доступ к сервису пока не открыт",
+            StopReason::Deadline => t!(
+                "Не успел всё — догружу в следующий раз",
+                "Didn't get to everything — I'll upload the rest next time"
+            ),
+            StopReason::UploadCap => t!(
+                "Остальное догружу чуть позже",
+                "I'll upload the rest a bit later"
+            ),
+            StopReason::Offline => t!(
+                "Нет связи — догружу, когда появится",
+                "No connection — I'll upload once it's back"
+            ),
+            StopReason::StorageDown => t!(
+                "Хранилище фото на сервере прилегло — попробую позже",
+                "The server's photo storage is down — I'll try later"
+            ),
+            StopReason::ConsentRequired => t!(
+                "Нужно согласие на распознавание фото",
+                "Photo recognition needs your consent"
+            ),
+            StopReason::Limit => t!(
+                "На сегодня лимит фото исчерпан — продолжу завтра",
+                "Today's photo limit is used up — I'll continue tomorrow"
+            ),
+            StopReason::NoAccess => t!(
+                "Нет доступа к фото — разреши его в настройках",
+                "No access to photos — allow it in Settings"
+            ),
+            StopReason::SignedOut => t!("Нужно войти заново", "Please sign in again"),
+            StopReason::AccountClosed => t!(
+                "Доступ к сервису пока не открыт",
+                "You don't have access yet"
+            ),
         }
     }
 
@@ -283,7 +338,7 @@ pub struct PhotoProgress {
     /// Photos in groups that have not settled yet.
     pub waiting: usize,
     pub stop: Option<StopReason>,
-    /// Russian, ready to show.
+    /// In the person's language, ready to show.
     pub message: String,
 }
 
@@ -292,32 +347,44 @@ impl PhotoProgress {
         self.message = match (self.phase, self.stop) {
             (Phase::Idle, Some(s)) => s.message().to_string(),
             (_, Some(s)) if s.needs_person() => s.message().to_string(),
-            (Phase::Scanning, _) => "Ищу новые фото…".to_string(),
+            (Phase::Scanning, _) => t!("Ищу новые фото…", "Looking for new photos…").to_string(),
             (Phase::Uploading, _) => {
                 let i = (self.uploaded + 1).min(self.to_upload.max(1));
                 if self.found > 0 {
-                    format!(
+                    tf!(
                         "Нашёл {}, загружаю {i} из {}",
+                        "Found {}, uploading {i} of {}",
                         format::count(self.found as i64, words::PHOTOS),
                         self.to_upload
                     )
                 } else {
-                    format!("Загружаю фото {i} из {}", self.to_upload)
+                    tf!(
+                        "Загружаю фото {i} из {}",
+                        "Uploading photo {i} of {}",
+                        self.to_upload
+                    )
                 }
             }
-            (Phase::Submitting, _) => "Собираю черновики…".to_string(),
+            (Phase::Submitting, _) => {
+                t!("Собираю черновики…", "Putting drafts together…").to_string()
+            }
             (Phase::Idle, None) => {
                 if self.submitted > 0 {
-                    format!(
+                    tf!(
                         "Готово: {} на разборе",
+                        "Done: {} being analyzed",
                         format::count(self.submitted as i64, words::DRAFTS)
                     )
                 } else if self.waiting > 0 {
-                    "Жду — вдруг будет ещё фото к этому приёму".to_string()
+                    t!(
+                        "Жду — вдруг будет ещё фото к этому приёму",
+                        "Waiting in case more photos of this meal show up"
+                    )
+                    .to_string()
                 } else if self.found == 0 {
-                    "Новых фото с едой нет".to_string()
+                    t!("Новых фото с едой нет", "No new food photos").to_string()
                 } else {
-                    "Всё загружено".to_string()
+                    t!("Всё загружено", "All uploaded").to_string()
                 }
             }
         };
@@ -413,7 +480,7 @@ pub enum CaptureError {
     Platform(PlatformError),
     #[error("{0}")]
     Api(ApiError),
-    #[error("Нечего отправлять: фото не нашлись")]
+    #[error("{}", t!("Нечего отправлять: фото не нашлись", "Nothing to send: the photos weren't found"))]
     Empty,
 }
 
@@ -501,6 +568,13 @@ struct Inner {
     progress: Observable<PhotoProgress>,
     running: AsyncMutex<()>,
     clock: Clock,
+    /// The gallery cleanup ([`cleanup`]): one batch at a time, only in the foreground, debounced by generation.
+    cleaning: AsyncMutex<()>,
+    foreground: AtomicBool,
+    cleanup_gen: AtomicU64,
+    cleanup: Observable<cleanup::CleanupView>,
+    foreground_delay_ms: AtomicU64,
+    confirm_delay_ms: AtomicU64,
 }
 
 impl PhotoPipeline {
@@ -546,6 +620,12 @@ impl PhotoPipeline {
     ) -> Self {
         let mut first = PhotoProgress::default();
         first.render();
+        let gallery = store.load::<crate::storage::GalleryCleanup>();
+        let view = cleanup::CleanupView {
+            enabled: cleanup::active(&store.load::<Settings>()),
+            deleted_total: gallery.deleted_total,
+            pending: gallery.pending.len(),
+        };
         Self {
             inner: Arc::new(Inner {
                 platform,
@@ -556,6 +636,12 @@ impl PhotoPipeline {
                 progress: Observable::new(first),
                 running: AsyncMutex::new(()),
                 clock,
+                cleaning: AsyncMutex::new(()),
+                foreground: AtomicBool::new(false),
+                cleanup_gen: AtomicU64::new(0),
+                cleanup: Observable::new(view),
+                foreground_delay_ms: AtomicU64::new(cleanup::FOREGROUND_DELAY.as_millis() as u64),
+                confirm_delay_ms: AtomicU64::new(cleanup::CONFIRM_DEBOUNCE.as_millis() as u64),
             }),
         }
     }
@@ -591,14 +677,18 @@ impl PhotoPipeline {
                 st = photos.request().await?;
             }
             if !st.auto_supported {
-                return Err(PlatformError::unavailable(
+                return Err(PlatformError::unavailable(t!(
                     "Эта версия приложения сама фото не смотрит — добавляй их вручную",
-                ));
+                    "This version of the app doesn't look through photos itself — add them by hand"
+                )));
             }
             if !matches!(st.status, PhotoAccess::Authorized | PhotoAccess::Limited) {
                 return Err(PlatformError::new(
                     ErrorCode::Denied,
-                    "Нет доступа к фото — разреши его в настройках",
+                    t!(
+                        "Нет доступа к фото — разреши его в настройках",
+                        "No access to photos — allow it in Settings"
+                    ),
                 ));
             }
             let already = s.inner.store.load::<Settings>().auto_import.enabled;
@@ -628,7 +718,8 @@ impl PhotoPipeline {
         .await
     }
 
-    /// Switches the loop off; photos found but not submitted yet are forgotten (nothing more goes out).
+    /// Switches the loop off; photos found but not submitted yet are forgotten (nothing more goes out). The gallery
+    /// cleanup works only with the loop, so it is switched off too (what waits is dropped, the counter stays).
     pub async fn disable(&self) {
         let s = self.clone();
         on_rt(async move {
@@ -641,6 +732,7 @@ impl PhotoPipeline {
             });
             let _ = store.remove::<ScanCursor>();
             s.show(|p| *p = PhotoProgress::default());
+            s.set_gallery_cleanup(false);
         })
         .await
     }
@@ -1096,7 +1188,13 @@ impl PhotoPipeline {
             None => return Err(StopReason::Deadline),
             Some(Ok(e)) => e,
             Some(Err(e)) if e.code == ErrorCode::NotFound => {
-                self.give_up(asset_id, "фото удалено из медиатеки");
+                self.give_up(
+                    asset_id,
+                    t!(
+                        "фото удалено из медиатеки",
+                        "the photo was deleted from the library"
+                    ),
+                );
                 return Ok(false);
             }
             Some(Err(e)) if e.code == ErrorCode::Denied => return Err(StopReason::NoAccess),
@@ -1110,7 +1208,7 @@ impl PhotoPipeline {
         let data = match data {
             Ok(d) if !d.is_empty() => d,
             Ok(_) => {
-                self.back_off(asset_id, "пустой файл экспорта");
+                self.back_off(asset_id, t!("пустой файл экспорта", "empty export file"));
                 return Ok(false);
             }
             Err(e) => {
@@ -1142,7 +1240,13 @@ impl PhotoPipeline {
             Ok(resp) => {
                 let photo = resp.photo.unwrap_or_default();
                 if photo.key.is_empty() {
-                    self.back_off(asset_id, "сервер не вернул ключ фото");
+                    self.back_off(
+                        asset_id,
+                        t!(
+                            "сервер не вернул ключ фото",
+                            "the server returned no photo key"
+                        ),
+                    );
                     return Ok(false);
                 }
                 let _ = self.inner.store.update::<PhotoQueue, _>(|q| {
@@ -1246,6 +1350,7 @@ impl PhotoPipeline {
             caption: String::new(),
             origin: pb::DraftOrigin::Auto as i32,
             hint: hint_of(g.kind) as i32,
+            join_nearby: false,
         };
         // Cut by the deadline: nothing is recorded; the next pass submits again with the same id ("duplicate").
         let Some(submitted) = within(
@@ -1293,6 +1398,7 @@ impl PhotoPipeline {
                     client_group_id: g.id.clone(),
                     kind: g.kind,
                     asset_ids: asset_ids.clone(),
+                    taken_ms: members.iter().map(|p| p.taken_ms).collect(),
                     keys,
                     first_ms: members.first().map(|p| p.taken_ms).unwrap_or(g.first_ms),
                     last_ms: members.last().map(|p| p.taken_ms).unwrap_or(g.last_ms),
@@ -1426,7 +1532,10 @@ impl PhotoPipeline {
                     let draft = resp.draft.unwrap_or_default();
                     let _ = self.inner.store.update::<GroupDrafts, _>(|m| {
                         if let Some(g) = m.groups.get_mut(&gid) {
+                            // A group noted before `taken_ms` existed: unknown fingerprints for its first photos.
+                            g.taken_ms.resize(g.asset_ids.len(), 0);
                             g.asset_ids.extend(ids.iter().cloned());
+                            g.taken_ms.extend(ready.iter().map(|p| p.taken_ms));
                             g.keys.extend(keys.iter().cloned());
                             g.first_ms = g.first_ms.min(first);
                             g.last_ms = g.last_ms.max(last);
@@ -1513,22 +1622,28 @@ impl PhotoPipeline {
 
     /// The person sent photos by hand (picker, camera, share): uploaded and submitted as one draft now.
     /// When the network is away the job stays queued and later passes finish it.
+    ///
+    /// Photos with a real capture time ask to join the draft of the same meal (`join_nearby`, ADR-0004 §5.1):
+    /// the camera's always, the picker's when every photo has its library date, shared ones when every file has
+    /// an EXIF time (the time of sharing says nothing: an old photo can be shared).
     pub async fn submit_images(
         &self,
         images: Vec<ExportedImage>,
         origin: pb::DraftOrigin,
         caption: String,
-    ) -> Result<pb::Draft, CaptureError> {
+    ) -> Result<Sent, CaptureError> {
         let s = self.clone();
         on_rt(async move {
             if images.is_empty() {
                 return Err(CaptureError::Empty);
             }
             let now = s.now();
+            let join = joins_nearby(origin, &images);
             let job = ManualJob {
                 client_group_id: uuid::Uuid::new_v4().to_string(),
                 origin: origin as i32,
                 caption,
+                join,
                 created_ms: now,
                 // Processed right here; a pass picks it up only if this attempt dies with the process.
                 next_try_ms: now + 5 * MINUTE_MS,
@@ -1562,7 +1677,7 @@ impl PhotoPipeline {
     }
 
     /// The system picker → one draft (`None` when the person closed the picker).
-    pub async fn pick(&self, max: u32, caption: String) -> Result<Option<pb::Draft>, CaptureError> {
+    pub async fn pick(&self, max: u32, caption: String) -> Result<Option<Sent>, CaptureError> {
         let items = match self.inner.platform.photos.pick(max).await {
             Ok(items) => items,
             Err(e) if e.code == ErrorCode::Cancelled => return Ok(None),
@@ -1577,7 +1692,7 @@ impl PhotoPipeline {
     }
 
     /// The camera → one draft (`None` when the person closed it).
-    pub async fn capture(&self, caption: String) -> Result<Option<pb::Draft>, CaptureError> {
+    pub async fn capture(&self, caption: String) -> Result<Option<Sent>, CaptureError> {
         let shot = match self.inner.platform.photos.capture().await {
             Ok(s) => s,
             Err(e) if e.code == ErrorCode::Cancelled => return Ok(None),
@@ -1591,26 +1706,24 @@ impl PhotoPipeline {
     }
 
     /// Images shared into the app (`PlatformEvent::Share`).
-    pub async fn share(
-        &self,
-        paths: Vec<PathBuf>,
-        caption: String,
-    ) -> Result<pb::Draft, CaptureError> {
+    pub async fn share(&self, paths: Vec<PathBuf>, caption: String) -> Result<Sent, CaptureError> {
+        let tz = self.inner.tz.get();
         let images = paths
             .into_iter()
             .map(|path| ExportedImage {
+                // The EXIF time when the file has one: such photos may join the draft of their meal.
+                taken_ms: crate::fake::exif_taken_ms(&path, &tz),
                 path,
                 width: 0,
                 height: 0,
                 bytes: 0,
-                taken_ms: None,
             })
             .collect();
         self.submit_images(images, pb::DraftOrigin::Share, caption)
             .await
     }
 
-    async fn process_manual(&self, id: &str) -> Result<pb::Draft, CaptureError> {
+    async fn process_manual(&self, id: &str) -> Result<Sent, CaptureError> {
         let store = &self.inner.store;
         let Some(job) = store
             .load::<PhotoQueue>()
@@ -1719,6 +1832,7 @@ impl PhotoPipeline {
             caption: job.caption.clone(),
             origin: job.origin,
             hint: pb::PhotoHint::Unspecified as i32,
+            join_nearby: job.join,
         };
         match self.inner.backend.submit_photo_group(req).await {
             Ok(resp) => {
@@ -1727,7 +1841,12 @@ impl PhotoPipeline {
                 for i in &job.items {
                     let _ = std::fs::remove_file(&i.path);
                 }
-                Ok(resp.draft.unwrap_or_default())
+                Ok(Sent {
+                    draft: resp.draft.unwrap_or_default(),
+                    joined: resp.joined,
+                    joined_meal_id: resp.joined_meal_id,
+                    group_id: job.client_group_id.clone(),
+                })
             }
             Err(e) => {
                 fail(&e);
@@ -1757,9 +1876,9 @@ impl PhotoPipeline {
                     r.stop = Some(StopReason::Deadline);
                     return;
                 }
-                Some(Ok(d)) => {
+                Some(Ok(sent)) => {
                     r.manual_done += 1;
-                    r.drafts.push(d);
+                    r.drafts.push(sent.draft);
                 }
                 Some(Err(CaptureError::Api(e))) => {
                     r.errors.push(format!("manual: {}", e.message));
@@ -1790,6 +1909,7 @@ impl PhotoPipeline {
             .inner
             .store
             .update_changed::<GroupDrafts, _>(|m| note_into(m, drafts, now));
+        self.collect_confirmed(drafts);
     }
 
     /// The open drafts (ListDrafts without closed ones). `complete` = the list was not cut by its limit, so
@@ -1810,6 +1930,7 @@ impl PhotoPipeline {
                 }
             }
         });
+        self.collect_confirmed(drafts);
     }
 
     /// The person removed a card of a group that never left the phone («Удалить черновик» on S13): its photos

@@ -86,6 +86,12 @@ pub struct NativePlatform {
 }
 
 #[derive(Deserialize)]
+struct Languages {
+    #[serde(default)]
+    languages: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Opened {
     #[serde(default = "yes")]
     opened: bool,
@@ -236,6 +242,27 @@ impl System for NativePlatform {
         self.op("app.info", json!({}))
     }
 
+    /// `app.languages`; a native side without the op (an older build) answers with an error: the locale of
+    /// `app.info` then.
+    fn languages(&self) -> BoxFuture<'static, PResult<Vec<String>>> {
+        let fut = self.op::<Languages>("app.languages", json!({}));
+        let info = self.info();
+        Box::pin(async move {
+            match fut.await {
+                Ok(l) if !l.languages.is_empty() => Ok(l.languages),
+                _ => Ok(vec![info.await?.locale]),
+            }
+        })
+    }
+
+    /// `app.set_language`; an older native side answers `unavailable`, which is only logged.
+    fn set_language(&self, choice: crate::i18n::LanguageChoice, locale: crate::i18n::Locale) {
+        self.fire(
+            "app.set_language",
+            json!({ "choice": choice, "locale": locale.code() }),
+        );
+    }
+
     fn open_settings(&self) -> BoxFuture<'static, PResult<()>> {
         self.unit("app.open_settings", json!({}))
     }
@@ -245,7 +272,10 @@ impl System for NativePlatform {
         Box::pin(async move {
             match fut.await? {
                 Opened { opened: true } => Ok(()),
-                Opened { opened: false } => Err(PlatformError::unavailable("ссылку нечем открыть")),
+                Opened { opened: false } => Err(PlatformError::unavailable(t!(
+                    "ссылку нечем открыть",
+                    "nothing here can open the link"
+                ))),
             }
         })
     }
@@ -261,6 +291,47 @@ impl System for NativePlatform {
     fn keyboard(&self, show: bool, kind: KeyboardKind) {
         self.fire("app.keyboard", json!({ "show": show, "kind": kind }));
     }
+
+    fn status_bar(&self, light: bool) {
+        self.fire("app.status_bar", json!({ "light": light }));
+    }
+
+    fn to_background(&self) {
+        self.fire("app.move_to_back", json!({}));
+    }
+
+    /// `app.shake`; a native side without the op (`not_found`, `invalid_args`) or without a sensor
+    /// (`unavailable`) has no shake.
+    fn set_shake(&self, enabled: bool) -> BoxFuture<'static, PResult<bool>> {
+        let fut = self.op::<Shake>("app.shake", json!({ "enabled": enabled }));
+        Box::pin(async move {
+            match fut.await {
+                Ok(s) => Ok(s.supported),
+                Err(e)
+                    if matches!(
+                        e.code,
+                        ErrorCode::NotFound | ErrorCode::InvalidArgs | ErrorCode::Unavailable
+                    ) =>
+                {
+                    Ok(false)
+                }
+                Err(e) => Err(e),
+            }
+        })
+    }
+
+    fn screenshot(&self, max_edge: u32, quality: f32) -> BoxFuture<'static, PResult<Screenshot>> {
+        self.op(
+            "app.screenshot",
+            json!({ "max_edge": max_edge, "quality": quality }),
+        )
+    }
+}
+
+#[derive(Deserialize)]
+struct Shake {
+    #[serde(default)]
+    supported: bool,
 }
 
 impl AuthBrowser for NativePlatform {
@@ -338,6 +409,12 @@ impl PhotoLibrary for NativePlatform {
 
     fn capture(&self) -> BoxFuture<'static, PResult<ExportedImage>> {
         self.op("camera.capture", json!({}))
+    }
+
+    fn delete(&self, assets: Vec<DeleteAsset>) -> BoxFuture<'static, PResult<DeleteOutcome>> {
+        let ids: Vec<&str> = assets.iter().map(|a| a.id.as_str()).collect();
+        let taken: Vec<i64> = assets.iter().map(|a| a.taken_ms).collect();
+        self.op("photos.delete", json!({ "ids": ids, "taken_ms": taken }))
     }
 }
 

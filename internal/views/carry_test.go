@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 )
 
 var yesterday = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
@@ -95,5 +97,21 @@ func TestCarryRows(t *testing.T) {
 	}
 	if CarryPerDay(1000, 3) != 334 || CarryPerDay(600, 3) != 200 || CarryPerDay(5, 0) != 0 {
 		t.Error("per day is the amount divided up, rounded up")
+	}
+}
+
+func TestCarrySkipMessageInEnglish(t *testing.T) {
+	tol := CarryPlan{Skip: CarrySkipWithinTolerance, EatenKcal: 1990, TargetKcal: 2000}
+	if msg := tol.SkipMessageIn(i18n.EN); !strings.Contains(msg, "1,990\u00a0kcal") || !strings.Contains(msg, "2,000\u00a0kcal") {
+		t.Fatalf("english tolerance message: %q", msg)
+	}
+	if tol.SkipMessageIn(i18n.RU) != tol.SkipMessage() {
+		t.Fatal("Russian must stay the bot's words")
+	}
+	for _, s := range []CarrySkip{CarrySkipNoTargets, CarrySkipAlreadyCarried, CarrySkipNoEntries, CarrySkipIncompleteDay, CarrySkipWithinTolerance} {
+		msg := (CarryPlan{Skip: s}).SkipMessageIn(i18n.EN)
+		if msg == "" || strings.ContainsFunc(msg, func(r rune) bool { return r >= 'А' && r <= 'я' }) {
+			t.Fatalf("skip %v: %q", s, msg)
+		}
 	}
 }

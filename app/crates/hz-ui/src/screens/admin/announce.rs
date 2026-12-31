@@ -6,8 +6,8 @@
 //! «Отмена». The draft is kept while the person moves between screens.
 
 use gpui::{
-    AppContext as _, BoxShadow, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, point,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -18,14 +18,15 @@ use hz_core::platform::KeyboardKind;
 
 use crate::{
     components::{Btn, BtnKind, BtnSize, col, controls::toggle, surface::card, text},
-    design::{BODY, CAPTION, LABEL, R_LG, look},
+    design::{BODY, CAPTION, LABEL, R_LG, look, sh_focus},
     fmt::count,
     icons::{Ic, icon},
+    keyboard::SoftField as _,
     marks,
-    platform::{keyboard, keyboard_down_on_release},
     screens::{
         onboarding::kit::{
-            self, SRow, back_action, back_label, bottom, centred, rows, screen, sectioned_in, top,
+            self, SRow, back_action, back_label, bottom, centred, rows, screen_with, sectioned_in,
+            top,
         },
         settings::account::{AccountEvent, AccountStore, Busy, PEOPLE_DATIVE, PERSONS},
     },
@@ -36,8 +37,6 @@ pub struct AnnounceScreen {
     env: Env,
     account: Entity<AccountStore>,
     input: Entity<TextareaState>,
-    /// The text has the focus (and raised the keyboard).
-    focused: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -52,7 +51,10 @@ impl AnnounceScreen {
             .unwrap_or_default();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Что нового — коротко и на «ты»")
+                .placeholder(t!(
+                    "Что нового — коротко и на «ты»",
+                    "What's new: short and friendly"
+                ))
                 .auto_grow(4, 12)
                 .default_value(draft)
         });
@@ -66,17 +68,7 @@ impl AnnounceScreen {
                         let v = input.read(cx).value().to_string();
                         this.account.update(cx, |a, cx| a.set_announcement(&v, cx));
                     }
-                    InputEvent::Focus => {
-                        this.focused = true;
-                        keyboard(cx, true, KeyboardKind::Default);
-                        cx.notify();
-                    }
-                    InputEvent::Blur => {
-                        this.focused = false;
-                        keyboard(cx, false, KeyboardKind::Default);
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {}
+                    InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. } => {}
                 },
             ),
             cx.subscribe(&account, |this, _, ev: &AccountEvent, cx| {
@@ -93,12 +85,10 @@ impl AnnounceScreen {
             s.set_selected_range(end..end, cx);
             s.focus(window, cx)
         });
-        keyboard_down_on_release(cx, |this: &Self| this.focused);
         Self {
             env,
             account,
             input,
-            focused: false,
             _subs: subs,
         }
     }
@@ -118,13 +108,14 @@ impl Render for AnnounceScreen {
                 back_label(&self.env, &Route::AdminAnnounce, cx),
                 back_action(&self.env),
             )),
-            "Объявление",
+            t!("Объявление", "Announcement"),
             None,
         );
         let Some(a) = admin else {
-            return screen("admin-announce", &l, top_bar, col(), cx);
+            return screen_with("admin-announce", &l, top_bar, col(), col(), cx);
         };
-        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let focus = self.input.read(cx).focus_handle(cx);
+        let focused = focus.is_focused(window);
         let (edge_w, edge_c) = if focused {
             (2.0, p.focus)
         } else {
@@ -142,22 +133,15 @@ impl Render for AnnounceScreen {
             .bg(p.surface)
             .border(px(edge_w))
             .border_color(edge_c)
-            .when(focused, |d| {
-                d.shadow(vec![BoxShadow {
-                    color: p.accent_tint,
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(4.),
-                    inset: false,
-                }])
-            })
+            .when(focused, |d| d.shadow(sh_focus(&p)))
             .child(
                 l.role(Textarea::new(&self.input).appearance(false).xsmall(), BODY)
                     .px_0()
                     .py_0()
                     .text_color(p.ink),
             )
-            .child(marks::mark("admin-announce-field"));
+            .child(marks::mark("admin-announce-field"))
+            .soft_field(&self.input, KeyboardKind::Default);
         let text_now = a.draft.trim().to_string();
         let preview = card(&l)
             .flex_row()
@@ -170,13 +154,22 @@ impl Render for AnnounceScreen {
                     .flex_1()
                     .min_w_0()
                     .gap(px(4.))
-                    .child(text(&l, CAPTION, p.ink3, "Новости · сегодня"))
+                    .child(text(
+                        &l,
+                        CAPTION,
+                        p.ink3,
+                        t!("Новости · сегодня", "News · today"),
+                    ))
                     .child(text(
                         &l,
                         BODY,
                         if text_now.is_empty() { p.ink3 } else { p.ink },
                         if text_now.is_empty() {
-                            "Здесь будет текст объявления.".to_string()
+                            t!(
+                                "Здесь будет текст объявления.",
+                                "The announcement's text goes here."
+                            )
+                            .to_string()
                         } else {
                             text_now.clone()
                         },
@@ -188,26 +181,31 @@ impl Render for AnnounceScreen {
         let tg = rows(
             &l,
             vec![
-                SRow::new("admin-announce-telegram-row", "И в Telegram")
-                    .subtitle(format!("{} ещё в боте", count(in_bot as i64, PERSONS)))
-                    .trailing(
-                        div()
-                            .relative()
-                            .child(toggle(
-                                &l,
-                                "admin-announce-telegram-toggle",
-                                "И в Telegram",
-                                telegram,
-                                false,
-                                move |_, _, cx| {
-                                    account.update(cx, |a, cx| {
-                                        a.set_announcement_telegram(!telegram, cx)
-                                    })
-                                },
-                            ))
-                            .child(marks::mark("admin-announce-telegram")),
-                    )
-                    .min_h(56.),
+                SRow::new(
+                    "admin-announce-telegram-row",
+                    t!("И в Telegram", "Telegram too"),
+                )
+                .subtitle({
+                    let n = count(in_bot as i64, PERSONS);
+                    tf!("{n} ещё в боте", "{n} still in the bot")
+                })
+                .trailing(
+                    div()
+                        .relative()
+                        .child(toggle(
+                            &l,
+                            "admin-announce-telegram-toggle",
+                            t!("И в Telegram", "Telegram too"),
+                            telegram,
+                            false,
+                            move |_, _, cx| {
+                                account
+                                    .update(cx, |a, cx| a.set_announcement_telegram(!telegram, cx))
+                            },
+                        ))
+                        .child(marks::mark("admin-announce-telegram")),
+                )
+                .min_h(56.),
             ],
         );
         let account = self.account.clone();
@@ -217,36 +215,40 @@ impl Render for AnnounceScreen {
             .flex_1()
             .px(px(16.))
             .gap(px(10.))
-            .child(text(&l, LABEL, p.ink2, "Текст").px(px(4.)))
+            .child(text(&l, LABEL, p.ink2, t!("Текст", "Text")).px(px(4.)))
             .child(field)
-            .child(sectioned_in(&l, 10., "так увидят", None, preview))
-            .child(tg)
+            .child(sectioned_in(
+                &l,
+                10.,
+                t!("так увидят", "what people see"),
+                None,
+                preview,
+            ))
+            .child(tg);
+        let foot = bottom(cx, 16., 42.)
             .child(
-                bottom(cx, 0., 42.)
-                    .child(
-                        Btn::new("admin-announce-send", BtnKind::Primary, BtnSize::L)
-                            .label(format!(
-                                "Отправить {}",
-                                count(recipients as i64, PEOPLE_DATIVE)
-                            ))
-                            .icon(Ic::Send)
-                            .block()
-                            .busy(busy)
-                            .disabled(text_now.is_empty())
-                            .mark("admin-announce-send")
-                            .on_click(move |_, _, cx| account.update(cx, |a, cx| a.publish(cx))),
-                    )
-                    .child(centred(
-                        Btn::new("admin-announce-cancel", BtnKind::Tertiary, BtnSize::M)
-                            .label("Отмена")
-                            .mark("admin-announce-cancel")
-                            .on_click(move |_, _, cx| {
-                                nav.update(cx, |n, cx| {
-                                    n.back(cx);
-                                })
-                            }),
-                    )),
-            );
-        screen("admin-announce", &l, top_bar, body, cx)
+                Btn::new("admin-announce-send", BtnKind::Primary, BtnSize::L)
+                    .label({
+                        let n = count(recipients as i64, PEOPLE_DATIVE);
+                        tf!("Отправить {n}", "Send to {n}")
+                    })
+                    .icon(Ic::Send)
+                    .block()
+                    .busy(busy)
+                    .disabled(text_now.is_empty())
+                    .mark("admin-announce-send")
+                    .on_click(move |_, _, cx| account.update(cx, |a, cx| a.publish(cx))),
+            )
+            .child(centred(
+                Btn::new("admin-announce-cancel", BtnKind::Tertiary, BtnSize::M)
+                    .label(t!("Отмена", "Cancel"))
+                    .mark("admin-announce-cancel")
+                    .on_click(move |_, _, cx| {
+                        nav.update(cx, |n, cx| {
+                            n.back(cx);
+                        })
+                    }),
+            ));
+        screen_with("admin-announce", &l, top_bar, body, foot, cx)
     }
 }

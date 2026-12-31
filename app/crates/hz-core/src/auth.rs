@@ -71,28 +71,60 @@ impl From<pb::GetAuthConfigResponse> for AuthConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthError {
-    #[error("нет связи с сервером входа: {0}")]
     Network(String),
     /// The identity provider refused the grant (expired or revoked session): sign in again.
-    #[error("сессия истекла: войди снова")]
     Rejected(String),
-    #[error("вход отменён")]
     Cancelled,
-    #[error("ответ пришёл не от этого входа: попробуй войти ещё раз")]
     StateMismatch,
-    #[error("{0}")]
     Protocol(String),
-    #[error("не удалось сохранить вход: {0}")]
     Storage(String),
     /// The server no longer knows this device's session (local mode): signed out, ended by the operator, the person
     /// blocked, or the account gone. There is nothing to refresh: the way back is a code of a new login into this
     /// account (an administrator makes their own; anyone else's is the server operator's).
-    #[error(
-        "вход на этом устройстве закрыт — нужен код нового входа в твой аккаунт от того, кто ведёт сервер"
-    )]
     SessionClosed,
+}
+
+/// The person's words for each error, in the current language.
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuthError::Network(e) => f.write_str(&tf!(
+                "нет связи с сервером входа: {e}",
+                "can't reach the sign-in server: {e}"
+            )),
+            AuthError::Rejected(_) => f.write_str(t!(
+                "сессия истекла: войди снова",
+                "your session expired: please sign in again"
+            )),
+            AuthError::Cancelled => f.write_str(t!("вход отменён", "sign-in cancelled")),
+            AuthError::StateMismatch => f.write_str(t!(
+                "ответ пришёл не от этого входа: попробуй войти ещё раз",
+                "that answer didn't come from this sign-in: please try again"
+            )),
+            AuthError::Protocol(e) => f.write_str(e),
+            AuthError::Storage(e) => f.write_str(&tf!(
+                "не удалось сохранить вход: {e}",
+                "couldn't save the sign-in: {e}"
+            )),
+            AuthError::SessionClosed => f.write_str(t!(
+                "вход на этом устройстве закрыт — нужен код нового входа в твой аккаунт от того, кто ведёт сервер",
+                "sign-in on this device has ended — ask whoever runs the server for a new sign-in code to your account"
+            )),
+        }
+    }
+}
+
+impl std::error::Error for AuthError {}
+
+/// The language the server keeps for this person (`Me.locale`, "" = Russian).
+fn server_locale(me: &pb::Me) -> &str {
+    if me.locale.is_empty() {
+        "ru"
+    } else {
+        &me.locale
+    }
 }
 
 /// The login's URLs (the issuer, its endpoints) follow the rule of the server's own address: `https://`, or plain
@@ -101,10 +133,18 @@ fn check_login_url(url: &str) -> Result<(), AuthError> {
     match crate::server::url_safety(url) {
         Ok(_) => Ok(()),
         Err(crate::server::AddrError::Insecure) => Err(AuthError::Protocol(
-            "вход на этом сервере идёт без шифрования (http:// через интернет) — приложение так не входит".into(),
+            t!(
+                "вход на этом сервере идёт без шифрования (http:// через интернет) — приложение так не входит",
+                "this server's sign-in isn't encrypted (http:// over the internet) — the app won't sign in like that"
+            )
+            .into(),
         )),
         Err(_) => Err(AuthError::Protocol(
-            "сервис входа прислал неправильный адрес".into(),
+            t!(
+                "сервис входа прислал неправильный адрес",
+                "the sign-in service sent an invalid address"
+            )
+            .into(),
         )),
     }
 }
@@ -240,7 +280,12 @@ impl Http {
             .timeout(Duration::from_secs(20))
             .user_agent(format!("hvatit-app/{}", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| AuthError::Protocol(format!("HTTP-клиент не создаётся: {e}")))?;
+            .map_err(|e| {
+                AuthError::Protocol(tf!(
+                    "HTTP-клиент не создаётся: {e}",
+                    "can't create the HTTP client: {e}"
+                ))
+            })?;
         Ok(Self { client })
     }
 
@@ -255,14 +300,23 @@ impl Http {
         let status = resp.status();
         if !status.is_success() {
             return Err(if status.is_server_error() {
-                AuthError::Network(format!("сервис входа ответил {status}"))
+                AuthError::Network(tf!(
+                    "сервис входа ответил {status}",
+                    "the sign-in service answered {status}"
+                ))
             } else {
-                AuthError::Protocol(format!("сервис входа ответил {status}"))
+                AuthError::Protocol(tf!(
+                    "сервис входа ответил {status}",
+                    "the sign-in service answered {status}"
+                ))
             });
         }
-        resp.json()
-            .await
-            .map_err(|e| AuthError::Protocol(format!("сервис входа прислал непонятное: {e}")))
+        resp.json().await.map_err(|e| {
+            AuthError::Protocol(tf!(
+                "сервис входа прислал непонятное: {e}",
+                "the sign-in service sent something unreadable: {e}"
+            ))
+        })
     }
 
     async fn token(
@@ -281,8 +335,12 @@ impl Http {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if status.is_success() {
-            return serde_json::from_str(&text)
-                .map_err(|e| AuthError::Protocol(format!("сервис входа прислал непонятное: {e}")));
+            return serde_json::from_str(&text).map_err(|e| {
+                AuthError::Protocol(tf!(
+                    "сервис входа прислал непонятное: {e}",
+                    "the sign-in service sent something unreadable: {e}"
+                ))
+            });
         }
         let err: OAuthError = serde_json::from_str(&text).unwrap_or_default();
         let what = format!(
@@ -301,7 +359,10 @@ impl Http {
                 Err(AuthError::Rejected(what))
             }
             _ if status.as_u16() == 401 => Err(AuthError::Rejected(what)),
-            _ => Err(AuthError::Protocol(format!("сервис входа: {what}"))),
+            _ => Err(AuthError::Protocol(tf!(
+                "сервис входа: {what}",
+                "sign-in service: {what}"
+            ))),
         }
     }
 
@@ -337,7 +398,11 @@ impl Http {
                 d.issuer
             );
             return Err(AuthError::Protocol(
-                "сервис входа назвался не тем адресом, что дал сервер — вход отменён".into(),
+                t!(
+                    "сервис входа назвался не тем адресом, что дал сервер — вход отменён",
+                    "the sign-in service gave a different address than the server did — sign-in cancelled"
+                )
+                .into(),
             ));
         }
         check_login_url(&d.authorization_endpoint)?;
@@ -382,7 +447,11 @@ impl Login {
     ) -> Result<Self, AuthError> {
         if cfg.issuer.is_empty() || cfg.client_id.is_empty() {
             return Err(AuthError::Protocol(
-                "сервер не сообщил настройки входа".into(),
+                t!(
+                    "сервер не сообщил настройки входа",
+                    "the server didn't send its sign-in settings"
+                )
+                .into(),
             ));
         }
         let d = http.discover(&cfg.issuer).await?;
@@ -443,8 +512,9 @@ impl Login {
                 return Err(AuthError::Cancelled);
             }
             return Err(AuthError::Protocol(
-                format!(
+                tf!(
                     "вход не удался: {e} {}",
+                    "sign-in failed: {e} {}",
                     get("error_description").unwrap_or_default()
                 )
                 .trim()
@@ -454,8 +524,15 @@ impl Login {
         if get("state").as_deref() != Some(self.state.as_str()) {
             return Err(AuthError::StateMismatch);
         }
-        let code = get("code")
-            .ok_or_else(|| AuthError::Protocol("в ответе нет кода авторизации".into()))?;
+        let code = get("code").ok_or_else(|| {
+            AuthError::Protocol(
+                t!(
+                    "в ответе нет кода авторизации",
+                    "the answer has no authorization code"
+                )
+                .into(),
+            )
+        })?;
         let form = [
             ("grant_type", "authorization_code"),
             ("code", code.as_str()),
@@ -676,7 +753,7 @@ impl TokenSource {
             *g = None;
             self.has.store(false, Ordering::SeqCst);
             let _ = self.secure.delete(KEY_TOKENS.into()).await;
-            return Err(AuthError::Rejected("нет refresh token".into()));
+            return Err(AuthError::Rejected("no refresh token".into()));
         }
         // A login stored before the rule of `check_login_url` (a token endpoint over plain HTTP to the internet):
         // its refresh token is not sent there; the person signs in again, through a checked login.
@@ -685,7 +762,7 @@ impl TokenSource {
             *g = None;
             self.has.store(false, Ordering::SeqCst);
             let _ = self.secure.delete(KEY_TOKENS.into()).await;
-            return Err(AuthError::Rejected("token endpoint без шифрования".into()));
+            return Err(AuthError::Rejected("token endpoint without TLS".into()));
         }
         let form = [
             ("grant_type", "refresh_token"),
@@ -827,6 +904,9 @@ struct SessionInner {
     busy: AsyncMutex<()>,
     /// When the browser step of the current login started (a login that never returns is replaced later).
     login_started: Mutex<Option<std::time::Instant>>,
+    /// The language an `UpdateMe` sent and the server's answer still did not keep (a server from before
+    /// ADR-0003 knows no `locale`): not sent again for it until the app's language changes or the app restarts.
+    locale_ignored: Mutex<Option<&'static str>>,
 }
 
 impl Session {
@@ -868,6 +948,7 @@ impl Session {
                 config: Mutex::new(None),
                 busy: AsyncMutex::new(()),
                 login_started: Mutex::new(None),
+                locale_ignored: Mutex::new(None),
             }),
         }
     }
@@ -986,7 +1067,7 @@ impl Session {
                 };
                 let info = live_info.or_else(|| known.as_ref().and_then(KnownServer::info));
                 let error = if dev_refused {
-                    crate::server::DEV_SERVER_REFUSED.to_string()
+                    crate::server::dev_server_refused().to_string()
                 } else {
                     e.message.clone()
                 };
@@ -1033,7 +1114,7 @@ impl Session {
             log::info!("auth: a development server outside the home network, not signing in");
             return self.set(|v| {
                 v.state = SessionState::SignedOut;
-                v.error = Some(crate::server::DEV_SERVER_REFUSED.into());
+                v.error = Some(crate::server::dev_server_refused().into());
                 v.offline = false;
             });
         }
@@ -1101,6 +1182,19 @@ impl Session {
     /// Another person (another Keycloak `sub`) wipes what the previous one left on this device. The same login with
     /// a new user id is a Telegram link (LinkTelegram merged the app account into the Telegram user): settings,
     /// queues and drafts stay, the Health feed restarts by itself (`health`: `HealthSyncState.feed_user_id`).
+    /// The server keeps another language for this person than the app's, and telling it can help (it did not
+    /// ignore this very language before).
+    fn locale_differs(&self, me: &pb::Me) -> bool {
+        let lang = crate::i18n::current().code();
+        server_locale(me) != lang
+            && *self
+                .inner
+                .locale_ignored
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                != Some(lang)
+    }
+
     pub async fn adopt_me(&self, mut me: pb::Me) -> SessionView {
         let store = &self.inner.store;
         let cached = store.load::<CachedMe>();
@@ -1123,17 +1217,29 @@ impl Session {
                 }
             }
         }
-        // Keep the server's zone equal to the device zone (day boundaries, meal types).
+        // Keep the server's zone equal to the device zone (day boundaries, meal types), and its language for this
+        // person equal to the app's (status lines and texts the server writes in the background, ADR-0003).
         let tz = self.inner.zone.name();
-        if !tz.is_empty()
-            && me.timezone != tz
-            && pb::Access::try_from(me.access) != Ok(pb::Access::Blocked)
+        let lang = crate::i18n::current().code();
+        let zone_moved = !tz.is_empty() && me.timezone != tz;
+        // "": never set, which the server reads as Russian.
+        let lang_moved = self.locale_differs(&me);
+        if (zone_moved || lang_moved) && pb::Access::try_from(me.access) != Ok(pb::Access::Blocked)
         {
             match self
                 .inner
                 .backend
                 .update_me(pb::UpdateMeRequest {
-                    timezone: tz.clone(),
+                    timezone: if zone_moved {
+                        tz.clone()
+                    } else {
+                        String::new()
+                    },
+                    locale: if lang_moved {
+                        lang.to_string()
+                    } else {
+                        String::new()
+                    },
                     ..Default::default()
                 })
                 .await
@@ -1142,8 +1248,21 @@ impl Session {
                     if let Some(m) = r.me {
                         me = m;
                     }
+                    if lang_moved && server_locale(&me) != lang {
+                        log::info!(
+                            "auth: the server keeps no language ({lang} not taken), not asking again"
+                        );
+                        *self
+                            .inner
+                            .locale_ignored
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner) = Some(lang);
+                    }
                 }
-                Err(e) => log::warn!("auth: timezone {tz} not saved: {}", e.detail),
+                Err(e) => log::warn!(
+                    "auth: timezone {tz} / language {lang} not saved: {}",
+                    e.detail
+                ),
             }
         }
         let now = now_ms();
@@ -1274,7 +1393,7 @@ impl Session {
         };
         match cfg.mode {
             AuthMode::Off if !crate::server::dev_server_allowed(&self.inner.backend.server()) => {
-                return self.signed_out(Some(crate::server::DEV_SERVER_REFUSED.into()));
+                return self.signed_out(Some(crate::server::dev_server_refused().into()));
             }
             AuthMode::Off => {
                 let _busy = self.inner.busy.lock().await;
@@ -1283,7 +1402,11 @@ impl Session {
             // The invite entry signs in there (`redeem_invite`); no browser page exists.
             AuthMode::Local => {
                 return self.signed_out(Some(
-                    "На этом сервере вход по приглашению: введи код от администратора.".into(),
+                    t!(
+                        "На этом сервере вход по приглашению: введи код от администратора.",
+                        "This server uses invites: enter the code from your admin."
+                    )
+                    .into(),
                 ));
             }
             AuthMode::Oidc => {}
@@ -1316,7 +1439,11 @@ impl Session {
                 if e.code == ErrorCode::Cancelled {
                     self.signed_out(None)
                 } else {
-                    self.signed_out(Some(format!("Не удалось открыть вход: {}", e.message)))
+                    self.signed_out(Some(tf!(
+                        "Не удалось открыть вход: {}",
+                        "Couldn't open the sign-in: {}",
+                        e.message
+                    )))
                 }
             }
         }
@@ -1345,7 +1472,13 @@ impl Session {
                         .secure
                         .delete(KEY_PENDING_LOGIN.into())
                         .await;
-                    s.signed_out(Some("Вход устарел — нажми «Войти» ещё раз.".into()))
+                    s.signed_out(Some(
+                        t!(
+                            "Вход устарел — нажми «Войти» ещё раз.",
+                            "That sign-in expired — tap Sign in again."
+                        )
+                        .into(),
+                    ))
                 }
             }
         })
@@ -1409,7 +1542,10 @@ impl Session {
             if in_here || stored {
                 return Err(ApiError::new(
                     tonic::Code::FailedPrecondition,
-                    "Ты уже вошёл на этом устройстве: чтобы войти по другому приглашению, сначала выйди.",
+                    t!(
+                        "Ты уже вошёл на этом устройстве: чтобы войти по другому приглашению, сначала выйди.",
+                        "You're already signed in on this device: sign out first to use another invite."
+                    ),
                 ));
             }
             let cfg = match s.auth_config() {
@@ -1426,7 +1562,10 @@ impl Session {
             if cfg.mode != AuthMode::Local {
                 return Err(ApiError::new(
                     tonic::Code::FailedPrecondition,
-                    "На этом сервере вход не по приглашению.",
+                    t!(
+                        "На этом сервере вход не по приглашению.",
+                        "This server doesn't use invites."
+                    ),
                 ));
             }
             let info = &s.inner.info;
@@ -1442,7 +1581,10 @@ impl Session {
             if token.is_empty() {
                 return Err(ApiError::new(
                     tonic::Code::Internal,
-                    "Сервер не выдал вход. Попробуй ещё раз.",
+                    t!(
+                        "Сервер не выдал вход. Попробуй ещё раз.",
+                        "The server didn't issue a sign-in. Please try again."
+                    ),
                 ));
             }
             let now = now_s();
@@ -1597,9 +1739,16 @@ impl Session {
         }
     }
 
+    /// The language of the app changed (Settings «Язык / Language», the device's): the account follows it with
+    /// UpdateMe, as [`Session::sync_timezone`] does for the zone.
+    pub async fn sync_locale(&self) -> SessionView {
+        self.sync_timezone().await
+    }
+
     /// The device zone moved (the person travelled): the account follows it with UpdateMe, so the server's day
-    /// boundaries and meal types match the phone again. A headless run (never restored) uses the cached account;
-    /// nothing happens while signed out, while blocked or when the zone already matches.
+    /// boundaries and meal types match the phone again (and the app's language, ADR-0003). A headless run (never
+    /// restored) uses the cached account; nothing happens while signed out, while blocked or when both already
+    /// match.
     pub async fn sync_timezone(&self) -> SessionView {
         let s = self.clone();
         on_rt(async move {
@@ -1616,7 +1765,9 @@ impl Session {
                 _ => None,
             };
             match me {
-                Some(me) if !tz.is_empty() && me.timezone != tz => s.adopt_me(me).await,
+                Some(me) if (!tz.is_empty() && me.timezone != tz) || s.locale_differs(&me) => {
+                    s.adopt_me(me).await
+                }
                 _ => s.view(),
             }
         })
@@ -1629,10 +1780,17 @@ impl Session {
             return;
         }
         let message = if self.view().auth_mode == AuthMode::Local {
-            "Вход на этом устройстве закрыт. Дневник никуда не делся: вернуться в аккаунт поможет код нового входа \
-             от того, кто ведёт сервер."
+            t!(
+                "Вход на этом устройстве закрыт. Дневник никуда не делся: вернуться в аккаунт поможет код нового входа \
+                 от того, кто ведёт сервер.",
+                "Sign-in on this device has ended. Your diary is safe: a new sign-in code from whoever runs the server \
+                 gets you back in."
+            )
         } else {
-            "Сессия истекла: войди снова."
+            t!(
+                "Сессия истекла: войди снова.",
+                "Your session expired: please sign in again."
+            )
         };
         self.signed_out(Some(message.into()));
     }

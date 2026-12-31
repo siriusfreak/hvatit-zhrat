@@ -15,6 +15,7 @@ import (
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/profile"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
@@ -44,6 +45,7 @@ const (
 
 // diaryCall is where every handler of these services starts: the caller, their zone, now in it.
 type diaryCall struct {
+	ctx context.Context // the call's: its language (internal/i18n)
 	c   Caller
 	loc *time.Location
 	now time.Time
@@ -58,7 +60,7 @@ func beginDiaryCall(ctx context.Context, d *Deps) (diaryCall, error) {
 	if loc == time.Local { // "Local" is no zone the database knows; the store reads it as UTC too
 		loc = time.UTC
 	}
-	return diaryCall{c: c, loc: loc, now: diaryNow(d).In(loc)}, nil
+	return diaryCall{ctx: ctx, c: c, loc: loc, now: diaryNow(d).In(loc)}, nil
 }
 
 func diaryNow(d *Deps) time.Time {
@@ -94,7 +96,7 @@ func (dc diaryCall) date(d *hzv1.LocalDate) (time.Time, error) {
 	}
 	t, ok := DayStart(d, time.UTC)
 	if !ok {
-		return time.Time{}, diaryInvalid("Такой даты не бывает.")
+		return time.Time{}, diaryInvalid(i18n.Tr(dc.ctx, "Такой даты не бывает.", "That date doesn't exist."))
 	}
 	return t, nil
 }
@@ -116,10 +118,10 @@ func (dc diaryCall) span(from, to *hzv1.LocalDate, defaultDays, maxDays int) (ti
 		}
 	}
 	if start.After(end) {
-		return time.Time{}, time.Time{}, diaryInvalid("Начало периода позже конца.")
+		return time.Time{}, time.Time{}, diaryInvalid(i18n.Tr(dc.ctx, "Начало периода позже конца.", "The period starts after it ends."))
 	}
 	if views.DaysBetween(start, end)+1 > maxDays {
-		return time.Time{}, time.Time{}, diaryInvalid("Слишком длинный период: не больше " + views.DaysString(maxDays) + ".")
+		return time.Time{}, time.Time{}, diaryInvalid(i18n.Trf(dc.ctx, "Слишком длинный период: не больше %s.", "The period is too long: %s at most.", i18n.From(dc.ctx).Days(maxDays)))
 	}
 	return start, end, nil
 }
@@ -131,14 +133,14 @@ func (dc diaryCall) instant(ts *timestamppb.Timestamp) (time.Time, error) {
 		return dc.now, nil
 	}
 	if err := ts.CheckValid(); err != nil {
-		return time.Time{}, diaryInvalid("Неверное время.")
+		return time.Time{}, diaryInvalid(i18n.Tr(dc.ctx, "Неверное время.", "Invalid time."))
 	}
 	t := ts.AsTime()
 	if t.After(dc.now.Add(diaryFutureSlack)) {
-		return time.Time{}, diaryInvalid("Это время ещё не наступило.")
+		return time.Time{}, diaryInvalid(i18n.Tr(dc.ctx, "Это время ещё не наступило.", "That time hasn't come yet."))
 	}
 	if t.Before(dc.now.AddDate(0, 0, -diaryMaxPastDays)) {
-		return time.Time{}, diaryInvalid("Слишком давно: записи старше года с небольшим не принимаю.")
+		return time.Time{}, diaryInvalid(i18n.Tr(dc.ctx, "Слишком давно: записи старше года с небольшим не принимаю.", "Too long ago: I don't take entries older than about a year."))
 	}
 	return t.In(dc.loc), nil
 }
@@ -155,12 +157,12 @@ func diaryInvalid(msg string) error { return status.Error(codes.InvalidArgument,
 
 func diaryNoTargets(ctx context.Context) error {
 	return StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_NO_TARGETS,
-		"Сначала задайте дневную норму в профиле — без неё не с чем сравнивать.")
+		i18n.Tr(ctx, "Сначала задайте дневную норму в профиле — без неё не с чем сравнивать.", "Set your daily target in the profile first — without it there's nothing to compare against."))
 }
 
 func diaryNoWeight(ctx context.Context) error {
 	return StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_NO_WEIGHT,
-		"Для расчёта нужен вес — весь расход считается от массы тела. Укажите его в профиле.")
+		i18n.Tr(ctx, "Для расчёта нужен вес — весь расход считается от массы тела. Укажите его в профиле.", "The estimate needs your weight — all burn is calculated from body mass. Add it in the profile."))
 }
 
 // diaryStoreErr maps the store's not-found errors to NOT_FOUND with a Russian message; anything else is
@@ -168,13 +170,13 @@ func diaryNoWeight(ctx context.Context) error {
 func diaryStoreErr(ctx context.Context, d *Deps, what string, err error) error {
 	switch {
 	case errors.Is(err, postgres.ErrMealNotFound):
-		return status.Error(codes.NotFound, "Такого приёма пищи нет — возможно, его уже удалили.")
+		return status.Error(codes.NotFound, i18n.Tr(ctx, "Такого приёма пищи нет — возможно, его уже удалили.", "There's no such meal — it may have been deleted already."))
 	case errors.Is(err, postgres.ErrWaterNotFound):
-		return status.Error(codes.NotFound, "Такой записи воды нет — возможно, её уже удалили.")
+		return status.Error(codes.NotFound, i18n.Tr(ctx, "Такой записи воды нет — возможно, её уже удалили.", "There's no such water entry — it may have been deleted already."))
 	case errors.Is(err, postgres.ErrActivityNotFound):
-		return status.Error(codes.NotFound, "Такой тренировки нет — возможно, её уже удалили.")
+		return status.Error(codes.NotFound, i18n.Tr(ctx, "Такой тренировки нет — возможно, её уже удалили.", "There's no such workout — it may have been deleted already."))
 	case errors.Is(err, postgres.ErrReceiptNotFound):
-		return status.Error(codes.NotFound, "Такого чека нет — возможно, его уже удалили.")
+		return status.Error(codes.NotFound, i18n.Tr(ctx, "Такого чека нет — возможно, его уже удалили.", "There's no such receipt — it may have been deleted already."))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
 	}
@@ -234,6 +236,7 @@ func protoWaterEntry(w postgres.WaterEntry) *hzv1.WaterEntry {
 	return &hzv1.WaterEntry{
 		Id: w.ID, DrunkAt: Ts(w.DrunkAt), Ml: int32(w.ML), MealId: w.MealID,
 		Source: protoDataSource(w.Source), ChangeSeq: w.ChangeSeq,
+		ContainerId: w.ContainerID, ContainerName: w.ContainerName, Fraction: w.Fraction,
 	}
 }
 
@@ -404,7 +407,7 @@ func (s *diaryServer) ListDays(ctx context.Context, req *hzv1.ListDaysRequest) (
 		return nil, err
 	}
 	if req.GetFrom() == nil || req.GetTo() == nil {
-		return nil, diaryInvalid("Укажите начало и конец периода.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Укажите начало и конец периода.", "Give the start and end of the period."))
 	}
 	from, to, err := dc.span(req.GetFrom(), req.GetTo(), 1, diaryMaxRangeDays)
 	if err != nil {
@@ -466,7 +469,7 @@ func (s *diaryServer) UpdateMeal(ctx context.Context, req *hzv1.UpdateMealReques
 	var edit postgres.MealEdit
 	if desc := strings.TrimSpace(req.GetDescription()); desc != "" {
 		if utf8.RuneCountInString(desc) > maxDescriptionLen {
-			return nil, diaryInvalid("Слишком длинное описание: не больше 300 символов.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "Слишком длинное описание: не больше 300 символов.", "The description is too long: 300 characters at most."))
 		}
 		edit.Description = &desc
 	}
@@ -478,10 +481,10 @@ func (s *diaryServer) UpdateMeal(ctx context.Context, req *hzv1.UpdateMealReques
 		edit.EatenAt = &at
 	}
 	if req.GetItemsSet() && len(req.GetItems()) == 0 {
-		return nil, diaryInvalid("Пустой приём не сохранить — если его не было, удалите запись.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Пустой приём не сохранить — если его не было, удалите запись.", "An empty meal can't be saved — if it didn't happen, delete the entry."))
 	}
 	if len(req.GetItems()) > 0 {
-		items, err := mealItemsFromProto(req.GetItems())
+		items, err := mealItemsFromProto(ctx, req.GetItems())
 		if err != nil {
 			return nil, err
 		}
@@ -500,26 +503,26 @@ func (s *diaryServer) UpdateMeal(ctx context.Context, req *hzv1.UpdateMealReques
 }
 
 // mealItemsFromProto checks items edited on the meal screen: a name, and amounts a plate can hold.
-func mealItemsFromProto(in []*hzv1.MealItem) ([]domain.MealItem, error) {
+func mealItemsFromProto(ctx context.Context, in []*hzv1.MealItem) ([]domain.MealItem, error) {
 	if len(in) > maxMealItems {
-		return nil, diaryInvalid("Слишком много позиций в одном приёме: не больше 50.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Слишком много позиций в одном приёме: не больше 50.", "Too many items in one meal: 50 at most."))
 	}
 	out := make([]domain.MealItem, 0, len(in))
 	for _, p := range in {
 		it := MealItemFromProto(p)
 		if it.Name == "" {
-			return nil, diaryInvalid("У каждой позиции должно быть название.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "У каждой позиции должно быть название.", "Every item needs a name."))
 		}
 		if utf8.RuneCountInString(it.Name) > 120 {
-			return nil, diaryInvalid("Слишком длинное название позиции: не больше 120 символов.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "Слишком длинное название позиции: не больше 120 символов.", "The item's name is too long: 120 characters at most."))
 		}
 		for _, v := range []float64{it.Grams, it.Kcal, it.ProteinG, it.FatG, it.CarbsG, it.FiberG} {
 			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-				return nil, diaryInvalid("Граммы и КБЖУ не бывают отрицательными.")
+				return nil, diaryInvalid(i18n.Tr(ctx, "Граммы и КБЖУ не бывают отрицательными.", "Grams, calories and macros can't be negative."))
 			}
 		}
 		if it.Grams > 5000 || it.Kcal > 10000 || it.ProteinG > 1000 || it.FatG > 1000 || it.CarbsG > 1000 || it.FiberG > 500 {
-			return nil, diaryInvalid("Слишком большие числа для одной позиции — проверьте граммы и калории.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "Слишком большие числа для одной позиции — проверьте граммы и калории.", "The numbers are too big for one item — check the grams and calories."))
 		}
 		out = append(out, it)
 	}
@@ -561,11 +564,11 @@ func (s *diaryServer) ListChanges(ctx context.Context, req *hzv1.ListChangesRequ
 	limit := int(req.GetLimit())
 	switch {
 	case limit < 0 || req.GetAfterSeq() < 0:
-		return nil, diaryInvalid("after_seq и limit не бывают отрицательными.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "after_seq и limit не бывают отрицательными.", "after_seq and limit can't be negative."))
 	case limit == 0:
 		limit = changesDefault
 	case limit > changesMax:
-		return nil, diaryInvalid("Не больше " + views.IntString(changesMax) + " изменений за раз.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Не больше %s изменений за раз.", "No more than %s changes at once.", i18n.From(ctx).Int(changesMax)))
 	}
 	ch, err := s.d.Store.ListChanges(ctx, dc.c.UserID, req.GetAfterSeq(), limit, changesSettle)
 	if err != nil {

@@ -5,12 +5,17 @@
 use jiff::civil::date;
 
 use super::model::{LineSource, Per100g, Receipt, ReceiptLine, ReceiptSource};
-use crate::{fmt::Clock, photo::mock_key};
+use crate::{
+    fmt::{self, Clock},
+    i18n::current,
+    photo::mock_key,
+};
 
-/// (raw, name, quantity, unit, price, kcal per 100 g or 0, source, not food)
+/// (raw, name in Russian and English, quantity, unit (the server's word), price, kcal per 100 g or 0, source,
+/// not food)
 type Row = (
     &'static str,
-    &'static str,
+    (&'static str, &'static str),
     f64,
     &'static str,
     f64,
@@ -19,15 +24,24 @@ type Row = (
     bool,
 );
 
+/// The server's unit word in the current language (as the live mapping shows it).
+fn unit(u: &str) -> &'static str {
+    match u {
+        "кг" => fmt::units::kg(),
+        "уп" => t!("уп", "pk"),
+        _ => t!("шт", "pc"),
+    }
+}
+
 fn lines(rows: &[Row]) -> Vec<ReceiptLine> {
     rows.iter()
         .enumerate()
         .map(|(i, r)| ReceiptLine {
             no: i as i32 + 1,
             raw: r.0.into(),
-            name: r.1.into(),
+            name: current().pick(r.1.0, r.1.1).into(),
             quantity: r.2,
-            unit: r.3,
+            unit: unit(r.3),
             price: r.4,
             not_food: r.7,
             per_100g: (r.5 > 0.).then_some(Per100g {
@@ -45,7 +59,10 @@ use LineSource::{Model as Est, OpenFoodFacts as Off, Pending as Wait, User as Yo
 const REWE: [Row; 23] = [
     (
         "Brot Borodinski",
-        "Хлеб «Бородинский» 400\u{00A0}г",
+        (
+            "Хлеб «Бородинский» 400\u{00A0}г",
+            "Borodinsky rye bread, 400\u{00A0}g",
+        ),
         1.,
         "шт",
         2.49,
@@ -55,7 +72,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Putenbrust geräuch.",
-        "Индейка, грудка копчёная",
+        ("Индейка, грудка копчёная", "Smoked turkey breast"),
         0.18,
         "кг",
         3.29,
@@ -65,7 +82,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Griech. Joghurt 2%",
-        "Йогурт греческий 2\u{00A0}%",
+        ("Йогурт греческий 2\u{00A0}%", "Greek yogurt, 2%"),
         2.,
         "шт",
         1.98,
@@ -75,7 +92,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Gurken Mini",
-        "Огурцы мини",
+        ("Огурцы мини", "Mini cucumbers"),
         1.,
         "уп",
         1.49,
@@ -83,10 +100,19 @@ const REWE: [Row; 23] = [
         Est,
         false,
     ),
-    ("Tragetasche", "Пакет", 1., "шт", 0.30, 0., Wait, true),
+    (
+        "Tragetasche",
+        ("Пакет", "Bag"),
+        1.,
+        "шт",
+        0.30,
+        0.,
+        Wait,
+        true,
+    ),
     (
         "Bio Eier 10er",
-        "Яйца, 10\u{00A0}шт",
+        ("Яйца, 10\u{00A0}шт", "Eggs, 10-pack"),
         1.,
         "уп",
         3.49,
@@ -96,7 +122,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "H-Milch 1,5%",
-        "Молоко 1,5\u{00A0}%",
+        ("Молоко 1,5\u{00A0}%", "Milk, 1.5%"),
         1.,
         "шт",
         1.05,
@@ -106,7 +132,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Butter",
-        "Масло сливочное",
+        ("Масло сливочное", "Butter"),
         1.,
         "шт",
         2.39,
@@ -116,7 +142,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Gouda jung",
-        "Сыр гауда",
+        ("Сыр гауда", "Young gouda"),
         0.25,
         "кг",
         2.79,
@@ -124,11 +150,29 @@ const REWE: [Row; 23] = [
         Off,
         false,
     ),
-    ("Bananen", "Бананы", 1.05, "кг", 1.99, 89., Off, false),
-    ("Äpfel Elstar", "Яблоки", 1.2, "кг", 2.99, 52., Off, false),
+    (
+        "Bananen",
+        ("Бананы", "Bananas"),
+        1.05,
+        "кг",
+        1.99,
+        89.,
+        Off,
+        false,
+    ),
+    (
+        "Äpfel Elstar",
+        ("Яблоки", "Apples"),
+        1.2,
+        "кг",
+        2.99,
+        52.,
+        Off,
+        false,
+    ),
     (
         "Cherrytomaten",
-        "Помидоры черри",
+        ("Помидоры черри", "Cherry tomatoes"),
         1.,
         "уп",
         1.99,
@@ -138,7 +182,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Haferflocken",
-        "Овсяные хлопья",
+        ("Овсяные хлопья", "Rolled oats"),
         1.,
         "шт",
         0.89,
@@ -146,10 +190,19 @@ const REWE: [Row; 23] = [
         Off,
         false,
     ),
-    ("Buchweizen", "Гречка", 1., "шт", 2.49, 343., Off, false),
+    (
+        "Buchweizen",
+        ("Гречка", "Buckwheat"),
+        1.,
+        "шт",
+        2.49,
+        343.,
+        Off,
+        false,
+    ),
     (
         "Kefir 1,5%",
-        "Кефир 1,5\u{00A0}%",
+        ("Кефир 1,5\u{00A0}%", "Kefir, 1.5%"),
         1.,
         "шт",
         1.29,
@@ -159,7 +212,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Rote Bete gekocht",
-        "Свёкла варёная",
+        ("Свёкла варёная", "Cooked beets"),
         1.,
         "уп",
         1.29,
@@ -169,7 +222,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Blattsalat",
-        "Салат листовой",
+        ("Салат листовой", "Leaf lettuce"),
         1.,
         "шт",
         1.49,
@@ -177,10 +230,10 @@ const REWE: [Row; 23] = [
         Web,
         false,
     ),
-    ("Dill", "Укроп", 1., "шт", 0.99, 43., Web, false),
+    ("Dill", ("Укроп", "Dill"), 1., "шт", 0.99, 43., Web, false),
     (
         "Schmand 24%",
-        "Сметана 24\u{00A0}%",
+        ("Сметана 24\u{00A0}%", "Sour cream, 24%"),
         1.,
         "шт",
         0.95,
@@ -188,10 +241,19 @@ const REWE: [Row; 23] = [
         Est,
         false,
     ),
-    ("Laugenbrezel", "Брецель", 2., "шт", 1.38, 0., Wait, false),
+    (
+        "Laugenbrezel",
+        ("Брецель", "Pretzel"),
+        2.,
+        "шт",
+        1.38,
+        0.,
+        Wait,
+        false,
+    ),
     (
         "Schoko Kekse",
-        "Печенье шоколадное",
+        ("Печенье шоколадное", "Chocolate cookies"),
         1.,
         "шт",
         1.79,
@@ -201,7 +263,7 @@ const REWE: [Row; 23] = [
     ),
     (
         "Mineralwasser 6x1,5l",
-        "Минеральная вода",
+        ("Минеральная вода", "Mineral water"),
         1.,
         "уп",
         1.50,
@@ -209,13 +271,25 @@ const REWE: [Row; 23] = [
         Wait,
         false,
     ),
-    ("Pfand", "Залог за бутылки", 1., "шт", 1.50, 0., Wait, true),
+    (
+        "Pfand",
+        ("Залог за бутылки", "Bottle deposit"),
+        1.,
+        "шт",
+        1.50,
+        0.,
+        Wait,
+        true,
+    ),
 ];
 
 const MIX_MARKT: [Row; 9] = [
     (
         "Хлеб Бородинский 400г",
-        "Хлеб «Бородинский» 400\u{00A0}г",
+        (
+            "Хлеб «Бородинский» 400\u{00A0}г",
+            "Borodinsky rye bread, 400\u{00A0}g",
+        ),
         1.,
         "шт",
         1.99,
@@ -225,7 +299,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Пельмени Сибирские 1кг",
-        "Пельмени «Сибирские»",
+        ("Пельмени «Сибирские»", "Sibirskie pelmeni"),
         1.,
         "шт",
         5.49,
@@ -235,7 +309,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Сметана 20% 400г",
-        "Сметана 20\u{00A0}%",
+        ("Сметана 20\u{00A0}%", "Sour cream, 20%"),
         1.,
         "шт",
         2.29,
@@ -245,7 +319,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Творог 9% 500г",
-        "Творог 9\u{00A0}%",
+        ("Творог 9\u{00A0}%", "Tvorog, 9%"),
         1.,
         "шт",
         3.19,
@@ -255,7 +329,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Гречка ядрица 900г",
-        "Гречка ядрица",
+        ("Гречка ядрица", "Buckwheat groats"),
         1.,
         "шт",
         2.99,
@@ -265,7 +339,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Сельдь филе в масле",
-        "Сельдь, филе в масле",
+        ("Сельдь, филе в масле", "Herring fillet in oil"),
         1.,
         "шт",
         3.49,
@@ -275,7 +349,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Кефир 2,5% 1л",
-        "Кефир 2,5\u{00A0}%",
+        ("Кефир 2,5\u{00A0}%", "Kefir, 2.5%"),
         1.,
         "шт",
         1.89,
@@ -285,7 +359,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Пряники мятные",
-        "Пряники мятные",
+        ("Пряники мятные", "Mint gingerbread"),
         1.,
         "шт",
         2.49,
@@ -295,7 +369,7 @@ const MIX_MARKT: [Row; 9] = [
     ),
     (
         "Квас Очаковский 1,5л",
-        "Квас «Очаковский»",
+        ("Квас «Очаковский»", "Ochakovo kvass"),
         1.,
         "шт",
         3.53,
@@ -308,7 +382,7 @@ const MIX_MARKT: [Row; 9] = [
 const LIDL: [Row; 11] = [
     (
         "Haferflocken",
-        "Овсяные хлопья",
+        ("Овсяные хлопья", "Rolled oats"),
         1.,
         "шт",
         0.79,
@@ -316,10 +390,19 @@ const LIDL: [Row; 11] = [
         Off,
         false,
     ),
-    ("Bananen", "Бананы", 1.1, "кг", 1.49, 89., Off, false),
+    (
+        "Bananen",
+        ("Бананы", "Bananas"),
+        1.1,
+        "кг",
+        1.49,
+        89.,
+        Off,
+        false,
+    ),
     (
         "Heidelbeeren 125g",
-        "Черника",
+        ("Черника", "Blueberries"),
         1.,
         "уп",
         2.29,
@@ -329,7 +412,7 @@ const LIDL: [Row; 11] = [
     ),
     (
         "Milch 1,5%",
-        "Молоко 1,5\u{00A0}%",
+        ("Молоко 1,5\u{00A0}%", "Milk, 1.5%"),
         1.,
         "шт",
         1.09,
@@ -339,7 +422,7 @@ const LIDL: [Row; 11] = [
     ),
     (
         "Skyr Natur",
-        "Скир натуральный",
+        ("Скир натуральный", "Plain skyr"),
         1.,
         "шт",
         1.59,
@@ -349,7 +432,7 @@ const LIDL: [Row; 11] = [
     ),
     (
         "Hähnchenbrust",
-        "Куриная грудка",
+        ("Куриная грудка", "Chicken breast"),
         0.6,
         "кг",
         5.49,
@@ -357,10 +440,19 @@ const LIDL: [Row; 11] = [
         Off,
         false,
     ),
-    ("Gurken", "Огурцы", 1., "шт", 0.69, 15., Est, false),
+    (
+        "Gurken",
+        ("Огурцы", "Cucumbers"),
+        1.,
+        "шт",
+        0.69,
+        15.,
+        Est,
+        false,
+    ),
     (
         "Kaffee Crema",
-        "Кофе в зёрнах",
+        ("Кофе в зёрнах", "Coffee beans"),
         1.,
         "шт",
         1.99,
@@ -370,7 +462,7 @@ const LIDL: [Row; 11] = [
     ),
     (
         "Spülmittel",
-        "Средство для посуды",
+        ("Средство для посуды", "Dish soap"),
         1.,
         "шт",
         0.95,
@@ -380,7 +472,7 @@ const LIDL: [Row; 11] = [
     ),
     (
         "Küchenrolle",
-        "Бумажные полотенца",
+        ("Бумажные полотенца", "Paper towels"),
         1.,
         "шт",
         1.39,
@@ -388,13 +480,22 @@ const LIDL: [Row; 11] = [
         Wait,
         true,
     ),
-    ("Pfand", "Залог за бутылку", 1., "шт", 0.51, 0., Wait, true),
+    (
+        "Pfand",
+        ("Залог за бутылку", "Bottle deposit"),
+        1.,
+        "шт",
+        0.51,
+        0.,
+        Wait,
+        true,
+    ),
 ];
 
 const PYATEROCHKA: [Row; 14] = [
     (
         "Молоко Простоквашино 3,2%",
-        "Молоко 3,2\u{00A0}%",
+        ("Молоко 3,2\u{00A0}%", "Milk, 3.2%"),
         2.,
         "шт",
         179.98,
@@ -404,7 +505,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Батон нарезной",
-        "Батон нарезной",
+        ("Батон нарезной", "Sliced white loaf"),
         1.,
         "шт",
         54.99,
@@ -414,7 +515,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Сыр Российский",
-        "Сыр «Российский»",
+        ("Сыр «Российский»", "Rossiysky cheese"),
         0.32,
         "кг",
         287.68,
@@ -424,7 +525,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Колбаса Докторская",
-        "Колбаса «Докторская»",
+        ("Колбаса «Докторская»", "Doktorskaya sausage"),
         0.4,
         "кг",
         343.60,
@@ -434,7 +535,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Яйца С1 10шт",
-        "Яйца, 10\u{00A0}шт",
+        ("Яйца, 10\u{00A0}шт", "Eggs, 10-pack"),
         1.,
         "уп",
         119.99,
@@ -442,11 +543,29 @@ const PYATEROCHKA: [Row; 14] = [
         Off,
         false,
     ),
-    ("Картофель", "Картофель", 2.1, "кг", 104.79, 77., Off, false),
-    ("Морковь", "Морковь", 0.8, "кг", 47.92, 35., Off, false),
+    (
+        "Картофель",
+        ("Картофель", "Potatoes"),
+        2.1,
+        "кг",
+        104.79,
+        77.,
+        Off,
+        false,
+    ),
+    (
+        "Морковь",
+        ("Морковь", "Carrots"),
+        0.8,
+        "кг",
+        47.92,
+        35.,
+        Off,
+        false,
+    ),
     (
         "Лук репчатый",
-        "Лук репчатый",
+        ("Лук репчатый", "Onions"),
         0.6,
         "кг",
         29.94,
@@ -454,10 +573,19 @@ const PYATEROCHKA: [Row; 14] = [
         Off,
         false,
     ),
-    ("Свекла", "Свёкла", 0.9, "кг", 40.41, 43., Off, false),
+    (
+        "Свекла",
+        ("Свёкла", "Beets"),
+        0.9,
+        "кг",
+        40.41,
+        43.,
+        Off,
+        false,
+    ),
     (
         "Капуста белокочанная",
-        "Капуста белокочанная",
+        ("Капуста белокочанная", "White cabbage"),
         1.4,
         "кг",
         55.86,
@@ -467,7 +595,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Говядина лопатка",
-        "Говядина, лопатка",
+        ("Говядина, лопатка", "Beef shoulder"),
         0.9,
         "кг",
         701.10,
@@ -477,7 +605,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Масло сливочное 82,5%",
-        "Масло сливочное 82,5\u{00A0}%",
+        ("Масло сливочное 82,5\u{00A0}%", "Butter, 82.5%"),
         1.,
         "шт",
         189.99,
@@ -487,7 +615,7 @@ const PYATEROCHKA: [Row; 14] = [
     ),
     (
         "Конфеты Мишка косолапый",
-        "Конфеты «Мишка косолапый»",
+        ("Конфеты «Мишка косолапый»", "Mishka Kosolapy candies"),
         0.2,
         "кг",
         154.16,
@@ -495,14 +623,23 @@ const PYATEROCHKA: [Row; 14] = [
         Wait,
         false,
     ),
-    ("Пакет майка", "Пакет", 1., "шт", 7.99, 0., Wait, true),
+    (
+        "Пакет майка",
+        ("Пакет", "Bag"),
+        1.,
+        "шт",
+        7.99,
+        0.,
+        Wait,
+        true,
+    ),
 ];
 
 /// REWE of Thursday 24 December, 18:12: the receipt of S30.
 pub fn rewe() -> Receipt {
     let mut l = lines(&REWE);
     // The person's fix: the AI had read the turkey as herring in oil.
-    l[1].was = Some("Сельдь в масле".into());
+    l[1].was = Some(t!("Сельдь в масле", "Herring in oil").into());
     l[1].per_100g = Some(Per100g {
         kcal: 110.,
         protein: 22.,
@@ -565,7 +702,7 @@ pub fn receipts() -> Vec<Receipt> {
             currency: "RUB".into(),
             source: ReceiptSource::Photo,
             photo: Some(mock_key("receipt")),
-            note: Some("в гостях у мамы".into()),
+            note: Some(t!("в гостях у мамы", "at Mom's").into()),
             positions: five.len() as u32,
             lines: five,
         },
@@ -575,6 +712,7 @@ pub fn receipts() -> Vec<Receipt> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
 
     #[test]
     fn the_mock_receipts_add_up() {
@@ -589,19 +727,46 @@ mod tests {
             (rewe.positions, rewe.edible(), rewe.enriched()),
             (23, 21, 18)
         );
-        assert_eq!(rewe.enrichment(true), "КБЖУ нашёл: 18 из 21 съедобной");
-        assert_eq!(all[1].enrichment(false), "КБЖУ: 9 из 9");
-        assert_eq!(all[2].enrichment(false), "КБЖУ: 7 из 8");
-        assert_eq!(all[3].enrichment(false), "КБЖУ: 12 из 13");
-        assert_eq!(all[3].total_text(), "2\u{202F}318,40\u{00A0}₽");
-        assert_eq!(
-            all[3].meta(),
-            "сб, 12\u{00A0}дек · 14\u{00A0}позиций · в гостях у мамы"
-        );
-        assert_eq!(all[2].meta(), "вс, 20\u{00A0}дек · 11\u{00A0}позиций · PDF");
-        assert_eq!(
-            rewe.lines[1].sub("EUR"),
-            "0,18\u{00A0}кг · 3,29\u{00A0}€ · «Putenbrust geräuch.»"
-        );
+    }
+
+    #[test]
+    fn the_mock_reads_in_both_languages() {
+        with_locale(Locale::Ru, || {
+            let all = receipts();
+            let rewe = &all[0];
+            assert_eq!(rewe.enrichment(true), "КБЖУ нашёл: 18 из 21 съедобной");
+            assert_eq!(all[1].enrichment(false), "КБЖУ: 9 из 9");
+            assert_eq!(all[2].enrichment(false), "КБЖУ: 7 из 8");
+            assert_eq!(all[3].enrichment(false), "КБЖУ: 12 из 13");
+            assert_eq!(all[3].total_text(), "2\u{202F}318,40\u{00A0}₽");
+            assert_eq!(
+                all[3].meta(),
+                "сб, 12\u{00A0}дек · 14\u{00A0}позиций · в гостях у мамы"
+            );
+            assert_eq!(all[2].meta(), "вс, 20\u{00A0}дек · 11\u{00A0}позиций · PDF");
+            assert_eq!(
+                rewe.lines[1].sub("EUR"),
+                "0,18\u{00A0}кг · 3,29\u{00A0}€ · «Putenbrust geräuch.»"
+            );
+        });
+        with_locale(Locale::En, || {
+            let all = receipts();
+            let rewe = &all[0];
+            assert_eq!(
+                rewe.enrichment(true),
+                "Nutrition found: 18 of 21 food items"
+            );
+            assert_eq!(all[3].total_text(), "₽2,318.40");
+            assert_eq!(
+                all[3].meta(),
+                "Sat, Dec\u{00A0}12 · 14\u{00A0}items · at Mom's"
+            );
+            assert_eq!(
+                rewe.lines[1].sub("EUR"),
+                "0.18\u{00A0}kg · €3.29 · “Putenbrust geräuch.”"
+            );
+            assert_eq!(rewe.lines[1].name, "Smoked turkey breast");
+            assert_eq!(rewe.lines[1].was.as_deref(), Some("Herring in oil"));
+        });
     }
 }

@@ -15,6 +15,7 @@ import (
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
 
@@ -65,7 +66,7 @@ func (s *accountServer) GetMe(ctx context.Context, _ *hzv1.GetMeRequest) (*hzv1.
 func (s *accountServer) me(ctx context.Context, userID int64, isAdmin bool) (*hzv1.Me, error) {
 	row, err := s.d.Store.MeView(ctx, userID)
 	if errors.Is(err, postgres.ErrAccountNotFound) {
-		return nil, status.Error(codes.NotFound, "Аккаунт не найден — войдите снова")
+		return nil, status.Error(codes.NotFound, i18n.Tr(ctx, "Аккаунт не найден — войдите снова", "Account not found — please sign in again"))
 	}
 	if err != nil {
 		return nil, s.d.Internal(ctx, "me", err)
@@ -93,6 +94,7 @@ func meToProto(m postgres.MeRow, isAdmin bool, aiProvider string) *hzv1.Me {
 		TargetsSet:       m.TargetsSet,
 		OpenDrafts:       int32(m.OpenDrafts),
 		AutoConfirmHours: int32(m.AutoConfirmHours),
+		Locale:           m.Locale,
 	}
 }
 
@@ -109,23 +111,35 @@ func (s *accountServer) UpdateMe(ctx context.Context, req *hzv1.UpdateMeRequest)
 			return nil, s.d.Internal(ctx, "check timezone", err)
 		}
 		if !ok {
-			return nil, status.Errorf(codes.InvalidArgument, "Неизвестный часовой пояс «%s»", tz)
+			return nil, status.Error(codes.InvalidArgument, i18n.Trf(ctx, "Неизвестный часовой пояс «%s»", "Unknown time zone “%s”", tz))
 		}
 	}
 	name := ""
 	if raw := req.GetDisplayName(); raw != "" {
 		if name = accounts.CleanName(raw); name == "" {
-			return nil, status.Error(codes.InvalidArgument, "Имя не может быть пустым")
+			return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Имя не может быть пустым", "The name can't be empty"))
 		}
 	}
 	hours := req.GetAutoConfirmHours()
 	if req.GetAutoConfirmSet() && (hours < 0 || hours > 72) {
-		return nil, status.Error(codes.InvalidArgument, "Автоподтверждение — от 0 до 72 часов (0 — выключено)")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Автоподтверждение — от 0 до 72 часов (0 — выключено)", "Auto-confirm is 0 to 72 hours (0 = off)"))
+	}
+	locale := ""
+	if raw := strings.TrimSpace(req.GetLocale()); raw != "" {
+		if raw != string(i18n.RU) && raw != string(i18n.EN) {
+			return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Язык — ru или en", "The language is ru or en"))
+		}
+		locale = raw
 	}
 
 	if tz != "" && tz != c.Timezone {
 		if err := s.d.Store.SetTimezone(ctx, c.UserID, tz); err != nil {
 			return nil, s.d.Internal(ctx, "set timezone", err)
+		}
+	}
+	if locale != "" && locale != c.Locale {
+		if err := s.d.Store.SetLocale(ctx, c.UserID, locale); err != nil {
+			return nil, s.d.Internal(ctx, "set locale", err)
 		}
 	}
 	if name != "" {
@@ -163,28 +177,28 @@ func (s *accountServer) LinkTelegram(ctx context.Context, req *hzv1.LinkTelegram
 	}
 	if strings.TrimSpace(req.GetCode()) == "" {
 		return nil, StatusReason(ctx, codes.InvalidArgument, hzv1.Reason_REASON_LINK_CODE_INVALID,
-			"Введите ключ из бота: команда /app")
+			i18n.Tr(ctx, "Введите ключ из бота: команда /app", "Enter the key from the bot: the /app command"))
 	}
 	res, err := s.accounts(ctx).LinkTelegram(ctx, accountOfCaller(c), req.GetCode(), req.GetConfirm())
 	var confirm *accounts.NeedsConfirmError
 	switch {
 	case errors.As(err, &confirm):
 		return nil, statusWithDetail(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_NEEDS_CONFIRM,
-			needsConfirmMessage(confirm.Preview), previewToProto(confirm.Preview))
+			needsConfirmMessage(i18n.From(ctx), confirm.Preview), previewToProto(confirm.Preview))
 	case errors.Is(err, accounts.ErrLinkLimit):
 		return nil, StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT,
-			"Слишком много неверных ключей. Подождите 10 минут и попробуйте снова.")
+			i18n.Tr(ctx, "Слишком много неверных ключей. Подождите 10 минут и попробуйте снова.", "Too many wrong keys. Wait 10 minutes and try again."))
 	case errors.Is(err, accounts.ErrLinkCodeInvalid):
 		return nil, StatusReason(ctx, codes.NotFound, hzv1.Reason_REASON_LINK_CODE_INVALID,
-			"Ключ не подошёл: он неверный, уже использован или устарел. Получите новый командой /app в боте.")
+			i18n.Tr(ctx, "Ключ не подошёл: он неверный, уже использован или устарел. Получите новый командой /app в боте.", "The key didn't work: it's wrong, already used or expired. Get a new one with the bot's /app command."))
 	case errors.Is(err, accounts.ErrAlreadyLinked):
 		return nil, StatusReason(ctx, codes.AlreadyExists, hzv1.Reason_REASON_ALREADY_LINKED,
-			"Этот аккаунт или этот Telegram уже привязан к другому входу.")
+			i18n.Tr(ctx, "Этот аккаунт или этот Telegram уже привязан к другому входу.", "This account or this Telegram account is already linked to another sign-in."))
 	case errors.Is(err, accounts.ErrTelegramBlocked):
 		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED,
-			"Этот Telegram-аккаунт заблокирован администратором — перенести его дневник нельзя.")
+			i18n.Tr(ctx, "Этот Telegram-аккаунт заблокирован администратором — перенести его дневник нельзя.", "This Telegram account was blocked by an admin — its diary can't be moved."))
 	case errors.Is(err, accounts.ErrAccountBlocked):
-		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED, msgBlocked)
+		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED, say(ctx, msgBlocked))
 	case err != nil:
 		return nil, s.d.Internal(ctx, "link telegram", err)
 	}
@@ -260,29 +274,31 @@ func previewToProto(p accounts.LinkPreview) *hzv1.LinkPreview {
 
 // needsConfirmMessage is the text of NEEDS_CONFIRM: whose diary the key opens and everything the account
 // made in the app that would move there (the preview's fields carry only some of it).
-func needsConfirmMessage(p accounts.LinkPreview) string {
+func needsConfirmMessage(l i18n.Lang, p accounts.LinkPreview) string {
 	var parts []string
-	add := func(n int, one, few, many string) {
+	add := func(n int, one, few, many, enOne, enOther string) {
 		if n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, accountPlural(n, one, few, many)))
+			parts = append(parts, fmt.Sprintf("%d %s", n, l.Plural(n, one, few, many, enOne, enOther)))
 		}
 	}
-	add(p.App.Meals, "приём пищи", "приёма пищи", "приёмов пищи")
-	add(p.App.Water, "запись воды", "записи воды", "записей воды")
-	add(p.App.Activities, "тренировка", "тренировки", "тренировок")
-	add(p.App.Receipts, "чек", "чека", "чеков")
-	add(p.App.Weights, "взвешивание", "взвешивания", "взвешиваний")
-	add(p.App.Photos, "фото", "фото", "фото")
-	add(p.App.Drafts, "черновик", "черновика", "черновиков")
-	add(p.App.StepDays, "день шагов", "дня шагов", "дней шагов")
-	diary := "дневник Telegram"
+	add(p.App.Meals, "приём пищи", "приёма пищи", "приёмов пищи", "meal", "meals")
+	add(p.App.Water, "запись воды", "записи воды", "записей воды", "water entry", "water entries")
+	add(p.App.Activities, "тренировка", "тренировки", "тренировок", "workout", "workouts")
+	add(p.App.Receipts, "чек", "чека", "чеков", "receipt", "receipts")
+	add(p.App.Weights, "взвешивание", "взвешивания", "взвешиваний", "weigh-in", "weigh-ins")
+	add(p.App.Photos, "фото", "фото", "фото", "photo", "photos")
+	add(p.App.Drafts, "черновик", "черновика", "черновиков", "draft", "drafts")
+	add(p.App.StepDays, "день шагов", "дня шагов", "дней шагов", "day of steps", "days of steps")
+	diary := l.Pick("дневник Telegram", "a Telegram diary")
 	if name := strings.TrimSpace(p.TelegramName); name != "" {
-		diary = "дневник Telegram «" + name + "»"
+		diary = l.Pick("дневник Telegram «"+name+"»", "the Telegram diary of “"+name+"”")
 	}
 	if len(parts) == 0 {
-		return fmt.Sprintf("Ключ открывает %s: после привязки этот вход будет вести его. Подтвердите привязку.", diary)
+		return fmt.Sprintf(l.Pick("Ключ открывает %s: после привязки этот вход будет вести его. Подтвердите привязку.",
+			"The key opens %s: once linked, this sign-in will keep it. Confirm the link."), diary)
 	}
-	return fmt.Sprintf("Ключ открывает %s. В приложении уже есть %s — они переедут туда. Подтвердите перенос.",
+	return fmt.Sprintf(l.Pick("Ключ открывает %s. В приложении уже есть %s — они переедут туда. Подтвердите перенос.",
+		"The key opens %s. The app already has %s — they'll move there. Confirm the move."),
 		diary, strings.Join(parts, ", "))
 }
 
@@ -345,7 +361,7 @@ func (s *accountServer) RegisterDevice(ctx context.Context, req *hzv1.RegisterDe
 	}
 	// Open to pending accounts (a push "access granted" later), never to blocked ones.
 	if c.Access == domain.AccessBlocked {
-		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED, msgBlocked)
+		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED, say(ctx, msgBlocked))
 	}
 	var platform string
 	switch req.GetPlatform() {
@@ -356,15 +372,15 @@ func (s *accountServer) RegisterDevice(ctx context.Context, req *hzv1.RegisterDe
 	case hzv1.Platform_PLATFORM_DESKTOP:
 		platform = "desktop"
 	default:
-		return nil, status.Error(codes.InvalidArgument, "Не указана платформа устройства")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Не указана платформа устройства", "No device platform given"))
 	}
 	inst := strings.TrimSpace(req.GetInstallationId())
 	if inst == "" || len(inst) > 128 || strings.IndexFunc(inst, unicode.IsControl) >= 0 {
-		return nil, status.Error(codes.InvalidArgument, "Неверный идентификатор установки")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Неверный идентификатор установки", "Invalid installation ID"))
 	}
 	token := strings.TrimSpace(req.GetPushToken())
 	if len(token) > postgres.MaxPushTokenLen || strings.IndexFunc(token, unicode.IsControl) >= 0 {
-		return nil, status.Error(codes.InvalidArgument, "Неверный токен уведомлений")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Неверный токен уведомлений", "Invalid notification token"))
 	}
 	keep := maxDevicesPending
 	if c.Access == domain.AccessApproved {
@@ -408,7 +424,7 @@ func clipBytes(s string, n int) string {
 }
 
 // msgDeleteMoved: a deletion that met a Telegram link committed a moment earlier.
-const msgDeleteMoved = "Аккаунт только что привязан к дневнику Telegram — удаление сотрёт и его. Ничего не удалено: откройте приложение заново и подтвердите удаление ещё раз."
+var msgDeleteMoved = i18n.T("Аккаунт только что привязан к дневнику Telegram — удаление сотрёт и его. Ничего не удалено: откройте приложение заново и подтвердите удаление ещё раз.", "The account was just linked to a Telegram diary — deleting would erase that too. Nothing was deleted: reopen the app and confirm the deletion again.")
 
 // DeleteAccount deletes the diary, the photos and the login; with HZ_AUTH=local also every device session
 // and the person's invites (postgres.DeleteAccountData), so the token of this very call stops working.
@@ -418,7 +434,7 @@ func (s *accountServer) DeleteAccount(ctx context.Context, req *hzv1.DeleteAccou
 		return nil, err
 	}
 	if !req.GetConfirm() {
-		return nil, status.Error(codes.InvalidArgument, "Подтвердите удаление аккаунта")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Подтвердите удаление аккаунта", "Confirm the account deletion"))
 	}
 	acc := s.accounts(ctx)
 	keys, err := acc.DeleteAccount(ctx, c.UserID, c.Sub)
@@ -428,7 +444,7 @@ func (s *accountServer) DeleteAccount(ctx context.Context, req *hzv1.DeleteAccou
 	case errors.Is(err, postgres.ErrAccountMoved):
 		// A Telegram link committed while this call waited: the login now opens the Telegram diary, which a
 		// deletion would wipe too. Nothing was deleted; the app asks again with that warning.
-		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_NEEDS_CONFIRM, msgDeleteMoved)
+		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_NEEDS_CONFIRM, say(ctx, msgDeleteMoved))
 	case err != nil:
 		return nil, s.d.Internal(ctx, "delete account", err)
 	}

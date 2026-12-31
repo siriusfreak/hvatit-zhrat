@@ -97,7 +97,7 @@ object LibraryScanner {
 
     /** `photos.scan`: assets after the cursor (or taken after [sinceMs]), ascending by capture time. */
     fun scan(context: Context, sinceMs: Long, limit: Int, cursor: String): JSONObject {
-        if (!canRead(context)) throw BridgeError.denied("Нет доступа к фото")
+        if (!canRead(context)) throw BridgeError.denied(L10n.tr("Нет доступа к фото", "No access to photos"))
         val rows = if (Build.VERSION.SDK_INT >= 30) queryByGeneration(context, sinceMs, limit, cursor)
         else queryByDateAdded(context, sinceMs, limit, cursor)
         val assets = rows.rows.mapNotNull { asset(context, it) }.sortedBy { it.optLong("taken_ms") }
@@ -190,7 +190,7 @@ object LibraryScanner {
                     }
                 },
             )
-        } ?: throw BridgeError.unavailable("Галерея недоступна")
+        } ?: throw BridgeError.unavailable(L10n.tr("Галерея недоступна", "The gallery is unavailable"))
         return Page(picked.ids.mapNotNull { rows[it] }, picked.next, picked.more)
     }
 

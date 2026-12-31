@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 )
 
 // aiQuota bounds what one account may ask of the model. Every call that starts a model run takes one from
@@ -42,9 +43,9 @@ const (
 	aiInlinePerUser = 2               // inline model calls of one account
 )
 
-const (
-	msgAIQuota = "Слишком много запросов к ИИ подряд — подождите несколько минут и попробуйте снова"
-	msgAIBusy  = "ИИ сейчас занят другими запросами — попробуйте через минуту"
+var (
+	msgAIQuota = i18n.T("Слишком много запросов к ИИ подряд — подождите несколько минут и попробуйте снова", "Too many AI requests in a row — wait a few minutes and try again")
+	msgAIBusy  = i18n.T("ИИ сейчас занят другими запросами — попробуйте через минуту", "The AI is busy with other requests right now — try again in a minute")
 )
 
 func newAIQuota(now func() time.Time) *aiQuota {
@@ -94,7 +95,7 @@ func (q *aiQuota) inlineTurn(ctx context.Context, userID int64) (func(), error) 
 	q.mu.Lock()
 	if q.running[userID] >= q.perAccount {
 		q.mu.Unlock()
-		return nil, status.Error(codes.ResourceExhausted, msgAIBusy)
+		return nil, status.Error(codes.ResourceExhausted, say(ctx, msgAIBusy))
 	}
 	q.running[userID]++
 	q.mu.Unlock()
@@ -124,7 +125,7 @@ func (d *Deps) spendAI(ctx context.Context, c Caller) error {
 	}
 	if !d.quota.take(c.UserID) {
 		diaryLog(d).WarnContext(ctx, "rpc: AI quota of an account spent", "user", c.UserID)
-		return StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, msgAIQuota)
+		return StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, say(ctx, msgAIQuota))
 	}
 	return nil
 }

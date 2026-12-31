@@ -3,7 +3,7 @@
 //! [`Photos`] is the window-wide memory cache that asks for each `(key, edge)` once and redraws when it arrives;
 //! [`PhotoTile`] draws one: a `subtle` block while loading, the `image` icon when it failed, the photo with
 //! `ObjectFit::Cover` and the tile's radii when it is there (and a 1 px `line` border in the dark theme, so dark
-//! photos do not melt into the charcoal).
+//! photos do not melt into the navy). [`PhotoTile::round`] is the round one with the rim.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use crate::{
-    design::{TAB, look},
+    design::{RIM_GAP, RIM_PIC, TAB, look},
     icons::{Ic, icon},
 };
 
@@ -146,6 +146,15 @@ impl Photos {
         state
     }
 
+    /// The picture of `(key, edge)` when it is here already; asks nobody for it.
+    fn ready(key: &str, edge: u32, cx: &App) -> Option<Arc<Image>> {
+        let p = cx.try_global::<Photos>()?;
+        match p.slots.get(&(SharedString::from(key.to_string()), edge)) {
+            Some(Slot::Ready { image, .. }) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
     /// Forgets a failed photo so the next draw asks again (pull to refresh).
     pub fn retry_failed(cx: &mut App) {
         if cx.has_global::<Photos>() {
@@ -213,6 +222,7 @@ pub struct PhotoTile {
     corners: Corners<Pixels>,
     opacity: f32,
     chip: Option<SharedString>,
+    ring: bool,
 }
 
 impl PhotoTile {
@@ -226,6 +236,17 @@ impl PhotoTile {
             corners: Corners::all(px(crate::design::R_LG)),
             opacity: 1.0,
             chip: None,
+            ring: false,
+        }
+    }
+
+    /// The round photo of «Эмаль» (`.pic`): a white gap and the cobalt rim around it. `size` is the photo's; the
+    /// rim lies outside its box and takes `RIM_GAP + RIM_PIC` (4,5) more on every side: leave that room (a
+    /// parent that clips would cut it).
+    pub fn round(key: impl Into<SharedString>, size: f32) -> Self {
+        Self {
+            ring: true,
+            ..Self::new(key, size).radius(size / 2.)
         }
     }
 
@@ -321,8 +342,20 @@ impl RenderOnce for PhotoTile {
             .into_any_element(),
         };
         outer
+            // Not a shadow with a spread: gpui keeps the box's radius there and the ring comes out square.
+            .when(self.ring, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset(px(-(RIM_GAP + RIM_PIC)))
+                        .rounded_full()
+                        .bg(p.surface)
+                        .border(px(RIM_PIC))
+                        .border_color(p.rim),
+                )
+            })
             .child(div().size_full().opacity(self.opacity).child(body))
-            .when(p.dark, |d| {
+            .when(p.dark && !self.ring, |d| {
                 d.child(corners(
                     div().absolute().inset_0().border_1().border_color(p.line),
                 ))
@@ -352,6 +385,86 @@ impl RenderOnce for PhotoTile {
     }
 }
 
+/// A photo that fills its parent (`.relative()`, any size the layout gives it): the big picture of a card. The
+/// thumbnail stands in until the large one is there, and stays when that fails (offline).
+#[derive(IntoElement)]
+pub struct PhotoFill {
+    key: SharedString,
+    corners: Corners<Pixels>,
+    opacity: f32,
+}
+
+impl PhotoFill {
+    pub fn new(key: impl Into<SharedString>) -> Self {
+        Self {
+            key: key.into(),
+            corners: Corners::default(),
+            opacity: 1.,
+        }
+    }
+
+    /// Radii of the two upper corners.
+    pub fn round_top(mut self, r: f32) -> Self {
+        self.corners.top_left = px(r);
+        self.corners.top_right = px(r);
+        self
+    }
+
+    pub fn opacity(mut self, o: f32) -> Self {
+        self.opacity = o;
+        self
+    }
+}
+
+impl RenderOnce for PhotoFill {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = look(cx).p;
+        let full = Photos::state(&self.key, FULL, cx);
+        // Asked for only while the large one is on its way; once there it stays under it while gpui decodes that.
+        let thumb = match full {
+            PhotoState::Ready(_) => Photos::ready(&self.key, THUMB, cx).map(PhotoState::Ready),
+            _ => Some(Photos::state(&self.key, THUMB, cx)),
+        };
+        let c = self.corners;
+        let ground = div()
+            .absolute()
+            .inset_0()
+            .rounded_tl(c.top_left)
+            .rounded_tr(c.top_right)
+            .bg(p.subtle);
+        let missing =
+            matches!(full, PhotoState::Failed) && matches!(thumb, Some(PhotoState::Failed));
+        let layers = [thumb, Some(full)].into_iter().flatten().filter_map(|s| {
+            let PhotoState::Ready(image) = s else {
+                return None;
+            };
+            Some(
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded_tl(c.top_left)
+                    .rounded_tr(c.top_right),
+            )
+        });
+        if missing {
+            return ground.flex().items_center().justify_center().child(icon(
+                Ic::Image,
+                28.,
+                p.ink3,
+            ));
+        }
+        ground.child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(self.opacity)
+                .children(layers),
+        )
+    }
+}
+
 /// Generated pictures for the mock data: the board's top-down food illustrations (SVG), rendered by gpui at the
 /// requested edge. Keys are `mock:<name>`.
 pub struct MockPhotos;
@@ -361,6 +474,11 @@ pub const MOCK_PHOTOS: &[(&str, &[u8])] = &[
         "borscht",
         include_bytes!("../assets/mock/photos/borscht.svg"),
     ),
+    (
+        "appshot",
+        include_bytes!("../assets/mock/photos/appshot.svg"),
+    ),
+    ("bottle", include_bytes!("../assets/mock/photos/bottle.svg")),
     ("bread", include_bytes!("../assets/mock/photos/bread.svg")),
     (
         "buckwheat",
@@ -372,6 +490,7 @@ pub const MOCK_PHOTOS: &[(&str, &[u8])] = &[
     ),
     ("cat", include_bytes!("../assets/mock/photos/cat.svg")),
     ("doc", include_bytes!("../assets/mock/photos/doc.svg")),
+    ("glass", include_bytes!("../assets/mock/photos/glass.svg")),
     ("eclair", include_bytes!("../assets/mock/photos/eclair.svg")),
     ("menu", include_bytes!("../assets/mock/photos/menu.svg")),
     ("mug", include_bytes!("../assets/mock/photos/mug.svg")),

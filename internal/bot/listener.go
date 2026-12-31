@@ -317,6 +317,15 @@ func (s *Service) handleCallback(ctx context.Context, cb *CallbackQuery) {
 		s.handleAccessCallback(ctx, cb)
 		return
 	}
+	// fb:* are the buttons of the app's reports (feedback.go): administrators only.
+	if strings.HasPrefix(cb.Data, "fb:") {
+		if !s.isAdmin(cb.From.ID) {
+			_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, "Только для админа")
+			return
+		}
+		s.handleFeedbackCallback(ctx, cb)
+		return
+	}
 	// Everything else requires the presser to be allowed (admin or approved).
 	if !s.canUse(ctx, cb.From.ID) {
 		_ = s.tg.AnswerCallbackQuery(ctx, cb.ID, "Нет доступа")

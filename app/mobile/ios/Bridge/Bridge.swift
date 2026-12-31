@@ -25,7 +25,7 @@ struct BridgeError: Error, CustomStringConvertible {
 
     static func unavailable(_ message: String) -> BridgeError { .init(code: .unavailable, message: message) }
     static func denied(_ message: String) -> BridgeError { .init(code: .denied, message: message) }
-    static func cancelled(_ message: String = "Отменено") -> BridgeError { .init(code: .cancelled, message: message) }
+    static func cancelled(_ message: String = L10n.tr("Отменено", "Cancelled")) -> BridgeError { .init(code: .cancelled, message: message) }
     static func notFound(_ message: String) -> BridgeError { .init(code: .notFound, message: message) }
     static func invalidArgs(_ message: String) -> BridgeError { .init(code: .invalidArgs, message: message) }
     static func `internal`(_ message: String) -> BridgeError { .init(code: .internal, message: message) }
@@ -49,7 +49,7 @@ struct Args {
     init(_ raw: JSONObject) { self.raw = raw }
 
     func string(_ key: String) throws -> String {
-        guard let value = raw[key] as? String else { throw BridgeError.invalidArgs("`\(key)`: ожидалась строка") }
+        guard let value = raw[key] as? String else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидалась строка", "`\(key)`: expected a string")) }
         return value
     }
 
@@ -60,11 +60,11 @@ struct Args {
     func int64(_ key: String, default fallback: Int64? = nil) throws -> Int64 {
         if let number = raw[key] as? NSNumber, !isBool(number) {
             let double = number.doubleValue
-            guard double.isFinite, abs(double) < 9.2e18 else { throw BridgeError.invalidArgs("`\(key)`: число вне диапазона") }
+            guard double.isFinite, abs(double) < 9.2e18 else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: число вне диапазона", "`\(key)`: number out of range")) }
             return number.int64Value
         }
         if raw[key] == nil || raw[key] is NSNull, let fallback { return fallback }
-        throw BridgeError.invalidArgs("`\(key)`: ожидалось целое число")
+        throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидалось целое число", "`\(key)`: expected an integer"))
     }
 
     func int(_ key: String, default fallback: Int? = nil) throws -> Int {
@@ -74,7 +74,7 @@ struct Args {
     func double(_ key: String, default fallback: Double? = nil) throws -> Double {
         if let number = raw[key] as? NSNumber, !isBool(number), number.doubleValue.isFinite { return number.doubleValue }
         if raw[key] == nil || raw[key] is NSNull, let fallback { return fallback }
-        throw BridgeError.invalidArgs("`\(key)`: ожидалось число")
+        throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидалось число", "`\(key)`: expected a number"))
     }
 
     func bool(_ key: String, default fallback: Bool) -> Bool {
@@ -82,23 +82,23 @@ struct Args {
     }
 
     func strings(_ key: String) throws -> [String] {
-        guard let list = raw[key] as? [Any] else { throw BridgeError.invalidArgs("`\(key)`: ожидался список строк") }
+        guard let list = raw[key] as? [Any] else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидался список строк", "`\(key)`: expected a list of strings")) }
         return try list.map {
-            guard let s = $0 as? String else { throw BridgeError.invalidArgs("`\(key)`: ожидался список строк") }
+            guard let s = $0 as? String else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидался список строк", "`\(key)`: expected a list of strings")) }
             return s
         }
     }
 
     func objects(_ key: String) throws -> [Args] {
-        guard let list = raw[key] as? [Any] else { throw BridgeError.invalidArgs("`\(key)`: ожидался список объектов") }
+        guard let list = raw[key] as? [Any] else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидался список объектов", "`\(key)`: expected a list of objects")) }
         return try list.map {
-            guard let o = $0 as? JSONObject else { throw BridgeError.invalidArgs("`\(key)`: ожидался список объектов") }
+            guard let o = $0 as? JSONObject else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидался список объектов", "`\(key)`: expected a list of objects")) }
             return Args(o)
         }
     }
 
     func object(_ key: String) throws -> Args {
-        guard let o = raw[key] as? JSONObject else { throw BridgeError.invalidArgs("`\(key)`: ожидался объект") }
+        guard let o = raw[key] as? JSONObject else { throw BridgeError.invalidArgs(L10n.tr("`\(key)`: ожидался объект", "`\(key)`: expected an object")) }
         return Args(o)
     }
 
@@ -143,7 +143,7 @@ final class Reply {
         var payload = object
         if !JSONSerialization.isValidJSONObject(payload) {
             Log.bridge.error("\(self.op, privacy: .public): the result is not valid JSON")
-            payload = ["error": ["code": BridgeCode.internal.rawValue, "message": "\(op): результат не сериализуется в JSON"]]
+            payload = ["error": ["code": BridgeCode.internal.rawValue, "message": L10n.tr("\(op): результат не сериализуется в JSON", "\(op): the result can't be serialized to JSON")]]
         }
         let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data(#"{"error":{"code":"internal","message":"json"}}"#.utf8)
         var bytes = [UInt8](data)
@@ -157,7 +157,7 @@ final class Reply {
         lock.lock()
         let pending = !answered
         lock.unlock()
-        if pending { failure(BridgeError.internal("\(op): операция завершилась без результата")) }
+        if pending { failure(BridgeError.internal(L10n.tr("\(op): операция завершилась без результата", "\(op): the operation ended without a result"))) }
     }
 }
 
@@ -172,6 +172,7 @@ final class Bridge {
     private init() {
         var table: [String: Handler] = [:]
         AppOps.register(&table)
+        L10n.register(&table)
         AuthOps.register(&table)
         SecureOps.register(&table)
         PhotoOps.register(&table)
@@ -190,18 +191,18 @@ final class Bridge {
     func dispatch(op: String, args: Data, token: UInt64) {
         let reply = Reply(op: op, token: token)
         guard let handler = handlers[op] else {
-            reply.failure(BridgeError.unavailable("Операция \(op) не поддерживается на iOS"))
+            reply.failure(BridgeError.unavailable(L10n.tr("Операция \(op) не поддерживается на iOS", "Operation \(op) isn't supported on iOS")))
             return
         }
         let parsed: JSONObject
         do {
             guard let object = try JSONSerialization.jsonObject(with: args.isEmpty ? Data("{}".utf8) : args) as? JSONObject else {
-                reply.failure(BridgeError.invalidArgs("\(op): аргументы должны быть объектом JSON"))
+                reply.failure(BridgeError.invalidArgs(L10n.tr("\(op): аргументы должны быть объектом JSON", "\(op): the arguments must be a JSON object")))
                 return
             }
             parsed = object
         } catch {
-            reply.failure(BridgeError.invalidArgs("\(op): аргументы не JSON (\(error.localizedDescription))"))
+            reply.failure(BridgeError.invalidArgs(L10n.tr("\(op): аргументы не JSON (\(error.localizedDescription))", "\(op): the arguments aren't JSON (\(error.localizedDescription))")))
             return
         }
         Task.detached(priority: .userInitiated) {

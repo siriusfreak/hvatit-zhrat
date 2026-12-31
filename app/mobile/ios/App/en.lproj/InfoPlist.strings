@@ -1,0 +1,7 @@
+/* The English system texts of the app (ADR-0003); Russian is ru.lproj, the reference. */
+"CFBundleDisplayName" = "Stop Overeating";
+"NSPhotoLibraryUsageDescription" = "To find new photos of food, receipts and scales in your library and turn them into meal drafts. Only those leave the phone — all other photos stay on it.";
+"NSCameraUsageDescription" = "To photograph a plate, a receipt or a scale right from the app.";
+"NSMicrophoneUsageDescription" = "To say what you ate instead of typing it.";
+"NSHealthShareUsageDescription" = "To read weight, workouts, steps and active energy from Health: workouts pay off the calorie debt, weight updates your targets.";
+"NSHealthUpdateUsageDescription" = "To write logged meals (calories, protein, fat, carbs, fiber) and the water you drink to Health.";

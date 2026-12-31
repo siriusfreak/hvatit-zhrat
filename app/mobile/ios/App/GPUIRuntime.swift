@@ -31,6 +31,7 @@ final class GPUIRuntime {
             let runtime = Unmanaged<GPUIRuntime>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated { runtime.wake() }
         }, Unmanaged.passUnretained(self).toOpaque())
+        ReturnKey.install()
         resumeFrames()
         return controller
     }
@@ -80,10 +81,13 @@ private final class DisplayLinkTarget: NSObject {
     }
 }
 
-/// The root view controller: gpui's view inside the safe area, above the keyboard (so a focused field is never
-/// under it), on the page colour that Rust sets from the gpui theme.
+/// The root view controller: gpui's view from the top edge of the screen to the bottom one, as the design draws the
+/// pages (a photo under the clock, the tab bar's enamel down to the edge). What the status bar, the home indicator
+/// and the keyboard cover goes to Rust as insets (hz_ios_insets), as on Android; so do the dark theme and «Reduce
+/// Motion» (hz_ios_system), which gpui-mobile does not follow on iOS.
 final class HostViewController: UIViewController {
     private let container = GPUIContainerView()
+    private let keyboardEdge = UIView()
 
     override func loadView() {
         let view = UIView()
@@ -97,14 +101,53 @@ final class HostViewController: UIViewController {
         container.clipsToBounds = true
         view.addSubview(container)
         let guide = view.safeAreaLayoutGuide
+        // Its layout follows the keyboard, and with it viewDidLayoutSubviews.
+        keyboardEdge.isHidden = true
+        keyboardEdge.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(keyboardEdge)
         NSLayoutConstraint.activate([
-            container.topAnchor.constraint(equalTo: guide.topAnchor),
+            container.topAnchor.constraint(equalTo: view.topAnchor),
             container.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            keyboardEdge.heightAnchor.constraint(equalToConstant: 0),
+            keyboardEdge.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keyboardEdge.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // The keyboard layout guide sits on the bottom safe area while the keyboard is hidden.
-            container.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            keyboardEdge.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
         Chrome.shared.host = self
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (host: HostViewController, _) in
+            host.reportSystem()
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reportSystem),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        reportSystem()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        reportInsets()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        reportInsets()
+    }
+
+    /// Rust keeps the last value and takes it on its own turn: UIKit lays out also in the middle of a gpui update.
+    /// gpui then asks for the frame itself (its waker), never in the background, where the traits flip for snapshots.
+    private func reportInsets() {
+        guard view.bounds.height > 0 else { return }
+        let scale = view.traitCollection.displayScale
+        let top = view.safeAreaInsets.top
+        let bottom = max(view.safeAreaInsets.bottom, view.bounds.maxY - keyboardEdge.frame.maxY)
+        hz_ios_insets(Int32((top * scale).rounded()), Int32((bottom * scale).rounded()))
+    }
+
+    @objc private func reportSystem() {
+        hz_ios_system(traitCollection.userInterfaceStyle == .dark, UIAccessibility.isReduceMotionEnabled)
     }
 
     /// Adopts gpui's controller (also from a previous, disconnected scene).
@@ -148,7 +191,7 @@ final class GPUIContainerView: UIView {
     }
 }
 
-/// The colour around gpui's view (status bar, home indicator, the edge above the keyboard).
+/// The colour under gpui's view, and the glyphs of the status bar over it.
 @MainActor
 final class Chrome {
     static let shared = Chrome()
@@ -163,8 +206,12 @@ final class Chrome {
     func set(rgb: UInt32) {
         let r = CGFloat((rgb >> 16) & 0xFF) / 255, g = CGFloat((rgb >> 8) & 0xFF) / 255, b = CGFloat(rgb & 0xFF) / 255
         background = UIColor(red: r, green: g, blue: b, alpha: 1)
-        // Relative luminance (sRGB weights): light text on dark pages.
-        statusBarStyle = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.5 ? .lightContent : .darkContent
+        apply()
+    }
+
+    /// `app.status_bar`: light glyphs over a photo or a dark page.
+    func set(lightGlyphs: Bool) {
+        statusBarStyle = lightGlyphs ? .lightContent : .darkContent
         apply()
     }
 
@@ -183,5 +230,44 @@ public func hzIosSetChrome(_ rgb: UInt32) {
         MainActor.assumeIsolated { Chrome.shared.set(rgb: rgb) }
     } else {
         DispatchQueue.main.async { Chrome.shared.set(rgb: rgb) }
+    }
+}
+
+/// Return of the software keyboard in a field of one line. gpui-mobile's hidden text view (GPUITextInputView) passes
+/// it on as a line break, which such a field drops: nothing happened. Its `insertText:` asks Rust first; a text area,
+/// and a word still being composed, get what they got before.
+@MainActor
+enum ReturnKey {
+    private static var installed = false
+
+    /// After gpui made its window: the class is registered with it.
+    static func install() {
+        guard !installed else { return }
+        let selector = #selector(UIKeyInput.insertText(_:))
+        guard let view = NSClassFromString("GPUITextInputView"),
+              let method = class_getInstanceMethod(view, selector)
+        else {
+            Log.app.error("GPUITextInputView is gone from gpui-mobile: Return does nothing in one-line fields")
+            return
+        }
+        installed = true
+        typealias Insert = @convention(c) (UITextView, Selector, NSString) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Insert.self)
+        let insert: @convention(block) (UITextView, NSString) -> Void = { view, text in
+            let taken = text.isEqual(to: "\n") && MainActor.assumeIsolated {
+                view.markedTextRange == nil && hz_ios_return()
+            }
+            if !taken { original(view, selector, text) }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(insert))
+    }
+}
+
+/// `void hz_ios_reload_keyboard(void)`: Rust, on the main thread, when a field of another layout takes a keyboard that
+/// is up. gpui-mobile only sets `keyboardType` of its text view, which UIKit reads when the keyboard comes up.
+@_cdecl("hz_ios_reload_keyboard")
+public func hzIosReloadKeyboard() {
+    MainActor.assumeIsolated {
+        _ = UIApplication.shared.sendAction(#selector(UIResponder.reloadInputViews), to: nil, from: nil, for: nil)
     }
 }

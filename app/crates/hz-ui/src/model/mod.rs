@@ -1,11 +1,12 @@
 //! View-models: plain structs the screens render from, independent of the API types. The wiring step maps
 //! `hz_core::pb` messages onto them; until then [`crate::mock`] fills them with the numbers of the design's mock
-//! (DESIGN.md §10). The display rules that DESIGN.md fixes (inbox order, «Подтвердить все», plate states, macro
+//! (DESIGN.md §10). The display rules that DESIGN.md fixes (inbox order, «Записать все», plate states, macro
 //! lights) live next to the structs, with tests.
 
 pub mod charts;
 pub mod day;
 pub mod draft;
+pub mod edit;
 
 pub use crate::components::chips::Confidence;
 
@@ -19,13 +20,34 @@ pub enum MealType {
 }
 
 impl MealType {
-    /// «завтрак», «обед», «ужин», «перекус» (lower case: datelines and sentences).
+    /// «завтрак» / «breakfast», «обед» / «lunch», «ужин» / «dinner», «перекус» / «snack» (lower case: datelines
+    /// and sentences).
     pub fn word(self) -> &'static str {
         match self {
-            MealType::Breakfast => "завтрак",
-            MealType::Lunch => "обед",
-            MealType::Dinner => "ужин",
-            MealType::Snack => "перекус",
+            MealType::Breakfast => t!("завтрак", "breakfast"),
+            MealType::Lunch => t!("обед", "lunch"),
+            MealType::Dinner => t!("ужин", "dinner"),
+            MealType::Snack => t!("перекус", "snack"),
+        }
+    }
+
+    /// «к обеду» / «lunch»: what photos were added to («Добавил к обеду · 13:05», «Added to lunch · 13:05»).
+    pub fn to_word(self) -> &'static str {
+        match self {
+            MealType::Breakfast => t!("завтраку", "breakfast"),
+            MealType::Lunch => t!("обеду", "lunch"),
+            MealType::Dinner => t!("ужину", "dinner"),
+            MealType::Snack => t!("перекусу", "the snack"),
+        }
+    }
+
+    /// «к записанному обеду» / «the saved lunch».
+    pub fn to_saved_word(self) -> &'static str {
+        match self {
+            MealType::Breakfast => t!("записанному завтраку", "the saved breakfast"),
+            MealType::Lunch => t!("записанному обеду", "the saved lunch"),
+            MealType::Dinner => t!("записанному ужину", "the saved dinner"),
+            MealType::Snack => t!("записанному перекусу", "the saved snack"),
         }
     }
 
@@ -60,7 +82,7 @@ impl Macros {
         }
     }
 
-    /// «Б 30 · Ж 24 · У 52 · Кл 10».
+    /// «Б 30 · Ж 24 · У 52 · Кл 10» / «P 30 · F 24 · C 52 · Fib 10».
     pub fn line(&self) -> String {
         crate::fmt::macro_line(self.protein, self.fat, self.carbs, self.fiber)
     }
@@ -126,6 +148,22 @@ impl Gender {
                 Some('ы' | 'и') => Gender::Plural,
                 _ => Gender::Masculine,
             },
+        }
+    }
+
+    /// «погасил(а/о/и)» / «paid off»: what a workout did to the debt, agreeing with its name in Russian.
+    pub fn paid_off(subject: &str) -> String {
+        match crate::i18n::current() {
+            crate::i18n::Locale::Ru => Self::of(subject).past("погасил"),
+            crate::i18n::Locale::En => "paid off".to_string(),
+        }
+    }
+
+    /// «вернул(а/о/и)» / «gave back»: what a workout added to the day's target.
+    pub fn gave_back(subject: &str) -> String {
+        match crate::i18n::current() {
+            crate::i18n::Locale::Ru => Self::of(subject).past("вернул"),
+            crate::i18n::Locale::En => "gave back".to_string(),
         }
     }
 

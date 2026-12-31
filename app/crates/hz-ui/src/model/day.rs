@@ -30,7 +30,8 @@ pub enum PlateState {
 
 impl Plate {
     pub fn state(&self) -> PlateState {
-        if self.base <= 0 || self.effective <= 0 {
+        // A base norm the bank took whole is still a norm (of zero), not a day without one.
+        if self.base <= 0 {
             PlateState::NoTargets
         } else if self.eaten <= 0 {
             PlateState::Morning
@@ -53,40 +54,36 @@ impl Plate {
         (self.base - self.effective).max(0)
     }
 
-    /// The bank's net change today, «банк −128» on the tag.
+    /// The bank's net change today: −128 when it took.
     pub fn bank_delta(&self) -> i64 {
         self.effective - self.base
-    }
-
-    /// The bite tag is shown from a cut of 20 kcal.
-    pub fn shows_bite_tag(&self) -> bool {
-        self.state() != PlateState::NoTargets && self.cut() >= 20
     }
 
     /// The number, the word and the line in the well.
     pub fn centre(&self) -> (Option<String>, &'static str, String) {
         match self.state() {
-            PlateState::NoTargets => (None, "нормы нет", String::new()),
+            PlateState::NoTargets if self.eaten > 0 => (
+                Some(fmt::int(self.eaten)),
+                t!("ккал съедено", "kcal eaten"),
+                t!("нормы нет", "no target").into(),
+            ),
+            PlateState::NoTargets => (None, t!("нормы нет", "no target"), String::new()),
             PlateState::Morning => (
                 Some(fmt::int(self.effective)),
-                "ккал впереди",
-                "пока ничего не съедено".into(),
+                t!("ккал впереди", "kcal ahead"),
+                tf!("съедено {}", "eaten {}", 0),
             ),
-            PlateState::Within => {
-                let line = if self.effective > self.base {
-                    format!("банк {}", fmt::signed(self.effective - self.base))
-                } else {
-                    fmt::of(self.eaten, self.effective)
-                };
-                (
-                    Some(fmt::int(self.effective - self.eaten)),
-                    "ккал осталось",
-                    line,
-                )
-            }
+            PlateState::Within => (
+                Some(fmt::int(self.effective - self.eaten)),
+                t!("ккал осталось", "kcal left"),
+                {
+                    let eaten = fmt::int(self.eaten);
+                    tf!("съедено {eaten}", "eaten {eaten}")
+                },
+            ),
             PlateState::OverLittle | PlateState::Over => (
                 Some(fmt::signed(self.eaten - self.effective)),
-                "перебор",
+                t!("перебор", "over"),
                 fmt::of(self.eaten, self.effective),
             ),
         }
@@ -95,22 +92,29 @@ impl Plate {
     /// One accessible description of the plate (§12).
     pub fn a11y_value(&self, credits: &[(String, i64)]) -> String {
         match self.state() {
-            PlateState::NoTargets => "Нормы нет".into(),
-            PlateState::Morning => format!(
+            PlateState::NoTargets if self.eaten > 0 => {
+                let eaten = fmt::kcal(self.eaten as f64);
+                tf!("Съедено {eaten}. Нормы нет", "Eaten {eaten}. No target")
+            }
+            PlateState::NoTargets => t!("Нормы нет", "No target").into(),
+            PlateState::Morning => tf!(
                 "Впереди {} ккал, пока ничего не съедено",
+                "{} kcal ahead, nothing eaten yet",
                 fmt::int(self.effective)
             ),
             PlateState::Within | PlateState::OverLittle | PlateState::Over => {
                 let mut s = if self.eaten <= self.effective {
-                    format!(
+                    tf!(
                         "Осталось {} ккал из {}. Съедено {}.",
+                        "{} kcal left of {}. Eaten {}.",
                         fmt::int(self.effective - self.eaten),
                         fmt::int(self.effective),
                         fmt::int(self.eaten)
                     )
                 } else {
-                    format!(
+                    tf!(
                         "Перебор {} ккал. Съедено {} из {}.",
+                        "{} kcal over. Eaten {} of {}.",
                         fmt::int(self.eaten - self.effective),
                         fmt::int(self.eaten),
                         fmt::int(self.effective)
@@ -118,11 +122,13 @@ impl Plate {
                 };
                 let cut = self.base - self.effective;
                 if cut > 0 {
-                    s.push_str(&format!(" Банк минус {}", fmt::int(cut)));
+                    s.push_str(&tf!(" Банк минус {}", " Bank minus {}", fmt::int(cut)));
                     for (title, kcal) in credits {
-                        let verb = super::Gender::of(title).past("вернул");
+                        let verb = super::Gender::gave_back(title);
                         s.push_str(&format!(", {title} {verb} {}", fmt::int(*kcal)));
                     }
+                } else if cut < 0 {
+                    s.push_str(&tf!(" Банк плюс {}", " Bank plus {}", fmt::int(-cut)));
                 }
                 s
             }
@@ -130,7 +136,102 @@ impl Plate {
     }
 }
 
-/// The formula line under the plate: «2 100 − 200 банк + 72 прогулка = 1 972 на сегодня ›».
+/// Who a segment of the plate is. A draft confirmed here keeps its key when the server's meal takes its place, so the
+/// segment stays the same one on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    Meal(i64),
+    Draft(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceKind {
+    Meal,
+    /// Not counted until it is confirmed.
+    Draft,
+}
+
+/// A meal or a draft on the plate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slice {
+    pub key: Key,
+    pub kind: SliceKind,
+    pub kcal: i64,
+    pub approximate: bool,
+    pub title: String,
+    /// «08:40, завтрак», «черновик, 13:25».
+    pub sub: String,
+    pub photo: Option<SharedString>,
+    /// What a tap on its name opens: the meal or the draft; nothing while a confirmed draft has no meal yet.
+    pub open: Option<Key>,
+}
+
+impl Slice {
+    pub fn meal(m: &MealRow) -> Self {
+        Self {
+            key: Key::Meal(m.id),
+            kind: SliceKind::Meal,
+            kcal: m.kcal,
+            approximate: false,
+            title: m.title.clone(),
+            sub: m.sub(),
+            photo: m.photo.clone(),
+            open: Some(Key::Meal(m.id)),
+        }
+    }
+
+    pub fn draft(d: &DayDraft) -> Self {
+        let at = d.at.list();
+        Self {
+            key: Key::Draft(d.id),
+            kind: SliceKind::Draft,
+            kcal: d.kcal,
+            approximate: d.approximate,
+            title: d.title.clone(),
+            sub: tf!("черновик, {at}", "draft, {at}"),
+            photo: d.photo.clone(),
+            open: Some(Key::Draft(d.id)),
+        }
+    }
+
+    /// A confirmed draft before its meal came back.
+    pub fn logged(d: &DayDraft) -> Self {
+        Self {
+            kind: SliceKind::Meal,
+            sub: format!("{}, {}", d.at.list(), d.meal.word()),
+            open: None,
+            ..Self::draft(d)
+        }
+    }
+
+    pub fn kcal_text(&self) -> String {
+        if self.approximate {
+            fmt::approx(self.kcal)
+        } else {
+            fmt::int(self.kcal)
+        }
+    }
+
+    /// «Сырники со сметаной, 430 ккал, 08:40, завтрак».
+    pub fn a11y(&self) -> String {
+        format!(
+            "{}, {}, {}",
+            self.title,
+            fmt::kcal(self.kcal as f64),
+            self.sub
+        )
+    }
+}
+
+/// What the person tapped on the plate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Slice(Key),
+    /// The bank's share.
+    Bank,
+}
+
+/// The formula line under the plate: «2 100 − 200 банк + 72 прогулка = 1 972 ›».
 #[derive(Clone, Debug, PartialEq)]
 pub struct Formula {
     pub base: i64,
@@ -148,20 +249,29 @@ impl Formula {
     }
 
     pub fn a11y(&self) -> String {
-        let mut s = format!(
+        let mut s = tf!(
             "Норма на сегодня {}: {}",
+            "Today's target {}: {}",
             fmt::int(self.result),
             fmt::int(self.base)
         );
         if self.bank_cut > 0 {
-            s.push_str(&format!(" минус {} банк", fmt::int(self.bank_cut)));
+            s.push_str(&tf!(
+                " минус {} банк",
+                " minus {} bank",
+                fmt::int(self.bank_cut)
+            ));
         } else if self.bank_cut < 0 {
-            s.push_str(&format!(" плюс {} банк", fmt::int(-self.bank_cut)));
+            s.push_str(&tf!(
+                " плюс {} банк",
+                " plus {} bank",
+                fmt::int(-self.bank_cut)
+            ));
         }
         for (t, k) in &self.credits {
-            s.push_str(&format!(" плюс {} {t}", fmt::int(*k)));
+            s.push_str(&tf!(" плюс {} {t}", " plus {} {t}", fmt::int(*k)));
         }
-        s.push_str(". Открыть банк");
+        s.push_str(t!(". Открыть банк", ". Open the bank"));
         s
     }
 }
@@ -178,20 +288,33 @@ pub struct DayDraft {
     pub approximate: bool,
     pub needs_answer: bool,
     pub photo: Option<SharedString>,
+    /// Over how many days the person spread it («Разбить на дни»), 1 for one meal: `kcal` and `macros` are today's
+    /// share.
+    pub days: u32,
+    pub macros: super::Macros,
 }
 
 impl DayDraft {
-    /// «13:25 · черновик ждёт» / «16:40 · нужен ответ».
+    /// «13:25, черновик ждёт» / «13:25, черновик на 3 дня» / «16:40, нужен ответ».
     pub fn caption(&self) -> String {
-        format!(
-            "{} · {}",
-            self.at.list(),
-            if self.needs_answer {
-                "нужен ответ"
-            } else {
-                "черновик ждёт"
-            }
-        )
+        let what = if self.needs_answer {
+            t!("нужен ответ", "needs an answer").to_string()
+        } else if self.days > 1 {
+            let days = fmt::count(self.days as i64, fmt::words::DAYS);
+            tf!("черновик на {days}", "draft over {days}")
+        } else {
+            t!("черновик ждёт", "draft waiting").to_string()
+        };
+        format!("{}, {what}", self.at.list())
+    }
+
+    /// The server's meal of this draft is called `title`: «Борщ», or «Борщ (1/3)» of one spread over days.
+    pub fn names(&self, title: &str) -> bool {
+        match title.strip_prefix(self.title.as_str()) {
+            Some("") => self.days <= 1,
+            Some(rest) => self.days > 1 && rest == format!(" (1/{})", self.days),
+            None => false,
+        }
     }
 
     /// «≈ 290» on the confirm button.
@@ -215,10 +338,10 @@ pub enum MacroKind {
 impl MacroKind {
     pub fn name(self) -> &'static str {
         match self {
-            MacroKind::Protein => "Белки",
-            MacroKind::Fat => "Жиры",
-            MacroKind::Carbs => "Углеводы",
-            MacroKind::Fiber => "Клетчатка",
+            MacroKind::Protein => fmt::macro_names()[0],
+            MacroKind::Fat => fmt::macro_names()[1],
+            MacroKind::Carbs => fmt::macro_names()[2],
+            MacroKind::Fiber => fmt::macro_names()[3],
         }
     }
 
@@ -238,6 +361,19 @@ pub struct MacroMeter {
     pub word: &'static str,
 }
 
+/// Adds `m` to the day's meters; their lights follow.
+pub fn add_macros(meters: &mut [MacroMeter], m: &super::Macros, day_progress: f64) {
+    for x in meters {
+        let add = match x.kind {
+            MacroKind::Protein => m.protein,
+            MacroKind::Fat => m.fat,
+            MacroKind::Carbs => m.carbs,
+            MacroKind::Fiber => m.fiber,
+        };
+        *x = MacroMeter::new(x.kind, x.value + add, x.goal, day_progress);
+    }
+}
+
 impl MacroMeter {
     /// The bot's lights (§9.16): goals against the pace of 07:00–22:00 (≥ 90 % of expected «по графику», ≥ 60 %
     /// «маловато», less beet); budgets ≤ 100 % herb, ≤ 115 % «чуть больше», above «перебор».
@@ -246,20 +382,20 @@ impl MacroMeter {
             let expected = goal * day_progress.clamp(0., 1.);
             let r = if expected <= 0. { 1. } else { value / expected };
             if r >= 0.9 {
-                (Light::Good, "по графику")
+                (Light::Good, t!("по графику", "on track"))
             } else if r >= 0.6 {
-                (Light::Warn, "маловато")
+                (Light::Warn, t!("маловато", "a bit low"))
             } else {
-                (Light::Bad, "маловато")
+                (Light::Bad, t!("маловато", "a bit low"))
             }
         } else {
             let r = if goal <= 0. { 0. } else { value / goal };
             if r <= 1.0 {
-                (Light::Good, "в норме")
+                (Light::Good, t!("в норме", "within target"))
             } else if r <= 1.15 {
-                (Light::Warn, "чуть больше")
+                (Light::Warn, t!("чуть больше", "a bit over"))
             } else {
-                (Light::Bad, "перебор")
+                (Light::Bad, t!("перебор", "over"))
             }
         };
         Self {
@@ -284,6 +420,14 @@ impl MacroMeter {
         }
     }
 
+    /// «66» and « / 151» of the row on «Сегодня» (grams go without saying there; the accessible text says them).
+    pub fn parts(&self) -> (String, String) {
+        (
+            fmt::int(self.value.round() as i64),
+            format!(" / {}", fmt::int(self.goal.round() as i64)),
+        )
+    }
+
     /// «66 / 151 г».
     pub fn value_text(&self) -> String {
         fmt::of_grams(self.value, self.goal)
@@ -293,10 +437,11 @@ impl MacroMeter {
     pub fn a11y(&self) -> String {
         let g = fmt::plural(
             self.goal.round() as i64,
-            fmt::forms("грамма", "граммов", "граммов"),
+            fmt::forms(["грамма", "граммов", "граммов"], ["gram", "grams"]),
         );
-        format!(
+        tf!(
             "{} из {} {g}, {}",
+            "{} of {} {g}, {}",
             fmt::number(self.value),
             fmt::number(self.goal),
             self.word
@@ -320,17 +465,37 @@ impl Water {
         }
     }
 
+    /// «1 250» and «из 2 700 мл» of the strip on «Сегодня».
+    pub fn ml_parts(&self) -> (String, String) {
+        let goal = fmt::int(self.goal_ml);
+        let ml = fmt::units::ml();
+        (
+            fmt::int(self.ml),
+            tf!("из {goal}{NBSP}{ml}", "of {goal}{NBSP}{ml}"),
+        )
+    }
+
     /// «1,25» and « из 2,7 л».
     pub fn parts(&self) -> (String, String) {
         if self.ml < 1000 {
             (
                 fmt::int(self.ml),
-                format!(" из {}{NBSP}л", fmt::liters_number(self.goal_ml, 2)),
+                tf!(
+                    " из {}{NBSP}{}",
+                    " of {}{NBSP}{}",
+                    fmt::liters_number(self.goal_ml, 2),
+                    fmt::units::l()
+                ),
             )
         } else {
             (
                 fmt::liters_number(self.ml, 2),
-                format!(" из {}{NBSP}л", fmt::liters_number(self.goal_ml, 2)),
+                tf!(
+                    " из {}{NBSP}{}",
+                    " of {}{NBSP}{}",
+                    fmt::liters_number(self.goal_ml, 2),
+                    fmt::units::l()
+                ),
             )
         }
     }
@@ -358,9 +523,9 @@ pub struct MealRow {
 }
 
 impl MealRow {
-    /// «08:40 · завтрак».
+    /// «08:40, завтрак».
     pub fn sub(&self) -> String {
-        format!("{} · {}", self.at.list(), self.meal.word())
+        format!("{}, {}", self.at.list(), self.meal.word())
     }
 }
 
@@ -383,7 +548,7 @@ pub struct Today {
     pub plate: Plate,
     pub formula: Option<Formula>,
     pub drafts: Vec<DayDraft>,
-    /// Open drafts beyond the three shown: «ещё 2 в «Нашлось» ›».
+    /// Open drafts of other days: with those of today that do not fit, «ещё 2 в «Нашлось» ›».
     pub more_drafts: usize,
     pub macros: Vec<MacroMeter>,
     pub water: Water,
@@ -410,7 +575,7 @@ mod tests {
             (
                 Some("905".into()),
                 "ккал осталось",
-                "1\u{202F}067 из 1\u{202F}972".into()
+                "съедено 1\u{202F}067".into()
             )
         );
         assert_eq!(p(2030).state(), PlateState::OverLittle);
@@ -434,7 +599,7 @@ mod tests {
             (
                 Some("2\u{202F}100".into()),
                 "ккал впереди",
-                "пока ничего не съедено".into()
+                "съедено 0".into()
             )
         );
         let added = Plate {
@@ -447,7 +612,7 @@ mod tests {
             (
                 Some("1\u{202F}040".into()),
                 "ккал осталось",
-                "банк +140".into()
+                "съедено 1\u{202F}200".into()
             )
         );
         assert_eq!(added.rim(), 2240);
@@ -461,14 +626,22 @@ mod tests {
             PlateState::NoTargets
         );
         assert_eq!(p(1067).bank_delta(), -128);
-        assert!(p(1067).shows_bite_tag());
-        assert!(
-            !Plate {
-                base: 2100,
-                effective: 2090,
-                eaten: 10
-            }
-            .shows_bite_tag()
+        // The bank took all of it: a norm of zero, not «нормы нет».
+        let zero = |eaten| Plate {
+            base: 2100,
+            effective: 0,
+            eaten,
+        };
+        assert_eq!(zero(0).state(), PlateState::Morning);
+        assert_eq!(zero(300).state(), PlateState::Over);
+        let free = Plate {
+            base: 0,
+            effective: 0,
+            eaten: 900,
+        };
+        assert_eq!(
+            free.centre(),
+            (Some("900".into()), "ккал съедено", "нормы нет".into())
         );
     }
 

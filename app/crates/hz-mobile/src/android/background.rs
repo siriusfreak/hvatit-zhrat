@@ -5,7 +5,7 @@
 //! Reasons Kotlin passes: `periodic` (the hourly work), `photos` (new pictures in MediaStore), `time_changed` (the
 //! clock or the time zone moved: reminders are re-planned) run `hz_core::background::run`, one at a time per process
 //! (each run builds its own `Core`, whose locks do not reach the others: two photo passes would export and upload the
-//! same pictures side by side). `confirm_all:<payload>` («Подтвердить все» of a drafts notification) runs
+//! same pictures side by side). `confirm_all:<payload>` («Записать все» of a drafts notification) runs
 //! `hz_core::background::handle_notification` with that notification's payload, so exactly the drafts it named are
 //! confirmed; it does not wait for a pass (it neither scans nor uploads, and the person waits for its answer).
 //! A bare `confirm_all` (work enqueued by an older build) confirms what this device's notifications named.
@@ -34,7 +34,7 @@ static PASSES: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::
 #[derive(Debug, PartialEq)]
 enum Job {
     Pass(String),
-    /// «Подтвердить все» with the notification's payload, if Kotlin passed one.
+    /// «Записать все» with the notification's payload, if Kotlin passed one.
     Confirm(Option<String>),
 }
 

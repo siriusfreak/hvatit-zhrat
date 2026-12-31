@@ -192,7 +192,10 @@ type Config struct {
 	// LOG_RETENTION («30 дней»), BACKUP_RETENTION («до 6 месяцев»); "" = the criteria instead of a period.
 	LogRetention    string
 	BackupRetention string
-	PagesDir        string // PAGES_DIR: templates that override the embedded pages; "" = none
+	// FeedbackRetentionDays: the people's reports an administrator marked done are removed this many days after
+	// they came (FEEDBACK_RETENTION_DAYS, default 180; 0 = kept until the account is deleted). ADR-0006 §1.1.
+	FeedbackRetentionDays int
+	PagesDir              string // PAGES_DIR: templates that override the embedded pages; "" = none
 
 	// OFFUserAgent is the User-Agent of Open Food Facts requests (OFF_USER_AGENT); "" = the program's own,
 	// "hvatit-zhrat/<version> (+<PUBLIC_BASE_URL>)".
@@ -565,6 +568,9 @@ func loadSite(cfg *Config, e *env, mode Mode) error {
 		return err
 	}
 	if cfg.BackupRetention, err = plainText("BACKUP_RETENTION", e.get("BACKUP_RETENTION"), 100); err != nil {
+		return err
+	}
+	if cfg.FeedbackRetentionDays, err = intInRange(e, "FEEDBACK_RETENTION_DAYS", 180, 0, 3650); err != nil {
 		return err
 	}
 	if dir := e.get("PAGES_DIR"); dir != "" && mode == ModeAPI {

@@ -113,6 +113,8 @@ fn app_ops() {
 
     // Fire and forget: the call goes out on the runtime.
     p.system.haptic(Haptic::Success);
+    p.system.status_bar(true);
+    p.system.to_background();
     p.system.keyboard(true, KeyboardKind::Decimal);
     for _ in 0..100 {
         if ch.ops().iter().any(|o| o == "app.keyboard")
@@ -123,9 +125,29 @@ fn app_ops() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(ch.args("app.haptic"), json!({"kind": "success"}));
+    assert_eq!(ch.args("app.status_bar"), json!({"light": true}));
+    assert!(ch.ops().iter().any(|o| o == "app.move_to_back"));
     assert_eq!(
         ch.args("app.keyboard"),
         json!({"show": true, "kind": "decimal"})
+    );
+}
+
+/// `app.set_language`: the choice and the locale it resolves to, for the native side's own texts (ADR-0003).
+#[test]
+fn set_language_tells_the_native_side() {
+    use crate::i18n::{LanguageChoice, Locale};
+    let (ch, _np, p) = setup();
+    p.system.set_language(LanguageChoice::System, Locale::En);
+    for _ in 0..100 {
+        if ch.ops().iter().any(|o| o == "app.set_language") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        ch.args("app.set_language"),
+        json!({"choice": "system", "locale": "en"})
     );
 }
 
@@ -181,7 +203,8 @@ fn photo_ops() {
         st,
         PhotoStatus {
             status: PhotoAccess::Limited,
-            auto_supported: true
+            auto_supported: true,
+            delete_supported: false,
         }
     );
     ch.reply(
@@ -253,6 +276,61 @@ fn photo_ops() {
     let c = block_on(p.photos.capture()).unwrap();
     assert_eq!(c.path, std::path::PathBuf::from("/cache/c.jpg"));
     assert_eq!(ch.args("camera.capture"), json!({}));
+}
+
+#[test]
+fn photo_delete_op() {
+    let (ch, _np, p) = setup();
+    ch.reply(
+        "photos.status",
+        json!({"status": "authorized", "auto_supported": true, "delete_supported": true}),
+    );
+    assert!(block_on(p.photos.status()).unwrap().delete_supported);
+    let asset = |id: &str, t: i64| DeleteAsset {
+        id: id.into(),
+        taken_ms: t,
+    };
+    ch.reply(
+        "photos.delete",
+        json!({"deleted": ["A1"], "missing": ["A3"], "kept": ["A2"], "failed": ["A4"]}),
+    );
+    let out = block_on(p.photos.delete(vec![
+        asset("A1", 11),
+        asset("A2", 12),
+        asset("A3", 13),
+        asset("A4", 14),
+    ]))
+    .unwrap();
+    // The fingerprints go along, parallel to the ids.
+    assert_eq!(
+        ch.args("photos.delete"),
+        json!({"ids": ["A1", "A2", "A3", "A4"], "taken_ms": [11, 12, 13, 14]})
+    );
+    assert_eq!(out.deleted, vec!["A1"]);
+    assert_eq!(out.missing, vec!["A3"]);
+    assert_eq!(out.kept, vec!["A2"]);
+    assert_eq!(out.failed, vec!["A4"]);
+    assert!(!out.not_shown);
+    // An answer of only `deleted` (nothing gone, kept or failed) still parses.
+    ch.reply("photos.delete", json!({"deleted": ["A1"]}));
+    let out = block_on(p.photos.delete(vec![asset("A1", 11)])).unwrap();
+    assert!(out.missing.is_empty() && out.kept.is_empty() && out.failed.is_empty());
+    ch.reply(
+        "photos.delete",
+        json!({"deleted": [], "missing": [], "not_shown": true}),
+    );
+    assert!(
+        block_on(p.photos.delete(vec![asset("A1", 11)]))
+            .unwrap()
+            .not_shown
+    );
+    ch.fail("photos.delete", ErrorCode::Cancelled, "no");
+    assert_eq!(
+        block_on(p.photos.delete(vec![asset("A1", 11)]))
+            .unwrap_err()
+            .code,
+        ErrorCode::Cancelled
+    );
 }
 
 #[test]
@@ -530,5 +608,45 @@ fn events_from_native() {
             payload: String::new(),
             action: String::new()
         }
+    );
+}
+
+/// ADR-0006: `app.shake` answers whether the phone can tell a shake; an older native side or none at all is «no»;
+/// `app.screenshot` gives a file; the `shake` event reaches the bus.
+#[test]
+fn shake_and_screenshot() {
+    let (ch, np, p) = setup();
+    ch.reply("app.shake", json!({"supported": true}));
+    assert!(block_on(p.system.set_shake(true)).unwrap());
+    assert_eq!(ch.args("app.shake"), json!({"enabled": true}));
+    ch.fail("app.shake", ErrorCode::NotFound, "no such op");
+    assert!(!block_on(p.system.set_shake(true)).unwrap());
+    ch.fail("app.shake", ErrorCode::Unavailable, "no accelerometer");
+    assert!(!block_on(p.system.set_shake(false)).unwrap());
+    ch.fail("app.shake", ErrorCode::Internal, "boom");
+    assert!(block_on(p.system.set_shake(true)).is_err());
+
+    ch.reply(
+        "app.screenshot",
+        json!({"path": "/cache/screenshots/a.jpg", "width": 1080, "height": 2337}),
+    );
+    let s = block_on(p.system.screenshot(2048, 0.8)).unwrap();
+    assert_eq!(s.path, std::path::PathBuf::from("/cache/screenshots/a.jpg"));
+    assert_eq!((s.width, s.height), (1080, 2337));
+    assert_eq!(
+        ch.args("app.screenshot"),
+        json!({"max_edge": 2048, "quality": 0.800000011920929})
+    );
+    ch.fail("app.screenshot", ErrorCode::Unavailable, "blank");
+    assert_eq!(
+        block_on(p.system.screenshot(2048, 0.8)).unwrap_err().code,
+        ErrorCode::Unavailable
+    );
+
+    let mut events = np.events().subscribe();
+    np.deliver_event(r#"{"type":"shake"}"#);
+    assert_eq!(
+        block_on(async move { futures::StreamExt::next(&mut events).await }),
+        Some(PlatformEvent::Shake)
     );
 }

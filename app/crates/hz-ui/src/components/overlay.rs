@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{col, row, text};
 use crate::{
-    design::{BODY, H2, H3, LABEL, Look, R_CARD, R_SHEET, sh2, sh3},
+    design::{BODY, H2, H3, LABEL, Look, R_CARD, R_SHEET, RIM, sh2},
     icons::{Ic, icon, icon_w},
     marks,
 };
@@ -32,7 +32,7 @@ pub fn scrim(
         .child(marks::mark("scrim"))
 }
 
-/// A bottom sheet: `surface`, top radius 28, SH3, padding 0 16 40 (the 40 of the 844 frame include its 34 home
+/// A bottom sheet: `surface`, top radius 28, the 2 px `rim` along its top edge, padding 0 16 40 (the 40 of the 844 frame include its 34 home
 /// area: 6 above the home indicator, at least 24 on a phone without one), the grab 40 × 5 8 from the top; a
 /// title in `H2` with a 36 close button on `subtle` when `title` is set (sheets that draw their own header
 /// pass none).
@@ -58,7 +58,8 @@ pub fn sheet(
         .bg(p.surface)
         .rounded_tl(px(R_SHEET))
         .rounded_tr(px(R_SHEET))
-        .shadow(sh3(&p))
+        .border_t(px(RIM))
+        .border_color(p.rim)
         .px(px(16.))
         .pb(px((bottom_inset + 6.).max(24.)))
         .role(Role::Dialog)
@@ -67,7 +68,7 @@ pub fn sheet(
         .child(
             div()
                 .flex_none()
-                .mt(px(8.))
+                .mt(px(8. - RIM))
                 .mx_auto()
                 .w(px(40.))
                 .h(px(5.))
@@ -96,7 +97,7 @@ pub fn sheet(
                             .justify_center()
                             .cursor_pointer()
                             .role(Role::Button)
-                            .aria_label("Закрыть")
+                            .aria_label(t!("Закрыть", "Close"))
                             .child(
                                 div()
                                     .size(px(36.))
@@ -112,16 +113,18 @@ pub fn sheet(
                     ),
             )
         })
-        .child(
+        .child(crate::keyboard::fields_in_view(
+            "sheet-body",
             div()
-                .id("sheet-body")
                 .flex()
                 .flex_col()
                 .flex_shrink_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                // Room for what fields and buttons draw around themselves: a scroll container clips it.
+                .mx(px(-8.))
+                .px(px(8.))
                 .child(content),
-        )
+        ))
 }
 
 /// A dialog: a centred card, radius 20, `surface_raised`, title `H3`, body `BODY`, buttons stacked (primary or
@@ -153,7 +156,10 @@ pub fn dialog(l: &Look, title: &str, body: &str, buttons: Vec<AnyElement>) -> Di
         )
 }
 
-/// The toast: min 52, radius 16, `toast_bg` / `toast_fg`, SH2, padding 0 6 0 14; icon 20 (stroke 2,4); text 14/18
+/// An undo window of a toast: its animation's id, how long it is and when it opened.
+pub type UndoWindow = (ElementId, std::time::Duration, std::time::Instant);
+
+/// The toast: min 52, radius 18, `toast_bg` / `toast_fg`, SH2, padding 0 6 0 14; icon 20 (stroke 2,4); text 14/18
 /// Medium (two lines at most); the action 15/18 Medium `toast_act` in a 44 hit area; under it a 3 px bar with the
 /// time left of an undo window.
 pub fn toast(
@@ -161,7 +167,7 @@ pub fn toast(
     ic: Ic,
     message: impl Into<SharedString>,
     action: Option<(SharedString, super::OnClick)>,
-    undo: Option<(ElementId, std::time::Duration)>,
+    undo: Option<UndoWindow>,
 ) -> Div {
     let p = l.p;
     let body = row()
@@ -170,7 +176,7 @@ pub fn toast(
         .pl(px(14.))
         .pr(px(6.))
         .gap(px(10.))
-        .rounded(px(16.))
+        .rounded(px(18.))
         .bg(p.toast_bg)
         .shadow(sh2(&p))
         .role(Role::Status)
@@ -179,13 +185,15 @@ pub fn toast(
             text(l, LABEL, p.toast_fg, message)
                 .flex_1()
                 .py(px(8.))
-                .line_clamp(2),
+                .line_clamp(3)
+                .text_ellipsis(),
         )
         .when_some(action, |d, (label, f)| {
             d.child(
                 l.role(row(), LABEL.sized(15., 18.))
                     .id("toast-action")
                     .relative()
+                    .flex_none()
                     .h(px(44.))
                     .px(px(10.))
                     .text_color(p.toast_act)
@@ -197,28 +205,34 @@ pub fn toast(
                     .on_click(f),
             )
         });
-    // The time left of an undo window: a 3 px bar under the toast, `line` track and `ink3` fill, emptying over
-    // the window (full and still with reduce motion).
-    let bar = undo.map(|(id, window)| {
-        let fill = div().h_full().rounded(px(2.)).bg(p.ink3);
+    // The time left of an undo window: a 3 px bar along the toast's lower edge, emptying over the window (full and
+    // still with reduce motion). Told by the clock: a toast that comes back from under a newer one goes on.
+    let bar = undo.map(|(id, window, since)| {
+        let fill = div().h_full().rounded(px(2.)).bg(p.toast_fg.opacity(0.45));
         let fill = if l.reduce_motion {
             fill.w_full().into_any_element()
         } else {
-            fill.with_animation(id, gpui::Animation::new(window), |d, t| {
+            fill.with_animation(id, gpui::Animation::new(window), move |d, _| {
+                let t = since.elapsed().as_secs_f32() / window.as_secs_f32();
                 d.w(relative((1. - t).clamp(0., 1.)))
             })
             .into_any_element()
         };
         div()
+            .absolute()
+            .bottom(px(3.))
+            .left(px(18.))
+            .right(px(18.))
             .h(px(3.))
-            .mx(px(18.))
-            .mt(px(6.))
             .rounded(px(2.))
-            .bg(p.line)
+            .bg(p.toast_fg.opacity(0.14))
             .child(fill)
     });
     // A tap on the toast (its action included) must not reach the card or row under it.
-    col().w_full().occlude().child(body).children(bar)
+    col()
+        .w_full()
+        .occlude()
+        .child(body.relative().children(bar))
 }
 
 /// A plain icon + text line in a sheet («Можно назвать время…»).
@@ -229,9 +243,4 @@ pub fn hint(l: &Look, ic: Ic, s: &str) -> Div {
         .gap(px(6.))
         .child(div().pt(px(1.)).child(icon(ic, 16., p.ink3)))
         .child(text(l, crate::design::CAPTION, p.ink3, s.to_string()))
-}
-
-/// The id of a sheet's root for e2e marks.
-pub fn sheet_id(name: &str) -> ElementId {
-    ElementId::Name(format!("sheet-{name}").into())
 }

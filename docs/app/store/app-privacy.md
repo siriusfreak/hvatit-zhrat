@@ -51,8 +51,7 @@ App Store Connect → приложение → «Конфиденциально�
   `NSPrivacyCollectedDataTypeHealth`, `NSPrivacyCollectedDataTypeFitness`,
   `NSPrivacyCollectedDataTypePhotosorVideos`, `NSPrivacyCollectedDataTypeOtherUserContent`,
   `NSPrivacyCollectedDataTypePurchaseHistory`, `NSPrivacyCollectedDataTypeUserID`,
-  `NSPrivacyCollectedDataTypeDeviceID`. В манифесте сейчас (26.12.2026) нет `PurchaseHistory` и есть лишний
-  `AudioData`: лишний тип ничего не ломает, но манифест и ответы должны говорить одно.
+  `NSPrivacyCollectedDataTypeDeviceID`. Манифест совпадает с этой таблицей с 27.12.2026; ответы App Privacy в App Store Connect опубликованы в тот же день.
 - `NSPrivacyAccessedAPITypes` — API «с обязательной причиной», которые вызывает бинарник (код на Rust —
   это ваш код): `NSPrivacyAccessedAPICategoryFileTimestamp` → `C617.1`,
   `NSPrivacyAccessedAPICategorySystemBootTime` → `35F9.1`, `NSPrivacyAccessedAPICategoryUserDefaults` →

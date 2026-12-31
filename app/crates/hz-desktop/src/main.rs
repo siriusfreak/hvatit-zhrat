@@ -6,7 +6,9 @@
 //! hvatit [--server <url>] [--data <dir>] [--photos <dir>]   the app against a real server
 //! hvatit --mock                            the design's mock data (no server)
 //! hvatit --dark                            … in the dark theme
-//! hvatit --gallery <dir> [--dark] [--screens S13,S17]   PNGs of the screens (feature `e2e`)
+//! hvatit --locale en|ru                    the interface's language instead of the Mac's (= HZ_LOCALE)
+//! hvatit --gallery <dir> [--dark] [--locale en] [--screens S13,S17] [--width 375,320] [--height 300] [--text 1.3]   PNGs of the screens (feature `e2e`)
+//! hvatit --motion <dir> [--dark]                    a film strip of the motion pieces (feature `e2e`)
 //! hvatit --e2e <dir>                       the scripted run on the mock (feature `e2e`); HZ_E2E=live: against
 //!                                          --server, with --data and --photos
 //! HZ_E2E=live-prod[-full] hvatit --e2e <dir> --server … --data … [--photos …]
@@ -28,13 +30,21 @@ mod e2e;
 #[cfg(feature = "e2e")]
 mod e2e_account;
 #[cfg(feature = "e2e")]
+mod e2e_feedback;
+#[cfg(feature = "e2e")]
 mod e2e_food;
+#[cfg(feature = "e2e")]
+mod e2e_keyboard;
 #[cfg(feature = "e2e")]
 mod e2e_live;
 #[cfg(feature = "e2e-login")]
 mod e2e_prod;
 #[cfg(feature = "e2e")]
 mod e2e_server;
+#[cfg(feature = "e2e")]
+mod e2e_today;
+#[cfg(feature = "e2e")]
+mod e2e_water;
 #[cfg(feature = "e2e")]
 mod gallery;
 
@@ -126,15 +136,46 @@ fn status_time() -> String {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // stderr, and the app's recent log of «Сообщить о проблеме» (hz_core::diag, ADR-0006 §3.2).
+    let logger =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).build();
+    let max = logger.filter().max(log::LevelFilter::Info);
+    if log::set_boxed_logger(Box::new(hz_core::diag::Tee(logger))).is_ok() {
+        log::set_max_level(max);
+    }
     let args: Vec<String> = std::env::args().collect();
     let dark = flag(&args, "--dark");
+    // The interface's language (ADR-0003): `--locale` wins over the Mac's languages, for this process and for the
+    // core it builds (`hz_core::fake::desktop_languages` reads HZ_LOCALE).
+    if let Some(l) = value(&args, "--locale") {
+        // SAFETY: still single-threaded here (no runtime, no window, the logger spawns nothing).
+        unsafe { std::env::set_var("HZ_LOCALE", l) };
+    } else if value(&args, "--e2e").is_some() && std::env::var_os("HZ_LOCALE").is_none() {
+        // The e2e scenarios check the Russian texts (the reference): an English Mac must not fail them.
+        // SAFETY: as above.
+        unsafe { std::env::set_var("HZ_LOCALE", "ru") };
+    }
+    hz_core::i18n::set_current(hz_core::i18n::Locale::from_languages(
+        &hz_core::fake::desktop_languages(),
+    ));
 
+    #[cfg(feature = "e2e")]
+    if let Some(dir) = value(&args, "--motion") {
+        std::process::exit(gallery::film(PathBuf::from(dir), dark));
+    }
     if let Some(dir) = value(&args, "--gallery") {
         #[cfg(feature = "e2e")]
         {
             let screens = value(&args, "--screens");
-            std::process::exit(gallery::run(PathBuf::from(dir), dark, screens.as_deref()));
+            std::process::exit(gallery::run(
+                PathBuf::from(dir),
+                dark,
+                hz_core::i18n::current(),
+                screens.as_deref(),
+                &gallery::widths(value(&args, "--width").as_deref()),
+                value(&args, "--height").and_then(|v| v.parse().ok()),
+                value(&args, "--text").and_then(|v| v.parse().ok()),
+            ));
         }
         #[cfg(not(feature = "e2e"))]
         {
@@ -176,6 +217,7 @@ fn main() {
         .with_assets(hz_ui::Assets)
         .run(move |cx: &mut App| {
             hz_ui::init(platform, cx);
+            hz_ui::i18n::follow_system(hz_core::i18n::current(), cx);
             hz_ui::platform::set_insets(Insets::IPHONE, cx);
             cx.set_global(hz_ui::platform::SimulatedChrome {
                 time: if mock { "13:40".into() } else { status_time() },
@@ -207,7 +249,7 @@ fn main() {
                     height: px(560.),
                 }),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Хватит жрать".into()),
+                    title: Some(hz_ui::i18n::app_name().into()),
                     ..Default::default()
                 }),
                 ..Default::default()

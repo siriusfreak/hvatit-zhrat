@@ -8,8 +8,8 @@
 //! - `platform`: `hz_core::platform::Platform` built on the channel;
 //! - `background`: `nativeBackgroundRun` (workers, the media job, notification actions);
 //! - `selftest`: the debug self-test (`am start … --ez hz_selftest true`, logcat lines `HZSELFTEST`);
-//! - `insets`: the window's safe area (system bars, cutout, keyboard) from MainActivity to hz-ui: gpui draws edge to
-//!   edge and the screens keep their content inside it;
+//! - `crate::insets`: the window's safe area (system bars, cutout, keyboard) from MainActivity to hz-ui: gpui draws
+//!   edge to edge and the screens keep their content inside it; `crate::system`: «Remove animations»;
 //! - `active`: tells gpui its window is active again when gpui-mobile missed it (a surface re-created while another
 //!   screen was on top);
 //! - `e2e` (feature `e2e`, `build-android.sh --e2e`): the test account's login without a browser and the e2e marks
@@ -32,7 +32,6 @@ mod channel;
 mod e2e;
 mod events;
 mod exports;
-mod insets;
 mod jvm;
 mod logging;
 mod platform;
@@ -65,12 +64,14 @@ fn android_main(app: android_activity::AndroidApp) {
         .with_assets(hz_ui::Assets)
         .run(move |cx| {
             hz_ui::init(platform, cx);
+            crate::capture::install(cx);
             // Phone windows are full screen: no bounds.
             match cx.open_window(WindowOptions::default(), |window, cx| {
                 hz_ui::build_root(window, cx)
             }) {
                 Ok(window) => {
-                    insets::follow(window.into(), cx);
+                    crate::insets::follow(window.into(), cx);
+                    crate::system::follow(window.into(), cx);
                     // Here and not in a task: outside gpui-mobile's platform lock.
                     match gm::platform().and_then(|p| p.primary_window()) {
                         Some(native) => active::follow(native, window.into(), cx),

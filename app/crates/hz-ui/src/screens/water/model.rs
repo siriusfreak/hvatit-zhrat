@@ -34,19 +34,41 @@ pub struct WaterEntry {
     pub source: WaterSource,
     /// The meal it came with (`WaterSource::Meal`).
     pub meal: Option<crate::model::MealType>,
+    /// Drunk from one of the person's containers (ADR-0005): the entry is named after it.
+    pub poured: Option<Poured>,
+}
+
+/// The container of a water entry (`WaterEntry.container_id`, `container_name`, `fraction`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Poured {
+    pub container_id: i64,
+    pub name: String,
+    /// 1 = a full one, 0.5 = half; 0 = not said.
+    pub fraction: f64,
 }
 
 impl WaterEntry {
-    /// «13:05 · из обеда», «11:15 · вручную», «09:40 · из Здоровья».
+    /// «13:05 · из обеда», «11:15 · вручную», «09:40 · из Здоровья» / «13:05 · from lunch», «11:15 · by hand»,
+    /// «09:40 · from Health».
     pub fn sub(&self) -> String {
         let from = match self.source {
-            WaterSource::Manual => "вручную".to_string(),
-            WaterSource::Meal => format!(
-                "из {}",
-                self.meal.map(meal_genitive).unwrap_or("приёма пищи")
-            ),
-            WaterSource::Health => "из Здоровья".to_string(),
+            WaterSource::Manual => t!("вручную", "by hand").to_string(),
+            WaterSource::Meal => match crate::i18n::current() {
+                crate::i18n::Locale::Ru => format!(
+                    "из {}",
+                    self.meal.map(meal_genitive).unwrap_or("приёма пищи")
+                ),
+                crate::i18n::Locale::En => match self.meal {
+                    Some(m) => format!("from {}", m.word()),
+                    None => "from a meal".to_string(),
+                },
+            },
+            WaterSource::Health => t!("из Здоровья", "from Health").to_string(),
         };
+        // From a container: «13:05 · половина»; a full one or an unknown share says where it came from.
+        if let Some(w) = self.poured.as_ref().and_then(|p| fraction_word(p.fraction)) {
+            return format!("{} · {w}", self.at.list());
+        }
         format!("{} · {from}", self.at.list())
     }
 
@@ -64,18 +86,44 @@ impl WaterEntry {
     }
 }
 
+/// The share of a container in words: «половина», «треть», «две» / «half», «a third», «two»; None for a full one
+/// or an unknown share.
+pub fn fraction_word(f: f64) -> Option<String> {
+    let near = |v: f64| (f - v).abs() < 0.02;
+    let w = if f <= 0. || near(1.) {
+        return None;
+    } else if near(0.25) {
+        t!("четверть", "a quarter")
+    } else if near(1. / 3.) {
+        t!("треть", "a third")
+    } else if near(0.5) {
+        t!("половина", "half")
+    } else if near(2. / 3.) {
+        t!("две трети", "two thirds")
+    } else if near(0.75) {
+        t!("три четверти", "three quarters")
+    } else if near(2.) {
+        t!("две", "two")
+    } else if near(3.) {
+        t!("три", "three")
+    } else {
+        return Some(format!("×{}", crate::fmt::decimal(f, 2)));
+    };
+    Some(w.to_string())
+}
+
 /// The name of an entry added by hand, by its size.
 pub fn manual_title(ml: i64) -> String {
     match ml {
-        0..=300 => "Стакан воды",
-        301..=400 => "Банка",
-        401..=750 => "Бутылка",
-        _ => "Вода",
+        0..=300 => t!("Стакан воды", "Glass of water"),
+        301..=400 => t!("Банка", "Can"),
+        401..=750 => t!("Бутылка", "Bottle"),
+        _ => t!("Вода", "Water"),
     }
     .into()
 }
 
-/// «обеда» for the entry's meal word (the genitive after «из»).
+/// «обеда» for the entry's meal word (the genitive after «из»): Russian only, English says «from lunch».
 pub fn meal_genitive(meal: crate::model::MealType) -> &'static str {
     use crate::model::MealType::*;
     match meal {
@@ -102,24 +150,38 @@ pub fn planned(goal: i64, now: Clock) -> Option<(Clock, i64)> {
     Some((Clock::hm(next, 0), ml))
 }
 
-/// «К 14:00 по плану 1 260 — ты в графике.» or «… — отстаёшь на 300 мл.»; true when on track.
+/// «К 14:00 по плану 1 260 — ты в графике.» or «… — отстаёшь на 300 мл.» / «Plan for 14:00 is 1,260 — on
+/// track.», «… — 300 ml behind.»; true when on track.
 pub fn pace_line(ml: i64, goal: i64, now: Clock) -> Option<(bool, String)> {
     let (at, plan) = planned(goal, now)?;
-    let head = format!("К {} по плану {}", at.sentence(), fmt::int(plan));
     let behind = plan - ml;
+    let (at, plan) = (at.sentence(), fmt::int(plan));
+    let head = tf!("К {at} по плану {plan}", "Plan for {at} is {plan}");
     Some(if behind > BEHIND_ML {
-        (false, format!("{head} — отстаёшь на {}.", fmt::ml(behind)))
+        let behind = fmt::ml(behind);
+        (
+            false,
+            tf!(
+                "{head} — отстаёшь на {behind}.",
+                "{head} — {behind} behind."
+            ),
+        )
     } else {
-        (true, format!("{head} — ты в графике."))
+        (true, tf!("{head} — ты в графике.", "{head} — on track."))
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
 
     #[test]
     fn the_pace_of_the_board() {
+        with_locale(Locale::Ru, the_pace_in_russian)
+    }
+
+    fn the_pace_in_russian() {
         assert_eq!(
             planned(2700, Clock::hm(13, 46)),
             Some((Clock::hm(14, 0), 1260))
@@ -148,6 +210,58 @@ mod tests {
 
     #[test]
     fn entries() {
+        with_locale(Locale::Ru, entries_in_russian)
+    }
+
+    #[test]
+    fn the_water_reads_in_english() {
+        with_locale(Locale::En, || {
+            assert_eq!(
+                pace_line(1250, 2700, Clock::hm(13, 46)),
+                Some((true, "Plan for 14:00 is 1,260 — on track.".into()))
+            );
+            assert_eq!(
+                pace_line(960, 2700, Clock::hm(13, 46)).unwrap().1,
+                "Plan for 14:00 is 1,260 — 300\u{00A0}ml behind."
+            );
+            let mut e = WaterEntry {
+                id: 1,
+                at: Clock::hm(13, 5),
+                ml: 250,
+                title: "With the borscht".into(),
+                source: WaterSource::Meal,
+                meal: Some(crate::model::MealType::Lunch),
+                poured: None,
+            };
+            assert_eq!(e.sub(), "13:05 · from lunch");
+            e.meal = None;
+            assert_eq!(e.sub(), "13:05 · from a meal");
+            e.source = WaterSource::Manual;
+            assert_eq!(e.sub(), "13:05 · by hand");
+            e.source = WaterSource::Health;
+            assert_eq!(e.sub(), "13:05 · from Health");
+            assert_eq!(manual_title(250), "Glass of water");
+            assert_eq!(manual_title(330), "Can");
+            assert_eq!(manual_title(500), "Bottle");
+            assert_eq!(manual_title(1000), "Water");
+            e.poured = Some(Poured {
+                container_id: 12,
+                name: "Green bottle".into(),
+                fraction: 0.5,
+            });
+            assert_eq!(e.sub(), "13:05 · half");
+            e.poured.as_mut().unwrap().fraction = 1.;
+            assert_eq!(
+                e.sub(),
+                "13:05 · from Health",
+                "a full one says where it came from"
+            );
+            assert_eq!(fraction_word(2.).as_deref(), Some("two"));
+            assert_eq!(fraction_word(0.333).as_deref(), Some("a third"));
+        })
+    }
+
+    fn entries_in_russian() {
         let e = WaterEntry {
             id: 1,
             at: Clock::hm(13, 5),
@@ -155,8 +269,23 @@ mod tests {
             title: "С борщом".into(),
             source: WaterSource::Meal,
             meal: Some(crate::model::MealType::Lunch),
+            poured: None,
         };
         assert_eq!(e.sub(), "13:05 · из обеда");
+        let bottle = WaterEntry {
+            source: WaterSource::Manual,
+            meal: None,
+            poured: Some(Poured {
+                container_id: 12,
+                name: "Зелёная бутылка".into(),
+                fraction: 0.5,
+            }),
+            ..e.clone()
+        };
+        assert_eq!(bottle.sub(), "13:05 · половина");
+        assert_eq!(fraction_word(0.25).as_deref(), Some("четверть"));
+        assert_eq!(fraction_word(1.), None);
+        assert_eq!(fraction_word(1.4).as_deref(), Some("×1,4"));
         assert!(!e.removable());
         assert_eq!(e.icon(), Ic::Utensils);
         assert_eq!(manual_title(250), "Стакан воды");

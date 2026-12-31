@@ -1,20 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- English: the fallback of every language but Russian (values-ru, the reference; ADR-0003). -->
 <resources>
-    <string name="app_name">Хватит жрать</string>
+    <string name="app_name">Stop Overeating</string>
 
-    <string name="channel_reminders">Напоминания</string>
-    <string name="channel_reminders_desc">Пора поесть, попить воды или встать на весы. Без нравоучений.</string>
-    <string name="channel_drafts">Черновики приёмов пищи</string>
-    <string name="channel_drafts_desc">Нашёл еду на новых фото: проверьте и подтвердите.</string>
-    <string name="channel_summary">Итоги дня</string>
-    <string name="channel_summary_desc">Вечерняя сводка: сколько съедено и сколько ещё можно.</string>
-    <string name="notify_confirm_all">Подтвердить все</string>
-    <string name="notify_confirming">Подтверждаю приёмы пищи…</string>
+    <string name="channel_reminders">Reminders</string>
+    <string name="channel_reminders_desc">Time to eat, drink some water or step on the scale. No lectures.</string>
+    <string name="channel_drafts">Meal drafts</string>
+    <string name="channel_drafts_desc">Food found in new photos: check and log it.</string>
+    <string name="channel_summary">Daily summary</string>
+    <string name="channel_summary_desc">The evening summary: how much you ate and how much is left.</string>
+    <string name="notify_confirm_all">Log all</string>
+    <string name="notify_confirming">Logging meals…</string>
 
-    <string name="share_title">Поделиться</string>
+    <string name="share_title">Share</string>
 
-    <string name="health_rationale_title">«Хватит жрать» и Health Connect</string>
-    <string name="health_rationale_body">Приложение записывает в Health Connect то, что вы съели и выпили: калории, белки, жиры, углеводы, клетчатку и воду. А читает вес, тренировки, шаги и активные калории — чтобы тренировка уменьшала долг дня, а вес на графике совпадал с весами. Больше ничего не берём и никому не передаём; подробности — в политике конфиденциальности ниже.</string>
-    <string name="health_rationale_open_browser">Открыть в браузере</string>
-    <string name="health_rationale_offline">Не получилось загрузить политику конфиденциальности. Она здесь: %1$s</string>
+    <string name="health_rationale_title">Stop Overeating and Health Connect</string>
+    <string name="health_rationale_body">The app writes what you ate and drank to Health Connect: calories, protein, fat, carbs, fiber and water. It reads weight, workouts, steps and active calories — so a workout reduces the day\'s debt and the weight on the chart matches your scale. Nothing else is taken or shared with anyone; details are in the privacy policy below.</string>
+    <string name="health_rationale_open_browser">Open in browser</string>
+    <string name="health_rationale_offline">Couldn\'t load the privacy policy. It\'s here: %1$s</string>
 </resources>

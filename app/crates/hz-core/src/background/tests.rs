@@ -206,7 +206,7 @@ fn a_background_run_does_everything_and_announces_ready_drafts_once() {
         shown
             .body
             .starts_with("2\u{00A0}приёма пищи, ≈\u{00A0}1\u{202F}040\u{00A0}ккал.")
-            && shown.body.ends_with("Удержи, чтобы подтвердить оба."),
+            && shown.body.ends_with("Удержи, чтобы записать оба."),
         "{}",
         shown.body
     );
@@ -270,19 +270,19 @@ fn found_on_photos_follows_the_design() {
     );
     assert_eq!(
         n.body,
-        "Ужин: гречка с курицей и огурец, ≈\u{00A0}612\u{00A0}ккал. Подтвердишь?"
+        "Ужин: гречка с курицей и огурец, ≈\u{00A0}612\u{00A0}ккал. Записать?"
     );
     assert_eq!(n.payload, "hvatit://inbox?drafts=7:3");
     assert_eq!(n.category, NotifyCategory::Drafts);
     // iOS shows the actions only after a long press: the hint.
     let n = drafts_notification(&[&d], 5, true);
     assert!(
-        n.body.ends_with("Подтвердишь? Удержи, чтобы подтвердить."),
+        n.body.ends_with("Записать? Удержи, чтобы записать."),
         "{}",
         n.body
     );
 
-    // Several, one with a question: the answer «Подтвердить все» keeps is named.
+    // Several, one with a question: the answer «Записать все» keeps is named.
     let mut s = ready(8, pb::MealType::Breakfast, "Сырники со сметаной", 520.0);
     s.proposal.as_mut().unwrap().items = vec![pb::MealItem {
         name: "сырники".into(),
@@ -292,18 +292,19 @@ fn found_on_photos_follows_the_design() {
         text: "На масле или без?".into(),
         options: vec!["на масле".into(), "без масла".into()],
         default_option: 0,
+        option_patches: vec![],
     });
     let l = ready(9, pb::MealType::Lunch, "Борщ", 463.0);
     let n = drafts_notification(&[&l, &s], 5, true);
     assert_eq!(
         n.body,
         "Завтрак и обед — 2\u{00A0}приёма, ≈\u{00A0}983\u{00A0}ккал. Сырники посчитал «на масле». \
-         Удержи, чтобы подтвердить оба."
+         Удержи, чтобы записать оба."
     );
     assert_eq!(n.payload, "hvatit://inbox?drafts=8:3,9:3");
     assert_eq!(n.id, "drafts-ready-9");
 
-    // A guess and a question without an answer are announced, never named for «Подтвердить все».
+    // A guess and a question without an answer are announced, never named for «Записать все».
     let mut low = ready(10, pb::MealType::Snack, "Что-то сладкое", 300.0);
     low.proposal.as_mut().unwrap().confidence = pb::Confidence::Low as i32;
     let ask = pb::Draft {
@@ -314,6 +315,7 @@ fn found_on_photos_follows_the_design() {
             text: "Что в кружке?".into(),
             options: vec![],
             default_option: -1,
+            option_patches: vec![],
         }),
         ..Default::default()
     };
@@ -321,7 +323,7 @@ fn found_on_photos_follows_the_design() {
     assert_eq!(n.payload, "hvatit://inbox?drafts=7:3");
     assert_eq!(
         n.body,
-        "Ужин: гречка с курицей и огурец, ≈\u{00A0}612\u{00A0}ккал. Подтвердишь? \
+        "Ужин: гречка с курицей и огурец, ≈\u{00A0}612\u{00A0}ккал. Записать? \
          Ещё 2\u{00A0}черновика — глянь сам."
     );
     let n = drafts_notification(&[&ask], 5, true);
@@ -337,7 +339,7 @@ fn found_on_photos_follows_the_design() {
     let n = drafts_notification(&[&low, &ask], 5, true);
     assert_eq!(
         n.body,
-        "2\u{00A0}черновика ждут твоего взгляда — загляни во входящие."
+        "2\u{00A0}черновика ждут твоего взгляда — загляни в «Нашлось»."
     );
     // A question that assumes none of its answers.
     let mut q = ready(12, pb::MealType::Lunch, "Чай", 40.0);
@@ -345,16 +347,17 @@ fn found_on_photos_follows_the_design() {
         text: "С сахаром?".into(),
         options: vec!["да".into(), "нет".into()],
         default_option: -1,
+        option_patches: vec![],
     });
     assert_eq!(
         drafts_notification(&[&q], 5, false).body,
-        "Обед: чай, ≈\u{00A0}40\u{00A0}ккал. Посчитал по фото, без ответа. Подтвердишь?"
+        "Обед: чай, ≈\u{00A0}40\u{00A0}ккал. Посчитал по фото, без ответа. Записать?"
     );
     // No meal type from the AI.
     let u = ready(13, pb::MealType::Unspecified, "", 150.0);
     assert_eq!(
         drafts_notification(&[&u], 5, false).body,
-        "Приём пищи, ≈\u{00A0}150\u{00A0}ккал. Подтвердишь?"
+        "Приём пищи, ≈\u{00A0}150\u{00A0}ккал. Записать?"
     );
 }
 
@@ -366,6 +369,7 @@ fn confirmable_is_the_design_rule() {
         text: "Со сметаной?".into(),
         options: vec!["да".into()],
         default_option: 0,
+        option_patches: vec![],
     });
     assert!(confirmable(&d), "a question keeps its default answer");
     d.proposal.as_mut().unwrap().confidence = pb::Confidence::Medium as i32;
@@ -476,7 +480,7 @@ fn confirm_all_confirms_exactly_what_the_notification_named() {
     let ids: Vec<i64> = r.backend.with(|s| s.drafts.keys().copied().collect());
     assert_eq!(ids.len(), 3);
     r.ready_all(true);
-    // A guess: announced, but «Подтвердить все» leaves it to the person.
+    // A guess: announced, but «Записать все» leaves it to the person.
     r.backend.set_draft(ids[1], |d| {
         d.proposal.as_mut().unwrap().confidence = pb::Confidence::Low as i32
     });
@@ -518,7 +522,7 @@ fn confirm_all_confirms_exactly_what_the_notification_named() {
     assert_eq!(last.title, "Записал 1\u{00A0}приём в дневник");
     assert_eq!(
         last.body,
-        "Ещё 3\u{00A0}черновика ждут проверки во входящих — вслепую такое не подтверждаю."
+        "Ещё 3\u{00A0}черновика ждут проверки в «Нашлось» — вслепую такое не записываю."
     );
     assert_eq!(n.badge, 3);
     // The same notification again: nothing it named is left as it was.
@@ -530,7 +534,7 @@ fn confirm_all_confirms_exactly_what_the_notification_named() {
     assert_eq!(last.title, "Тут лучше глазами");
     assert_eq!(
         last.body,
-        "3\u{00A0}черновика ждут во входящих — вслепую такое не подтверждаю."
+        "3\u{00A0}черновика ждут в «Нашлось» — вслепую такое не записываю."
     );
     // The platform event takes the same way.
     let c = r.core.clone();

@@ -29,9 +29,9 @@ impl DayBar {
     pub fn verdict(&self) -> (String, crate::model::Light) {
         use crate::model::Light;
         match self.state {
-            BarState::Empty => ("без записей".into(), Light::Warn),
-            BarState::Partial => ("не всё записано".into(), Light::Warn),
-            BarState::Today => ("сегодня".into(), Light::Good),
+            BarState::Empty => (t!("без записей", "no entries").into(), Light::Warn),
+            BarState::Partial => (t!("не всё записано", "not all logged").into(), Light::Warn),
+            BarState::Today => (t!("сегодня", "today").into(), Light::Good),
             BarState::Counted if self.eaten > self.target => {
                 let over = self.eaten - self.target;
                 let light = if (self.eaten as f64) <= self.target as f64 * 1.1 {
@@ -39,9 +39,9 @@ impl DayBar {
                 } else {
                     Light::Bad
                 };
-                (format!("перебор {}", crate::fmt::int(over)), light)
+                (tf!("перебор {}", "{} over", crate::fmt::int(over)), light)
             }
-            BarState::Counted => ("в норме".into(), Light::Good),
+            BarState::Counted => (t!("в норме", "within target").into(), Light::Good),
         }
     }
 }
@@ -86,8 +86,9 @@ impl CaloriesChart {
             .count() as i64;
         let mut parts = vec![];
         if empty > 0 {
-            parts.push(format!(
+            parts.push(tf!(
                 "{} без записей",
+                "{} with no entries",
                 crate::fmt::count(empty, crate::fmt::words::DAYS)
             ));
         }
@@ -97,11 +98,20 @@ impl CaloriesChart {
                 crate::fmt::int(partial),
                 crate::fmt::plural(
                     partial,
-                    crate::fmt::forms("неполный", "неполных", "неполных")
+                    crate::fmt::forms(
+                        ["неполный", "неполных", "неполных"],
+                        ["partial one", "partial ones"],
+                    ),
                 )
             ));
         }
-        (!parts.is_empty()).then(|| format!("Не в счёте: {}", parts.join(" и ")))
+        (!parts.is_empty()).then(|| {
+            tf!(
+                "Не в счёте: {}",
+                "Not counted: {}",
+                parts.join(t!(" и ", " and "))
+            )
+        })
     }
 }
 

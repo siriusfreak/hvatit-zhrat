@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/storage/objects"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
@@ -95,40 +97,52 @@ const (
 	KindUnavailable                 // UNAVAILABLE, reason STORAGE_UNAVAILABLE
 )
 
-// Error carries a Russian, user-presentable message.
+// Error carries a user-presentable message in both languages.
 type Error struct {
 	Kind Kind
-	Msg  string
+	Msg  i18n.Text
 	Err  error // the cause, for logs; never shown
 }
 
 func (e *Error) Error() string {
 	if e.Err != nil {
-		return e.Msg + ": " + e.Err.Error()
+		return e.Msg.RU + ": " + e.Err.Error()
 	}
-	return e.Msg
+	return e.Msg.RU
 }
 
 func (e *Error) Unwrap() error { return e.Err }
 
-func errorf(kind Kind, cause error, msg string) *Error {
+func errorf(kind Kind, cause error, msg i18n.Text) *Error {
 	return &Error{Kind: kind, Msg: msg, Err: cause}
 }
 
-// The messages the app shows.
-const (
-	msgNoID        = "Нет id фото — приложение должно его прислать"
-	msgEmpty       = "Пустой файл — фото не дошло, попробуйте ещё раз"
-	msgTooBig      = "Фото больше 8 МБ — уменьшите его и отправьте ещё раз"
-	msgTooManyPx   = "Фото слишком большое (больше 25 мегапикселей) — уменьшите его и отправьте ещё раз"
-	msgUploadPx    = "Фото слишком большое (больше 4096 точек по стороне) — уменьшите его и отправьте ещё раз"
-	msgCostly      = "Фото слишком тяжёлое для сервера — уменьшите его или сохраните обычным JPEG и отправьте ещё раз"
-	msgHEIC        = "Фото в формате HEIC сервер не читает — переведите его в JPEG и отправьте ещё раз"
-	msgFormat      = "Такой формат не подходит: нужен JPEG, PNG или WebP"
-	msgBroken      = "Фото не открывается — похоже, файл повреждён"
-	msgStorageDown = "Хранилище фото сейчас недоступно — фото подождёт в очереди и уйдёт позже"
-	msgStorageRead = "Хранилище фото сейчас недоступно — покажу фото чуть позже"
-	msgNotFound    = "Фото не найдено"
+// The messages the app shows, in both languages (Error.Msg.In(i18n.From(ctx)) at the API).
+var (
+	msgNoID = i18n.T("Нет id фото — приложение должно его прислать",
+		"No photo id — the app must send one")
+	msgEmpty = i18n.T("Пустой файл — фото не дошло, попробуйте ещё раз",
+		"Empty file — the photo didn't arrive, try again")
+	msgTooBig = i18n.T("Фото больше 8 МБ — уменьшите его и отправьте ещё раз",
+		"The photo is over 8 MB — make it smaller and send it again")
+	msgTooManyPx = i18n.T("Фото слишком большое (больше 25 мегапикселей) — уменьшите его и отправьте ещё раз",
+		"The photo is too large (over 25 megapixels) — make it smaller and send it again")
+	msgUploadPx = i18n.T("Фото слишком большое (больше 4096 точек по стороне) — уменьшите его и отправьте ещё раз",
+		"The photo is too large (over 4096 pixels on a side) — make it smaller and send it again")
+	msgCostly = i18n.T("Фото слишком тяжёлое для сервера — уменьшите его или сохраните обычным JPEG и отправьте ещё раз",
+		"The photo is too heavy for the server — make it smaller or save it as a regular JPEG and send it again")
+	msgHEIC = i18n.T("Фото в формате HEIC сервер не читает — переведите его в JPEG и отправьте ещё раз",
+		"The server can't read HEIC photos — convert it to JPEG and send it again")
+	msgFormat = i18n.T("Такой формат не подходит: нужен JPEG, PNG или WebP",
+		"That format won't do: it needs to be JPEG, PNG or WebP")
+	msgBroken = i18n.T("Фото не открывается — похоже, файл повреждён",
+		"The photo won't open — the file looks damaged")
+	msgStorageDown = i18n.T("Хранилище фото сейчас недоступно — фото подождёт в очереди и уйдёт позже",
+		"Photo storage is unavailable right now — the photo will wait in line and go out later")
+	msgStorageRead = i18n.T("Хранилище фото сейчас недоступно — покажу фото чуть позже",
+		"Photo storage is unavailable right now — I'll show the photo a bit later")
+	msgNotFound = i18n.T("Фото не найдено",
+		"Photo not found")
 )
 
 // encodeSteps are the sizes and qualities an upload is re-encoded at, until
@@ -360,6 +374,47 @@ type Image struct {
 // (0 = original size). Someone else's key is NOT_FOUND, never an error that
 // tells it exists.
 func (s *Service) Get(ctx context.Context, userID int64, key string, maxEdge int) (Image, error) {
+	return s.GetPart(ctx, userID, key, maxEdge, Crop{})
+}
+
+// Crop is a part of a photo as shares of its upright width and height; the zero Crop is the whole photo.
+type Crop struct{ X, Y, W, H float64 }
+
+// cropGrid is the step crops are snapped to (GetPart): what is rendered is what the cache key names, and a
+// client cannot make more distinct thumbnails of a photo than the grid has.
+const cropGrid = 1000
+
+// Snapped is the crop on the cropGrid.
+func (c Crop) Snapped() Crop {
+	snap := func(v float64) float64 { return math.Round(v*cropGrid) / cropGrid }
+	return Crop{X: snap(c.X), Y: snap(c.Y), W: snap(c.W), H: snap(c.H)}
+}
+
+// IsZero reports whether the crop is the whole photo.
+func (c Crop) IsZero() bool { return c == Crop{} }
+
+// Valid reports whether the crop lies within the photo: 0 ≤ x, y; 0 < w, h; x + w ≤ 1, y + h ≤ 1 (a little
+// rounding of floats allowed), or is the whole photo.
+func (c Crop) Valid() bool {
+	if c.IsZero() {
+		return true
+	}
+	for _, v := range []float64{c.X, c.Y, c.W, c.H} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	const eps = 1e-4
+	return c.X >= 0 && c.Y >= 0 && c.W > 0 && c.H > 0 && c.X+c.W <= 1+eps && c.Y+c.H <= 1+eps
+}
+
+// GetPart is Get of a part of the photo (a container's thumbnail, ADR-0005): crop of the upright picture, then
+// scaled to fit maxEdge. An invalid crop is the whole photo.
+func (s *Service) GetPart(ctx context.Context, userID int64, key string, maxEdge int, crop Crop) (Image, error) {
+	crop = crop.Snapped()
+	if !crop.Valid() || crop == (Crop{X: 0, Y: 0, W: 1, H: 1}) {
+		crop = Crop{}
+	}
 	key = strings.TrimSpace(key)
 	if !validKey(key) {
 		return Image{}, errorf(KindNotFound, nil, msgNotFound)
@@ -375,6 +430,9 @@ func (s *Service) Get(ctx context.Context, userID int64, key string, maxEdge int
 	}
 	maxEdge = snapEdge(maxEdge)
 	cacheKey := fmt.Sprintf("%s@%d", key, maxEdge)
+	if !crop.IsZero() {
+		cacheKey += fmt.Sprintf("#%.3f,%.3f,%.3f,%.3f", crop.X, crop.Y, crop.W, crop.H)
+	}
 	if img, ok := s.cache.get(cacheKey); ok {
 		return img, nil
 	}
@@ -382,7 +440,12 @@ func (s *Service) Get(ctx context.Context, userID int64, key string, maxEdge int
 	if err != nil {
 		return Image{}, err
 	}
-	img, err := s.serve(ctx, data, mime, maxEdge)
+	var img Image
+	if crop.IsZero() {
+		img, err = s.serve(ctx, data, mime, maxEdge)
+	} else {
+		img, err = s.serveCrop(ctx, data, mime, maxEdge, crop)
+	}
 	if err != nil {
 		return Image{}, err
 	}
@@ -450,6 +513,38 @@ func (s *Service) serve(ctx context.Context, data []byte, mime string, maxEdge i
 	}
 	defer s.release(cost)
 	out, ow, oh, err := render(data, orient, edge)
+	if err != nil {
+		return Image{}, err
+	}
+	return Image{Data: out, Mime: "image/jpeg", Width: ow, Height: oh}, nil
+}
+
+// serveCrop renders a part of stored bytes for GetPhoto (always a new JPEG).
+func (s *Service) serveCrop(ctx context.Context, data []byte, mime string, maxEdge int, crop Crop) (Image, error) {
+	if sniffed, err := sniff(data); err == nil {
+		mime = sniffed
+	} else {
+		return Image{}, errorf(KindNotFound, err, msgNotFound)
+	}
+	w, h, err := dimensions(data)
+	if err != nil {
+		return Image{}, err
+	}
+	orient := 1
+	if mime == "image/jpeg" {
+		orient = jpegOrientation(data)
+	}
+	edge := maxEdge
+	if edge == 0 {
+		edge = max(w, h)
+	}
+	// The whole picture is decoded, copied and turned before the part is cut out.
+	cost := decodeCost(data, mime, w, h, edge) + 8*int64(w)*int64(h)
+	if err := s.acquire(ctx, cost); err != nil {
+		return Image{}, err
+	}
+	defer s.release(cost)
+	out, ow, oh, err := renderCrop(data, orient, [4]float64{crop.X, crop.Y, crop.W, crop.H}, edge)
 	if err != nil {
 		return Image{}, err
 	}

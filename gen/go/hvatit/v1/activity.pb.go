@@ -22,6 +22,74 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// What a container is: the icon when there is no photo, and a hint for the AI.
+type ContainerKind int32
+
+const (
+	ContainerKind_CONTAINER_KIND_UNSPECIFIED ContainerKind = 0
+	ContainerKind_CONTAINER_KIND_BOTTLE      ContainerKind = 1
+	ContainerKind_CONTAINER_KIND_GLASS       ContainerKind = 2
+	ContainerKind_CONTAINER_KIND_MUG         ContainerKind = 3
+	ContainerKind_CONTAINER_KIND_CUP         ContainerKind = 4
+	ContainerKind_CONTAINER_KIND_CAN         ContainerKind = 5
+	ContainerKind_CONTAINER_KIND_FLASK       ContainerKind = 6 // thermos, sports flask, tumbler with a lid
+	ContainerKind_CONTAINER_KIND_JUG         ContainerKind = 7 // jug, carafe, pitcher
+	ContainerKind_CONTAINER_KIND_OTHER       ContainerKind = 8
+)
+
+// Enum value maps for ContainerKind.
+var (
+	ContainerKind_name = map[int32]string{
+		0: "CONTAINER_KIND_UNSPECIFIED",
+		1: "CONTAINER_KIND_BOTTLE",
+		2: "CONTAINER_KIND_GLASS",
+		3: "CONTAINER_KIND_MUG",
+		4: "CONTAINER_KIND_CUP",
+		5: "CONTAINER_KIND_CAN",
+		6: "CONTAINER_KIND_FLASK",
+		7: "CONTAINER_KIND_JUG",
+		8: "CONTAINER_KIND_OTHER",
+	}
+	ContainerKind_value = map[string]int32{
+		"CONTAINER_KIND_UNSPECIFIED": 0,
+		"CONTAINER_KIND_BOTTLE":      1,
+		"CONTAINER_KIND_GLASS":       2,
+		"CONTAINER_KIND_MUG":         3,
+		"CONTAINER_KIND_CUP":         4,
+		"CONTAINER_KIND_CAN":         5,
+		"CONTAINER_KIND_FLASK":       6,
+		"CONTAINER_KIND_JUG":         7,
+		"CONTAINER_KIND_OTHER":       8,
+	}
+)
+
+func (x ContainerKind) Enum() *ContainerKind {
+	p := new(ContainerKind)
+	*p = x
+	return p
+}
+
+func (x ContainerKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ContainerKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_hvatit_v1_activity_proto_enumTypes[0].Descriptor()
+}
+
+func (ContainerKind) Type() protoreflect.EnumType {
+	return &file_hvatit_v1_activity_proto_enumTypes[0]
+}
+
+func (x ContainerKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ContainerKind.Descriptor instead.
+func (ContainerKind) EnumDescriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{0}
+}
+
 type ActivityUnit int32
 
 const (
@@ -58,11 +126,11 @@ func (x ActivityUnit) String() string {
 }
 
 func (ActivityUnit) Descriptor() protoreflect.EnumDescriptor {
-	return file_hvatit_v1_activity_proto_enumTypes[0].Descriptor()
+	return file_hvatit_v1_activity_proto_enumTypes[1].Descriptor()
 }
 
 func (ActivityUnit) Type() protoreflect.EnumType {
-	return &file_hvatit_v1_activity_proto_enumTypes[0]
+	return &file_hvatit_v1_activity_proto_enumTypes[1]
 }
 
 func (x ActivityUnit) Number() protoreflect.EnumNumber {
@@ -71,7 +139,7 @@ func (x ActivityUnit) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivityUnit.Descriptor instead.
 func (ActivityUnit) EnumDescriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{0}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{1}
 }
 
 type CarrySkip int32
@@ -116,11 +184,11 @@ func (x CarrySkip) String() string {
 }
 
 func (CarrySkip) Descriptor() protoreflect.EnumDescriptor {
-	return file_hvatit_v1_activity_proto_enumTypes[1].Descriptor()
+	return file_hvatit_v1_activity_proto_enumTypes[2].Descriptor()
 }
 
 func (CarrySkip) Type() protoreflect.EnumType {
-	return &file_hvatit_v1_activity_proto_enumTypes[1]
+	return &file_hvatit_v1_activity_proto_enumTypes[2]
 }
 
 func (x CarrySkip) Number() protoreflect.EnumNumber {
@@ -129,7 +197,7 @@ func (x CarrySkip) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CarrySkip.Descriptor instead.
 func (CarrySkip) EnumDescriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{1}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{2}
 }
 
 type WaterDay struct {
@@ -289,11 +357,17 @@ func (x *GetWaterResponse) GetWater() *WaterDay {
 }
 
 type AddWaterRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ml            int32                  `protobuf:"varint,1,opt,name=ml,proto3" json:"ml,omitempty"`                         // 10..5000
-	DrunkAt       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=drunk_at,json=drunkAt,proto3" json:"drunk_at,omitempty"` // unset = now
-	Source        DataSource             `protobuf:"varint,3,opt,name=source,proto3,enum=hvatit.v1.DataSource" json:"source,omitempty"`
-	ExternalId    string                 `protobuf:"bytes,4,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Ml         int32                  `protobuf:"varint,1,opt,name=ml,proto3" json:"ml,omitempty"`                         // 10..5000; always set, also with a container (old servers log just this)
+	DrunkAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=drunk_at,json=drunkAt,proto3" json:"drunk_at,omitempty"` // unset = now
+	Source     DataSource             `protobuf:"varint,3,opt,name=source,proto3,enum=hvatit.v1.DataSource" json:"source,omitempty"`
+	ExternalId string                 `protobuf:"bytes,4,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
+	// From one of the person's containers (ADR-0005): the entry is named after it. ml stays what is logged (the
+	// amount the person saw on the button: round(volume_ml × fraction)); a container that is not the caller's or is
+	// deleted only drops the link, the water is logged anyway. 0 = none.
+	ContainerId int64 `protobuf:"varint,5,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	// The share of the container drunk: 1 = full, 0.5 = half, 2 = two of them (0.05..5); 0 = not said.
+	Fraction      float64 `protobuf:"fixed64,6,opt,name=fraction,proto3" json:"fraction,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -354,6 +428,20 @@ func (x *AddWaterRequest) GetExternalId() string {
 		return x.ExternalId
 	}
 	return ""
+}
+
+func (x *AddWaterRequest) GetContainerId() int64 {
+	if x != nil {
+		return x.ContainerId
+	}
+	return 0
+}
+
+func (x *AddWaterRequest) GetFraction() float64 {
+	if x != nil {
+		return x.Fraction
+	}
+	return 0
 }
 
 type AddWaterResponse struct {
@@ -592,6 +680,998 @@ func (x *DeleteWaterResponse) GetWater() *WaterDay {
 	return nil
 }
 
+// One of the person's water containers (water_containers).
+type WaterContainer struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                          // «Зелёная бутылка»: 1..40 characters, as the person named it (or kept the AI's name)
+	VolumeMl int32                  `protobuf:"varint,3,opt,name=volume_ml,json=volumeMl,proto3" json:"volume_ml,omitempty"` // 30..5000: what a full one holds (a glass to a 5 l jug)
+	Kind     ContainerKind          `protobuf:"varint,4,opt,name=kind,proto3,enum=hvatit.v1.ContainerKind" json:"kind,omitempty"`
+	Photo    *Photo                 `protobuf:"bytes,5,opt,name=photo,proto3" json:"photo,omitempty"` // the reference photo (CaptureService.GetPhoto); unset = none
+	Crop     *NormRect              `protobuf:"bytes,6,opt,name=crop,proto3" json:"crop,omitempty"`   // the container within the photo, for thumbnails (GetPhotoRequest.crop); unset = whole photo
+	// What tells it apart, for the AI that looks for it in photos: colour, material, shape, cap, print, dents
+	// («матовая зелёная сталь, бамбуковая крышка с петлёй, наклейка с котом»). ≤ 400 characters; the person may edit it.
+	Features      string                 `protobuf:"bytes,7,opt,name=features,proto3" json:"features,omitempty"`
+	IsDefault     bool                   `protobuf:"varint,8,opt,name=is_default,json=isDefault,proto3" json:"is_default,omitempty"`  // «выпил бутылку» without a name means this one; at most one per person
+	Sort          int32                  `protobuf:"varint,9,opt,name=sort,proto3" json:"sort,omitempty"`                             // ascending, the order of the buttons
+	ChangeSeq     int64                  `protobuf:"varint,10,opt,name=change_seq,json=changeSeq,proto3" json:"change_seq,omitempty"` // bumped by every change (ListContainers.after_seq)
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	Deleted       bool                   `protobuf:"varint,13,opt,name=deleted,proto3" json:"deleted,omitempty"` // only with ListContainersRequest.include_deleted
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaterContainer) Reset() {
+	*x = WaterContainer{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaterContainer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaterContainer) ProtoMessage() {}
+
+func (x *WaterContainer) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaterContainer.ProtoReflect.Descriptor instead.
+func (*WaterContainer) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *WaterContainer) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *WaterContainer) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WaterContainer) GetVolumeMl() int32 {
+	if x != nil {
+		return x.VolumeMl
+	}
+	return 0
+}
+
+func (x *WaterContainer) GetKind() ContainerKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ContainerKind_CONTAINER_KIND_UNSPECIFIED
+}
+
+func (x *WaterContainer) GetPhoto() *Photo {
+	if x != nil {
+		return x.Photo
+	}
+	return nil
+}
+
+func (x *WaterContainer) GetCrop() *NormRect {
+	if x != nil {
+		return x.Crop
+	}
+	return nil
+}
+
+func (x *WaterContainer) GetFeatures() string {
+	if x != nil {
+		return x.Features
+	}
+	return ""
+}
+
+func (x *WaterContainer) GetIsDefault() bool {
+	if x != nil {
+		return x.IsDefault
+	}
+	return false
+}
+
+func (x *WaterContainer) GetSort() int32 {
+	if x != nil {
+		return x.Sort
+	}
+	return 0
+}
+
+func (x *WaterContainer) GetChangeSeq() int64 {
+	if x != nil {
+		return x.ChangeSeq
+	}
+	return 0
+}
+
+func (x *WaterContainer) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *WaterContainer) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *WaterContainer) GetDeleted() bool {
+	if x != nil {
+		return x.Deleted
+	}
+	return false
+}
+
+type ListContainersRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AfterSeq       int64                  `protobuf:"varint,1,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`                   // the seq of the list the device has; 0 = none
+	IncludeDeleted bool                   `protobuf:"varint,2,opt,name=include_deleted,json=includeDeleted,proto3" json:"include_deleted,omitempty"` // also the deleted ones (names of old entries, an undo)
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ListContainersRequest) Reset() {
+	*x = ListContainersRequest{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListContainersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListContainersRequest) ProtoMessage() {}
+
+func (x *ListContainersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListContainersRequest.ProtoReflect.Descriptor instead.
+func (*ListContainersRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ListContainersRequest) GetAfterSeq() int64 {
+	if x != nil {
+		return x.AfterSeq
+	}
+	return 0
+}
+
+func (x *ListContainersRequest) GetIncludeDeleted() bool {
+	if x != nil {
+		return x.IncludeDeleted
+	}
+	return false
+}
+
+type ListContainersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Containers    []*WaterContainer      `protobuf:"bytes,1,rep,name=containers,proto3" json:"containers,omitempty"` // live ones by sort, then id; deleted ones after them
+	Seq           int64                  `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`              // the largest change_seq of the person's containers (0 = never had one)
+	Unchanged     bool                   `protobuf:"varint,3,opt,name=unchanged,proto3" json:"unchanged,omitempty"`  // seq == after_seq: containers is empty, keep the cached list
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListContainersResponse) Reset() {
+	*x = ListContainersResponse{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListContainersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListContainersResponse) ProtoMessage() {}
+
+func (x *ListContainersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListContainersResponse.ProtoReflect.Descriptor instead.
+func (*ListContainersResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListContainersResponse) GetContainers() []*WaterContainer {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *ListContainersResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *ListContainersResponse) GetUnchanged() bool {
+	if x != nil {
+		return x.Unchanged
+	}
+	return false
+}
+
+type AnalyzeContainerPhotoRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PhotoKey      string                 `protobuf:"bytes,1,opt,name=photo_key,json=photoKey,proto3" json:"photo_key,omitempty"` // Photo.key from UploadPhoto (hint CONTAINER)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnalyzeContainerPhotoRequest) Reset() {
+	*x = AnalyzeContainerPhotoRequest{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnalyzeContainerPhotoRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnalyzeContainerPhotoRequest) ProtoMessage() {}
+
+func (x *AnalyzeContainerPhotoRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnalyzeContainerPhotoRequest.ProtoReflect.Descriptor instead.
+func (*AnalyzeContainerPhotoRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *AnalyzeContainerPhotoRequest) GetPhotoKey() string {
+	if x != nil {
+		return x.PhotoKey
+	}
+	return ""
+}
+
+// The AI's reading of a container photo, in the person's language. Every field is a suggestion.
+type ContainerSuggestion struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	IsContainer      bool                   `protobuf:"varint,1,opt,name=is_container,json=isContainer,proto3" json:"is_container,omitempty"` // false: no drinking container on the photo (note says what it saw); the rest is empty
+	Name             string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                   // colour + kind, 2–3 words, not equal to a name the person already has: «Зелёная бутылка»
+	VolumeMl         int32                  `protobuf:"varint,3,opt,name=volume_ml,json=volumeMl,proto3" json:"volume_ml,omitempty"`          // 0 = could not tell
+	Kind             ContainerKind          `protobuf:"varint,4,opt,name=kind,proto3,enum=hvatit.v1.ContainerKind" json:"kind,omitempty"`
+	Features         string                 `protobuf:"bytes,5,opt,name=features,proto3" json:"features,omitempty"`
+	Crop             *NormRect              `protobuf:"bytes,6,opt,name=crop,proto3" json:"crop,omitempty"`                                                                            // where the container is in the photo
+	VolumeConfidence Confidence             `protobuf:"varint,7,opt,name=volume_confidence,json=volumeConfidence,proto3,enum=hvatit.v1.Confidence" json:"volume_confidence,omitempty"` // HIGH = printed or embossed on it, MEDIUM = a known model, LOW = by eye
+	VolumeBasis      string                 `protobuf:"bytes,8,opt,name=volume_basis,json=volumeBasis,proto3" json:"volume_basis,omitempty"`                                           // «на этикетке 0,75 L», «похоже на Nalgene 1 л», «на глаз по размеру ладони»
+	Note             string                 `protobuf:"bytes,9,opt,name=note,proto3" json:"note,omitempty"`                                                                            // a short remark («на фото две бутылки — взял левую»)
+	// The photo shows one of the person's containers already (the app offers to update that one instead); 0 = new.
+	SameAsContainerId int64 `protobuf:"varint,10,opt,name=same_as_container_id,json=sameAsContainerId,proto3" json:"same_as_container_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ContainerSuggestion) Reset() {
+	*x = ContainerSuggestion{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContainerSuggestion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContainerSuggestion) ProtoMessage() {}
+
+func (x *ContainerSuggestion) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContainerSuggestion.ProtoReflect.Descriptor instead.
+func (*ContainerSuggestion) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ContainerSuggestion) GetIsContainer() bool {
+	if x != nil {
+		return x.IsContainer
+	}
+	return false
+}
+
+func (x *ContainerSuggestion) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ContainerSuggestion) GetVolumeMl() int32 {
+	if x != nil {
+		return x.VolumeMl
+	}
+	return 0
+}
+
+func (x *ContainerSuggestion) GetKind() ContainerKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ContainerKind_CONTAINER_KIND_UNSPECIFIED
+}
+
+func (x *ContainerSuggestion) GetFeatures() string {
+	if x != nil {
+		return x.Features
+	}
+	return ""
+}
+
+func (x *ContainerSuggestion) GetCrop() *NormRect {
+	if x != nil {
+		return x.Crop
+	}
+	return nil
+}
+
+func (x *ContainerSuggestion) GetVolumeConfidence() Confidence {
+	if x != nil {
+		return x.VolumeConfidence
+	}
+	return Confidence_CONFIDENCE_UNSPECIFIED
+}
+
+func (x *ContainerSuggestion) GetVolumeBasis() string {
+	if x != nil {
+		return x.VolumeBasis
+	}
+	return ""
+}
+
+func (x *ContainerSuggestion) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *ContainerSuggestion) GetSameAsContainerId() int64 {
+	if x != nil {
+		return x.SameAsContainerId
+	}
+	return 0
+}
+
+type AnalyzeContainerPhotoResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Suggestion    *ContainerSuggestion   `protobuf:"bytes,1,opt,name=suggestion,proto3" json:"suggestion,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnalyzeContainerPhotoResponse) Reset() {
+	*x = AnalyzeContainerPhotoResponse{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnalyzeContainerPhotoResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnalyzeContainerPhotoResponse) ProtoMessage() {}
+
+func (x *AnalyzeContainerPhotoResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnalyzeContainerPhotoResponse.ProtoReflect.Descriptor instead.
+func (*AnalyzeContainerPhotoResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *AnalyzeContainerPhotoResponse) GetSuggestion() *ContainerSuggestion {
+	if x != nil {
+		return x.Suggestion
+	}
+	return nil
+}
+
+type CreateContainerRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	ClientContainerId string                 `protobuf:"bytes,1,opt,name=client_container_id,json=clientContainerId,proto3" json:"client_container_id,omitempty"` // UUID made by the app; idempotency key
+	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                                      // 1..40 characters
+	VolumeMl          int32                  `protobuf:"varint,3,opt,name=volume_ml,json=volumeMl,proto3" json:"volume_ml,omitempty"`                             // 30..5000
+	Kind              ContainerKind          `protobuf:"varint,4,opt,name=kind,proto3,enum=hvatit.v1.ContainerKind" json:"kind,omitempty"`
+	PhotoKey          string                 `protobuf:"bytes,5,opt,name=photo_key,json=photoKey,proto3" json:"photo_key,omitempty"` // "" = no photo
+	Crop              *NormRect              `protobuf:"bytes,6,opt,name=crop,proto3" json:"crop,omitempty"`
+	Features          string                 `protobuf:"bytes,7,opt,name=features,proto3" json:"features,omitempty"`                           // ≤ 400 characters
+	MakeDefault       bool                   `protobuf:"varint,8,opt,name=make_default,json=makeDefault,proto3" json:"make_default,omitempty"` // the old default loses it
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *CreateContainerRequest) Reset() {
+	*x = CreateContainerRequest{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateContainerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateContainerRequest) ProtoMessage() {}
+
+func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateContainerRequest.ProtoReflect.Descriptor instead.
+func (*CreateContainerRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CreateContainerRequest) GetClientContainerId() string {
+	if x != nil {
+		return x.ClientContainerId
+	}
+	return ""
+}
+
+func (x *CreateContainerRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateContainerRequest) GetVolumeMl() int32 {
+	if x != nil {
+		return x.VolumeMl
+	}
+	return 0
+}
+
+func (x *CreateContainerRequest) GetKind() ContainerKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ContainerKind_CONTAINER_KIND_UNSPECIFIED
+}
+
+func (x *CreateContainerRequest) GetPhotoKey() string {
+	if x != nil {
+		return x.PhotoKey
+	}
+	return ""
+}
+
+func (x *CreateContainerRequest) GetCrop() *NormRect {
+	if x != nil {
+		return x.Crop
+	}
+	return nil
+}
+
+func (x *CreateContainerRequest) GetFeatures() string {
+	if x != nil {
+		return x.Features
+	}
+	return ""
+}
+
+func (x *CreateContainerRequest) GetMakeDefault() bool {
+	if x != nil {
+		return x.MakeDefault
+	}
+	return false
+}
+
+type CreateContainerResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Container     *WaterContainer        `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
+	Duplicate     bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"` // this client_container_id was created before; container is its current state
+	Containers    []*WaterContainer      `protobuf:"bytes,3,rep,name=containers,proto3" json:"containers,omitempty"`
+	Seq           int64                  `protobuf:"varint,4,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateContainerResponse) Reset() {
+	*x = CreateContainerResponse{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateContainerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateContainerResponse) ProtoMessage() {}
+
+func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateContainerResponse.ProtoReflect.Descriptor instead.
+func (*CreateContainerResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CreateContainerResponse) GetContainer() *WaterContainer {
+	if x != nil {
+		return x.Container
+	}
+	return nil
+}
+
+func (x *CreateContainerResponse) GetDuplicate() bool {
+	if x != nil {
+		return x.Duplicate
+	}
+	return false
+}
+
+func (x *CreateContainerResponse) GetContainers() []*WaterContainer {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *CreateContainerResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+type UpdateContainerRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ContainerId int64                  `protobuf:"varint,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	Name        *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	VolumeMl    *int32                 `protobuf:"varint,3,opt,name=volume_ml,json=volumeMl,proto3,oneof" json:"volume_ml,omitempty"`
+	Kind        *ContainerKind         `protobuf:"varint,4,opt,name=kind,proto3,enum=hvatit.v1.ContainerKind,oneof" json:"kind,omitempty"`
+	PhotoKey    *string                `protobuf:"bytes,5,opt,name=photo_key,json=photoKey,proto3,oneof" json:"photo_key,omitempty"` // "" = remove the photo (and its crop)
+	Crop        *NormRect              `protobuf:"bytes,6,opt,name=crop,proto3" json:"crop,omitempty"`                               // unset = unchanged; all zero = whole photo
+	Features    *string                `protobuf:"bytes,7,opt,name=features,proto3,oneof" json:"features,omitempty"`
+	// true = make it the default (the old default loses it); false = no default any more, when it was.
+	IsDefault *bool `protobuf:"varint,8,opt,name=is_default,json=isDefault,proto3,oneof" json:"is_default,omitempty"`
+	// The change_seq the person edited; 0 = no check. Another device's change in between: FAILED_PRECONDITION +
+	// STALE_VERSION (reload with ListContainers and show the editor again).
+	ExpectedSeq   int64 `protobuf:"varint,9,opt,name=expected_seq,json=expectedSeq,proto3" json:"expected_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateContainerRequest) Reset() {
+	*x = UpdateContainerRequest{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateContainerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateContainerRequest) ProtoMessage() {}
+
+func (x *UpdateContainerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateContainerRequest.ProtoReflect.Descriptor instead.
+func (*UpdateContainerRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *UpdateContainerRequest) GetContainerId() int64 {
+	if x != nil {
+		return x.ContainerId
+	}
+	return 0
+}
+
+func (x *UpdateContainerRequest) GetName() string {
+	if x != nil && x.Name != nil {
+		return *x.Name
+	}
+	return ""
+}
+
+func (x *UpdateContainerRequest) GetVolumeMl() int32 {
+	if x != nil && x.VolumeMl != nil {
+		return *x.VolumeMl
+	}
+	return 0
+}
+
+func (x *UpdateContainerRequest) GetKind() ContainerKind {
+	if x != nil && x.Kind != nil {
+		return *x.Kind
+	}
+	return ContainerKind_CONTAINER_KIND_UNSPECIFIED
+}
+
+func (x *UpdateContainerRequest) GetPhotoKey() string {
+	if x != nil && x.PhotoKey != nil {
+		return *x.PhotoKey
+	}
+	return ""
+}
+
+func (x *UpdateContainerRequest) GetCrop() *NormRect {
+	if x != nil {
+		return x.Crop
+	}
+	return nil
+}
+
+func (x *UpdateContainerRequest) GetFeatures() string {
+	if x != nil && x.Features != nil {
+		return *x.Features
+	}
+	return ""
+}
+
+func (x *UpdateContainerRequest) GetIsDefault() bool {
+	if x != nil && x.IsDefault != nil {
+		return *x.IsDefault
+	}
+	return false
+}
+
+func (x *UpdateContainerRequest) GetExpectedSeq() int64 {
+	if x != nil {
+		return x.ExpectedSeq
+	}
+	return 0
+}
+
+type UpdateContainerResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Container     *WaterContainer        `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
+	Containers    []*WaterContainer      `protobuf:"bytes,2,rep,name=containers,proto3" json:"containers,omitempty"`
+	Seq           int64                  `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateContainerResponse) Reset() {
+	*x = UpdateContainerResponse{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateContainerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateContainerResponse) ProtoMessage() {}
+
+func (x *UpdateContainerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateContainerResponse.ProtoReflect.Descriptor instead.
+func (*UpdateContainerResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *UpdateContainerResponse) GetContainer() *WaterContainer {
+	if x != nil {
+		return x.Container
+	}
+	return nil
+}
+
+func (x *UpdateContainerResponse) GetContainers() []*WaterContainer {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *UpdateContainerResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+type DeleteContainerRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ContainerId   int64                  `protobuf:"varint,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteContainerRequest) Reset() {
+	*x = DeleteContainerRequest{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteContainerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteContainerRequest) ProtoMessage() {}
+
+func (x *DeleteContainerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteContainerRequest.ProtoReflect.Descriptor instead.
+func (*DeleteContainerRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *DeleteContainerRequest) GetContainerId() int64 {
+	if x != nil {
+		return x.ContainerId
+	}
+	return 0
+}
+
+type DeleteContainerResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Containers    []*WaterContainer      `protobuf:"bytes,1,rep,name=containers,proto3" json:"containers,omitempty"`
+	Seq           int64                  `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteContainerResponse) Reset() {
+	*x = DeleteContainerResponse{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteContainerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteContainerResponse) ProtoMessage() {}
+
+func (x *DeleteContainerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteContainerResponse.ProtoReflect.Descriptor instead.
+func (*DeleteContainerResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *DeleteContainerResponse) GetContainers() []*WaterContainer {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *DeleteContainerResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+type ReorderContainersRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ContainerIds  []int64                `protobuf:"varint,1,rep,packed,name=container_ids,json=containerIds,proto3" json:"container_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReorderContainersRequest) Reset() {
+	*x = ReorderContainersRequest{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReorderContainersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReorderContainersRequest) ProtoMessage() {}
+
+func (x *ReorderContainersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReorderContainersRequest.ProtoReflect.Descriptor instead.
+func (*ReorderContainersRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ReorderContainersRequest) GetContainerIds() []int64 {
+	if x != nil {
+		return x.ContainerIds
+	}
+	return nil
+}
+
+type ReorderContainersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Containers    []*WaterContainer      `protobuf:"bytes,1,rep,name=containers,proto3" json:"containers,omitempty"`
+	Seq           int64                  `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReorderContainersResponse) Reset() {
+	*x = ReorderContainersResponse{}
+	mi := &file_hvatit_v1_activity_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReorderContainersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReorderContainersResponse) ProtoMessage() {}
+
+func (x *ReorderContainersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_activity_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReorderContainersResponse.ProtoReflect.Descriptor instead.
+func (*ReorderContainersResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ReorderContainersResponse) GetContainers() []*WaterContainer {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *ReorderContainersResponse) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
 type ActivityKind struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Kind            string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // walk | walk_fast | run | bike | swim | stairs | elliptical | strength
@@ -608,7 +1688,7 @@ type ActivityKind struct {
 
 func (x *ActivityKind) Reset() {
 	*x = ActivityKind{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[9]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -620,7 +1700,7 @@ func (x *ActivityKind) String() string {
 func (*ActivityKind) ProtoMessage() {}
 
 func (x *ActivityKind) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[9]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -633,7 +1713,7 @@ func (x *ActivityKind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityKind.ProtoReflect.Descriptor instead.
 func (*ActivityKind) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{9}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ActivityKind) GetKind() string {
@@ -700,7 +1780,7 @@ type ListActivityKindsRequest struct {
 
 func (x *ListActivityKindsRequest) Reset() {
 	*x = ListActivityKindsRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[10]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -712,7 +1792,7 @@ func (x *ListActivityKindsRequest) String() string {
 func (*ListActivityKindsRequest) ProtoMessage() {}
 
 func (x *ListActivityKindsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[10]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -725,7 +1805,7 @@ func (x *ListActivityKindsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActivityKindsRequest.ProtoReflect.Descriptor instead.
 func (*ListActivityKindsRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{10}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{24}
 }
 
 type ListActivityKindsResponse struct {
@@ -737,7 +1817,7 @@ type ListActivityKindsResponse struct {
 
 func (x *ListActivityKindsResponse) Reset() {
 	*x = ListActivityKindsResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[11]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -749,7 +1829,7 @@ func (x *ListActivityKindsResponse) String() string {
 func (*ListActivityKindsResponse) ProtoMessage() {}
 
 func (x *ListActivityKindsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[11]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -762,7 +1842,7 @@ func (x *ListActivityKindsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActivityKindsResponse.ProtoReflect.Descriptor instead.
 func (*ListActivityKindsResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{11}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListActivityKindsResponse) GetKinds() []*ActivityKind {
@@ -784,7 +1864,7 @@ type ActivityAmount struct {
 
 func (x *ActivityAmount) Reset() {
 	*x = ActivityAmount{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[12]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -796,7 +1876,7 @@ func (x *ActivityAmount) String() string {
 func (*ActivityAmount) ProtoMessage() {}
 
 func (x *ActivityAmount) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[12]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -809,7 +1889,7 @@ func (x *ActivityAmount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityAmount.ProtoReflect.Descriptor instead.
 func (*ActivityAmount) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{12}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ActivityAmount) GetMinutes() int32 {
@@ -845,7 +1925,7 @@ type QuoteActivityRequest struct {
 
 func (x *QuoteActivityRequest) Reset() {
 	*x = QuoteActivityRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[13]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -857,7 +1937,7 @@ func (x *QuoteActivityRequest) String() string {
 func (*QuoteActivityRequest) ProtoMessage() {}
 
 func (x *QuoteActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[13]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -870,7 +1950,7 @@ func (x *QuoteActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuoteActivityRequest.ProtoReflect.Descriptor instead.
 func (*QuoteActivityRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{13}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *QuoteActivityRequest) GetKind() string {
@@ -915,7 +1995,7 @@ type QuoteActivityResponse struct {
 
 func (x *QuoteActivityResponse) Reset() {
 	*x = QuoteActivityResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[14]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -927,7 +2007,7 @@ func (x *QuoteActivityResponse) String() string {
 func (*QuoteActivityResponse) ProtoMessage() {}
 
 func (x *QuoteActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[14]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -940,7 +2020,7 @@ func (x *QuoteActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuoteActivityResponse.ProtoReflect.Descriptor instead.
 func (*QuoteActivityResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{14}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *QuoteActivityResponse) GetMinutes() int32 {
@@ -1003,7 +2083,7 @@ type ActivityEntry struct {
 
 func (x *ActivityEntry) Reset() {
 	*x = ActivityEntry{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[15]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1015,7 +2095,7 @@ func (x *ActivityEntry) String() string {
 func (*ActivityEntry) ProtoMessage() {}
 
 func (x *ActivityEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[15]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1028,7 +2108,7 @@ func (x *ActivityEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityEntry.ProtoReflect.Descriptor instead.
 func (*ActivityEntry) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{15}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ActivityEntry) GetId() int64 {
@@ -1114,7 +2194,7 @@ type LogActivityRequest struct {
 
 func (x *LogActivityRequest) Reset() {
 	*x = LogActivityRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[16]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1126,7 +2206,7 @@ func (x *LogActivityRequest) String() string {
 func (*LogActivityRequest) ProtoMessage() {}
 
 func (x *LogActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[16]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1139,7 +2219,7 @@ func (x *LogActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogActivityRequest.ProtoReflect.Descriptor instead.
 func (*LogActivityRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{16}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *LogActivityRequest) GetKind() string {
@@ -1190,7 +2270,7 @@ type LogActivityResponse struct {
 
 func (x *LogActivityResponse) Reset() {
 	*x = LogActivityResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[17]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1202,7 +2282,7 @@ func (x *LogActivityResponse) String() string {
 func (*LogActivityResponse) ProtoMessage() {}
 
 func (x *LogActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[17]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1215,7 +2295,7 @@ func (x *LogActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogActivityResponse.ProtoReflect.Descriptor instead.
 func (*LogActivityResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{17}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *LogActivityResponse) GetEntry() *ActivityEntry {
@@ -1263,7 +2343,7 @@ type ListActivitiesRequest struct {
 
 func (x *ListActivitiesRequest) Reset() {
 	*x = ListActivitiesRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[18]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1275,7 +2355,7 @@ func (x *ListActivitiesRequest) String() string {
 func (*ListActivitiesRequest) ProtoMessage() {}
 
 func (x *ListActivitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[18]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1288,7 +2368,7 @@ func (x *ListActivitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActivitiesRequest.ProtoReflect.Descriptor instead.
 func (*ListActivitiesRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{18}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListActivitiesRequest) GetFrom() *LocalDate {
@@ -1314,7 +2394,7 @@ type ListActivitiesResponse struct {
 
 func (x *ListActivitiesResponse) Reset() {
 	*x = ListActivitiesResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[19]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1326,7 +2406,7 @@ func (x *ListActivitiesResponse) String() string {
 func (*ListActivitiesResponse) ProtoMessage() {}
 
 func (x *ListActivitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[19]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1339,7 +2419,7 @@ func (x *ListActivitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActivitiesResponse.ProtoReflect.Descriptor instead.
 func (*ListActivitiesResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{19}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListActivitiesResponse) GetEntries() []*ActivityEntry {
@@ -1358,7 +2438,7 @@ type DeleteActivityRequest struct {
 
 func (x *DeleteActivityRequest) Reset() {
 	*x = DeleteActivityRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[20]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1370,7 +2450,7 @@ func (x *DeleteActivityRequest) String() string {
 func (*DeleteActivityRequest) ProtoMessage() {}
 
 func (x *DeleteActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[20]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1383,7 +2463,7 @@ func (x *DeleteActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteActivityRequest.ProtoReflect.Descriptor instead.
 func (*DeleteActivityRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{20}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteActivityRequest) GetActivityId() int64 {
@@ -1402,7 +2482,7 @@ type DeleteActivityResponse struct {
 
 func (x *DeleteActivityResponse) Reset() {
 	*x = DeleteActivityResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[21]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1414,7 +2494,7 @@ func (x *DeleteActivityResponse) String() string {
 func (*DeleteActivityResponse) ProtoMessage() {}
 
 func (x *DeleteActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[21]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1427,7 +2507,7 @@ func (x *DeleteActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteActivityResponse.ProtoReflect.Descriptor instead.
 func (*DeleteActivityResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{21}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DeleteActivityResponse) GetDebtKcal() int32 {
@@ -1453,7 +2533,7 @@ type HealthWorkout struct {
 
 func (x *HealthWorkout) Reset() {
 	*x = HealthWorkout{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[22]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1465,7 +2545,7 @@ func (x *HealthWorkout) String() string {
 func (*HealthWorkout) ProtoMessage() {}
 
 func (x *HealthWorkout) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[22]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1478,7 +2558,7 @@ func (x *HealthWorkout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthWorkout.ProtoReflect.Descriptor instead.
 func (*HealthWorkout) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{22}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *HealthWorkout) GetExternalId() string {
@@ -1546,7 +2626,7 @@ type ImportWorkoutsRequest struct {
 
 func (x *ImportWorkoutsRequest) Reset() {
 	*x = ImportWorkoutsRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[23]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1558,7 +2638,7 @@ func (x *ImportWorkoutsRequest) String() string {
 func (*ImportWorkoutsRequest) ProtoMessage() {}
 
 func (x *ImportWorkoutsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[23]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1571,7 +2651,7 @@ func (x *ImportWorkoutsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportWorkoutsRequest.ProtoReflect.Descriptor instead.
 func (*ImportWorkoutsRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{23}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ImportWorkoutsRequest) GetWorkouts() []*HealthWorkout {
@@ -1593,7 +2673,7 @@ type ImportWorkoutsResponse struct {
 
 func (x *ImportWorkoutsResponse) Reset() {
 	*x = ImportWorkoutsResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[24]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1605,7 +2685,7 @@ func (x *ImportWorkoutsResponse) String() string {
 func (*ImportWorkoutsResponse) ProtoMessage() {}
 
 func (x *ImportWorkoutsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[24]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1618,7 +2698,7 @@ func (x *ImportWorkoutsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportWorkoutsResponse.ProtoReflect.Descriptor instead.
 func (*ImportWorkoutsResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{24}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ImportWorkoutsResponse) GetImported() int32 {
@@ -1663,7 +2743,7 @@ type BankDay struct {
 
 func (x *BankDay) Reset() {
 	*x = BankDay{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[25]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1675,7 +2755,7 @@ func (x *BankDay) String() string {
 func (*BankDay) ProtoMessage() {}
 
 func (x *BankDay) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[25]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1688,7 +2768,7 @@ func (x *BankDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BankDay.ProtoReflect.Descriptor instead.
 func (*BankDay) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{25}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *BankDay) GetDate() *LocalDate {
@@ -1747,7 +2827,7 @@ type BurnEquivalent struct {
 
 func (x *BurnEquivalent) Reset() {
 	*x = BurnEquivalent{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[26]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1759,7 +2839,7 @@ func (x *BurnEquivalent) String() string {
 func (*BurnEquivalent) ProtoMessage() {}
 
 func (x *BurnEquivalent) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[26]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1772,7 +2852,7 @@ func (x *BurnEquivalent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BurnEquivalent.ProtoReflect.Descriptor instead.
 func (*BurnEquivalent) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{26}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *BurnEquivalent) GetKind() string {
@@ -1833,7 +2913,7 @@ type CarryPlan struct {
 
 func (x *CarryPlan) Reset() {
 	*x = CarryPlan{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[27]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1845,7 +2925,7 @@ func (x *CarryPlan) String() string {
 func (*CarryPlan) ProtoMessage() {}
 
 func (x *CarryPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[27]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1858,7 +2938,7 @@ func (x *CarryPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CarryPlan.ProtoReflect.Descriptor instead.
 func (*CarryPlan) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{27}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *CarryPlan) GetSourceDate() *LocalDate {
@@ -1927,7 +3007,7 @@ type Bank struct {
 
 func (x *Bank) Reset() {
 	*x = Bank{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[28]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1939,7 +3019,7 @@ func (x *Bank) String() string {
 func (*Bank) ProtoMessage() {}
 
 func (x *Bank) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[28]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1952,7 +3032,7 @@ func (x *Bank) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Bank.ProtoReflect.Descriptor instead.
 func (*Bank) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{28}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *Bank) GetDays() []*BankDay {
@@ -2027,7 +3107,7 @@ type GetBankRequest struct {
 
 func (x *GetBankRequest) Reset() {
 	*x = GetBankRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[29]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2039,7 +3119,7 @@ func (x *GetBankRequest) String() string {
 func (*GetBankRequest) ProtoMessage() {}
 
 func (x *GetBankRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[29]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2052,7 +3132,7 @@ func (x *GetBankRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBankRequest.ProtoReflect.Descriptor instead.
 func (*GetBankRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{29}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetBankRequest) GetHorizonDays() int32 {
@@ -2071,7 +3151,7 @@ type GetBankResponse struct {
 
 func (x *GetBankResponse) Reset() {
 	*x = GetBankResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[30]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2083,7 +3163,7 @@ func (x *GetBankResponse) String() string {
 func (*GetBankResponse) ProtoMessage() {}
 
 func (x *GetBankResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[30]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2096,7 +3176,7 @@ func (x *GetBankResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBankResponse.ProtoReflect.Descriptor instead.
 func (*GetBankResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{30}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetBankResponse) GetBank() *Bank {
@@ -2114,7 +3194,7 @@ type PreviewCarryRequest struct {
 
 func (x *PreviewCarryRequest) Reset() {
 	*x = PreviewCarryRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[31]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2126,7 +3206,7 @@ func (x *PreviewCarryRequest) String() string {
 func (*PreviewCarryRequest) ProtoMessage() {}
 
 func (x *PreviewCarryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[31]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2139,7 +3219,7 @@ func (x *PreviewCarryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewCarryRequest.ProtoReflect.Descriptor instead.
 func (*PreviewCarryRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{31}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{45}
 }
 
 type PreviewCarryResponse struct {
@@ -2151,7 +3231,7 @@ type PreviewCarryResponse struct {
 
 func (x *PreviewCarryResponse) Reset() {
 	*x = PreviewCarryResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[32]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2163,7 +3243,7 @@ func (x *PreviewCarryResponse) String() string {
 func (*PreviewCarryResponse) ProtoMessage() {}
 
 func (x *PreviewCarryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[32]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2176,7 +3256,7 @@ func (x *PreviewCarryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewCarryResponse.ProtoReflect.Descriptor instead.
 func (*PreviewCarryResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{32}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *PreviewCarryResponse) GetPlan() *CarryPlan {
@@ -2195,7 +3275,7 @@ type ApplyCarryRequest struct {
 
 func (x *ApplyCarryRequest) Reset() {
 	*x = ApplyCarryRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[33]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2207,7 +3287,7 @@ func (x *ApplyCarryRequest) String() string {
 func (*ApplyCarryRequest) ProtoMessage() {}
 
 func (x *ApplyCarryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[33]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2220,7 +3300,7 @@ func (x *ApplyCarryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyCarryRequest.ProtoReflect.Descriptor instead.
 func (*ApplyCarryRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{33}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ApplyCarryRequest) GetSpreadDays() int32 {
@@ -2243,7 +3323,7 @@ type ApplyCarryResponse struct {
 
 func (x *ApplyCarryResponse) Reset() {
 	*x = ApplyCarryResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[34]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2255,7 +3335,7 @@ func (x *ApplyCarryResponse) String() string {
 func (*ApplyCarryResponse) ProtoMessage() {}
 
 func (x *ApplyCarryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[34]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2268,7 +3348,7 @@ func (x *ApplyCarryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyCarryResponse.ProtoReflect.Descriptor instead.
 func (*ApplyCarryResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{34}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ApplyCarryResponse) GetPlan() *CarryPlan {
@@ -2316,7 +3396,7 @@ type SpreadOption struct {
 
 func (x *SpreadOption) Reset() {
 	*x = SpreadOption{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[35]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2328,7 +3408,7 @@ func (x *SpreadOption) String() string {
 func (*SpreadOption) ProtoMessage() {}
 
 func (x *SpreadOption) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[35]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2341,7 +3421,7 @@ func (x *SpreadOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpreadOption.ProtoReflect.Descriptor instead.
 func (*SpreadOption) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{35}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SpreadOption) GetDays() int32 {
@@ -2366,7 +3446,7 @@ type PreviewSpreadRequest struct {
 
 func (x *PreviewSpreadRequest) Reset() {
 	*x = PreviewSpreadRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[36]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2378,7 +3458,7 @@ func (x *PreviewSpreadRequest) String() string {
 func (*PreviewSpreadRequest) ProtoMessage() {}
 
 func (x *PreviewSpreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[36]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2391,7 +3471,7 @@ func (x *PreviewSpreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewSpreadRequest.ProtoReflect.Descriptor instead.
 func (*PreviewSpreadRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{36}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{50}
 }
 
 type PreviewSpreadResponse struct {
@@ -2405,7 +3485,7 @@ type PreviewSpreadResponse struct {
 
 func (x *PreviewSpreadResponse) Reset() {
 	*x = PreviewSpreadResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[37]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2417,7 +3497,7 @@ func (x *PreviewSpreadResponse) String() string {
 func (*PreviewSpreadResponse) ProtoMessage() {}
 
 func (x *PreviewSpreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[37]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2430,7 +3510,7 @@ func (x *PreviewSpreadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewSpreadResponse.ProtoReflect.Descriptor instead.
 func (*PreviewSpreadResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{37}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *PreviewSpreadResponse) GetTotalKcal() int32 {
@@ -2463,7 +3543,7 @@ type SpreadBankRequest struct {
 
 func (x *SpreadBankRequest) Reset() {
 	*x = SpreadBankRequest{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[38]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2475,7 +3555,7 @@ func (x *SpreadBankRequest) String() string {
 func (*SpreadBankRequest) ProtoMessage() {}
 
 func (x *SpreadBankRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[38]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2488,7 +3568,7 @@ func (x *SpreadBankRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpreadBankRequest.ProtoReflect.Descriptor instead.
 func (*SpreadBankRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{38}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *SpreadBankRequest) GetDays() int32 {
@@ -2509,7 +3589,7 @@ type SpreadBankResponse struct {
 
 func (x *SpreadBankResponse) Reset() {
 	*x = SpreadBankResponse{}
-	mi := &file_hvatit_v1_activity_proto_msgTypes[39]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2521,7 +3601,7 @@ func (x *SpreadBankResponse) String() string {
 func (*SpreadBankResponse) ProtoMessage() {}
 
 func (x *SpreadBankResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_activity_proto_msgTypes[39]
+	mi := &file_hvatit_v1_activity_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2534,7 +3614,7 @@ func (x *SpreadBankResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpreadBankResponse.ProtoReflect.Descriptor instead.
 func (*SpreadBankResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{39}
+	return file_hvatit_v1_activity_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *SpreadBankResponse) GetTotalKcal() int32 {
@@ -2571,13 +3651,15 @@ const file_hvatit_v1_activity_proto_rawDesc = "" +
 	"\x0fGetWaterRequest\x12(\n" +
 	"\x04date\x18\x01 \x01(\v2\x14.hvatit.v1.LocalDateR\x04date\"=\n" +
 	"\x10GetWaterResponse\x12)\n" +
-	"\x05water\x18\x01 \x01(\v2\x13.hvatit.v1.WaterDayR\x05water\"\xa8\x01\n" +
+	"\x05water\x18\x01 \x01(\v2\x13.hvatit.v1.WaterDayR\x05water\"\xe7\x01\n" +
 	"\x0fAddWaterRequest\x12\x0e\n" +
 	"\x02ml\x18\x01 \x01(\x05R\x02ml\x125\n" +
 	"\bdrunk_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\adrunkAt\x12-\n" +
 	"\x06source\x18\x03 \x01(\x0e2\x15.hvatit.v1.DataSourceR\x06source\x12\x1f\n" +
 	"\vexternal_id\x18\x04 \x01(\tR\n" +
-	"externalId\"\x88\x01\n" +
+	"externalId\x12!\n" +
+	"\fcontainer_id\x18\x05 \x01(\x03R\vcontainerId\x12\x1a\n" +
+	"\bfraction\x18\x06 \x01(\x01R\bfraction\"\x88\x01\n" +
 	"\x10AddWaterResponse\x12+\n" +
 	"\x05entry\x18\x01 \x01(\v2\x15.hvatit.v1.WaterEntryR\x05entry\x12)\n" +
 	"\x05water\x18\x02 \x01(\v2\x13.hvatit.v1.WaterDayR\x05water\x12\x1c\n" +
@@ -2590,7 +3672,108 @@ const file_hvatit_v1_activity_proto_rawDesc = "" +
 	"\x12DeleteWaterRequest\x12\x19\n" +
 	"\bwater_id\x18\x01 \x01(\x03R\awaterId\"@\n" +
 	"\x13DeleteWaterResponse\x12)\n" +
-	"\x05water\x18\x01 \x01(\v2\x13.hvatit.v1.WaterDayR\x05water\"\xe9\x01\n" +
+	"\x05water\x18\x01 \x01(\v2\x13.hvatit.v1.WaterDayR\x05water\"\xce\x03\n" +
+	"\x0eWaterContainer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\tvolume_ml\x18\x03 \x01(\x05R\bvolumeMl\x12,\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x18.hvatit.v1.ContainerKindR\x04kind\x12&\n" +
+	"\x05photo\x18\x05 \x01(\v2\x10.hvatit.v1.PhotoR\x05photo\x12'\n" +
+	"\x04crop\x18\x06 \x01(\v2\x13.hvatit.v1.NormRectR\x04crop\x12\x1a\n" +
+	"\bfeatures\x18\a \x01(\tR\bfeatures\x12\x1d\n" +
+	"\n" +
+	"is_default\x18\b \x01(\bR\tisDefault\x12\x12\n" +
+	"\x04sort\x18\t \x01(\x05R\x04sort\x12\x1d\n" +
+	"\n" +
+	"change_seq\x18\n" +
+	" \x01(\x03R\tchangeSeq\x129\n" +
+	"\n" +
+	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x18\n" +
+	"\adeleted\x18\r \x01(\bR\adeleted\"]\n" +
+	"\x15ListContainersRequest\x12\x1b\n" +
+	"\tafter_seq\x18\x01 \x01(\x03R\bafterSeq\x12'\n" +
+	"\x0finclude_deleted\x18\x02 \x01(\bR\x0eincludeDeleted\"\x83\x01\n" +
+	"\x16ListContainersResponse\x129\n" +
+	"\n" +
+	"containers\x18\x01 \x03(\v2\x19.hvatit.v1.WaterContainerR\n" +
+	"containers\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x1c\n" +
+	"\tunchanged\x18\x03 \x01(\bR\tunchanged\";\n" +
+	"\x1cAnalyzeContainerPhotoRequest\x12\x1b\n" +
+	"\tphoto_key\x18\x01 \x01(\tR\bphotoKey\"\x88\x03\n" +
+	"\x13ContainerSuggestion\x12!\n" +
+	"\fis_container\x18\x01 \x01(\bR\visContainer\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\tvolume_ml\x18\x03 \x01(\x05R\bvolumeMl\x12,\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x18.hvatit.v1.ContainerKindR\x04kind\x12\x1a\n" +
+	"\bfeatures\x18\x05 \x01(\tR\bfeatures\x12'\n" +
+	"\x04crop\x18\x06 \x01(\v2\x13.hvatit.v1.NormRectR\x04crop\x12B\n" +
+	"\x11volume_confidence\x18\a \x01(\x0e2\x15.hvatit.v1.ConfidenceR\x10volumeConfidence\x12!\n" +
+	"\fvolume_basis\x18\b \x01(\tR\vvolumeBasis\x12\x12\n" +
+	"\x04note\x18\t \x01(\tR\x04note\x12/\n" +
+	"\x14same_as_container_id\x18\n" +
+	" \x01(\x03R\x11sameAsContainerId\"_\n" +
+	"\x1dAnalyzeContainerPhotoResponse\x12>\n" +
+	"\n" +
+	"suggestion\x18\x01 \x01(\v2\x1e.hvatit.v1.ContainerSuggestionR\n" +
+	"suggestion\"\xac\x02\n" +
+	"\x16CreateContainerRequest\x12.\n" +
+	"\x13client_container_id\x18\x01 \x01(\tR\x11clientContainerId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\tvolume_ml\x18\x03 \x01(\x05R\bvolumeMl\x12,\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x18.hvatit.v1.ContainerKindR\x04kind\x12\x1b\n" +
+	"\tphoto_key\x18\x05 \x01(\tR\bphotoKey\x12'\n" +
+	"\x04crop\x18\x06 \x01(\v2\x13.hvatit.v1.NormRectR\x04crop\x12\x1a\n" +
+	"\bfeatures\x18\a \x01(\tR\bfeatures\x12!\n" +
+	"\fmake_default\x18\b \x01(\bR\vmakeDefault\"\xbd\x01\n" +
+	"\x17CreateContainerResponse\x127\n" +
+	"\tcontainer\x18\x01 \x01(\v2\x19.hvatit.v1.WaterContainerR\tcontainer\x12\x1c\n" +
+	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x129\n" +
+	"\n" +
+	"containers\x18\x03 \x03(\v2\x19.hvatit.v1.WaterContainerR\n" +
+	"containers\x12\x10\n" +
+	"\x03seq\x18\x04 \x01(\x03R\x03seq\"\xa6\x03\n" +
+	"\x16UpdateContainerRequest\x12!\n" +
+	"\fcontainer_id\x18\x01 \x01(\x03R\vcontainerId\x12\x17\n" +
+	"\x04name\x18\x02 \x01(\tH\x00R\x04name\x88\x01\x01\x12 \n" +
+	"\tvolume_ml\x18\x03 \x01(\x05H\x01R\bvolumeMl\x88\x01\x01\x121\n" +
+	"\x04kind\x18\x04 \x01(\x0e2\x18.hvatit.v1.ContainerKindH\x02R\x04kind\x88\x01\x01\x12 \n" +
+	"\tphoto_key\x18\x05 \x01(\tH\x03R\bphotoKey\x88\x01\x01\x12'\n" +
+	"\x04crop\x18\x06 \x01(\v2\x13.hvatit.v1.NormRectR\x04crop\x12\x1f\n" +
+	"\bfeatures\x18\a \x01(\tH\x04R\bfeatures\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"is_default\x18\b \x01(\bH\x05R\tisDefault\x88\x01\x01\x12!\n" +
+	"\fexpected_seq\x18\t \x01(\x03R\vexpectedSeqB\a\n" +
+	"\x05_nameB\f\n" +
+	"\n" +
+	"_volume_mlB\a\n" +
+	"\x05_kindB\f\n" +
+	"\n" +
+	"_photo_keyB\v\n" +
+	"\t_featuresB\r\n" +
+	"\v_is_default\"\x9f\x01\n" +
+	"\x17UpdateContainerResponse\x127\n" +
+	"\tcontainer\x18\x01 \x01(\v2\x19.hvatit.v1.WaterContainerR\tcontainer\x129\n" +
+	"\n" +
+	"containers\x18\x02 \x03(\v2\x19.hvatit.v1.WaterContainerR\n" +
+	"containers\x12\x10\n" +
+	"\x03seq\x18\x03 \x01(\x03R\x03seq\";\n" +
+	"\x16DeleteContainerRequest\x12!\n" +
+	"\fcontainer_id\x18\x01 \x01(\x03R\vcontainerId\"f\n" +
+	"\x17DeleteContainerResponse\x129\n" +
+	"\n" +
+	"containers\x18\x01 \x03(\v2\x19.hvatit.v1.WaterContainerR\n" +
+	"containers\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x03R\x03seq\"?\n" +
+	"\x18ReorderContainersRequest\x12#\n" +
+	"\rcontainer_ids\x18\x01 \x03(\x03R\fcontainerIds\"h\n" +
+	"\x19ReorderContainersResponse\x129\n" +
+	"\n" +
+	"containers\x18\x01 \x03(\v2\x19.hvatit.v1.WaterContainerR\n" +
+	"containers\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x03R\x03seq\"\xe9\x01\n" +
 	"\fActivityKind\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -2750,7 +3933,17 @@ const file_hvatit_v1_activity_proto_rawDesc = "" +
 	"total_kcal\x18\x01 \x01(\x05R\ttotalKcal\x12 \n" +
 	"\fper_day_kcal\x18\x02 \x01(\x05R\n" +
 	"perDayKcal\x12#\n" +
-	"\x04bank\x18\x03 \x01(\v2\x0f.hvatit.v1.BankR\x04bank*{\n" +
+	"\x04bank\x18\x03 \x01(\v2\x0f.hvatit.v1.BankR\x04bank*\xf8\x01\n" +
+	"\rContainerKind\x12\x1e\n" +
+	"\x1aCONTAINER_KIND_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15CONTAINER_KIND_BOTTLE\x10\x01\x12\x18\n" +
+	"\x14CONTAINER_KIND_GLASS\x10\x02\x12\x16\n" +
+	"\x12CONTAINER_KIND_MUG\x10\x03\x12\x16\n" +
+	"\x12CONTAINER_KIND_CUP\x10\x04\x12\x16\n" +
+	"\x12CONTAINER_KIND_CAN\x10\x05\x12\x18\n" +
+	"\x14CONTAINER_KIND_FLASK\x10\x06\x12\x16\n" +
+	"\x12CONTAINER_KIND_JUG\x10\a\x12\x18\n" +
+	"\x14CONTAINER_KIND_OTHER\x10\b*{\n" +
 	"\fActivityUnit\x12\x1d\n" +
 	"\x19ACTIVITY_UNIT_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ACTIVITY_UNIT_TIME\x10\x01\x12\x1a\n" +
@@ -2762,12 +3955,18 @@ const file_hvatit_v1_activity_proto_rawDesc = "" +
 	"\x1aCARRY_SKIP_ALREADY_CARRIED\x10\x02\x12\x19\n" +
 	"\x15CARRY_SKIP_NO_ENTRIES\x10\x03\x12\x1d\n" +
 	"\x19CARRY_SKIP_INCOMPLETE_DAY\x10\x04\x12\x1f\n" +
-	"\x1bCARRY_SKIP_WITHIN_TOLERANCE\x10\x052\xba\x02\n" +
+	"\x1bCARRY_SKIP_WITHIN_TOLERANCE\x10\x052\xeb\x06\n" +
 	"\fWaterService\x12C\n" +
 	"\bGetWater\x12\x1a.hvatit.v1.GetWaterRequest\x1a\x1b.hvatit.v1.GetWaterResponse\x12C\n" +
 	"\bAddWater\x12\x1a.hvatit.v1.AddWaterRequest\x1a\x1b.hvatit.v1.AddWaterResponse\x12R\n" +
 	"\rUndoLastWater\x12\x1f.hvatit.v1.UndoLastWaterRequest\x1a .hvatit.v1.UndoLastWaterResponse\x12L\n" +
-	"\vDeleteWater\x12\x1d.hvatit.v1.DeleteWaterRequest\x1a\x1e.hvatit.v1.DeleteWaterResponse2\x98\x04\n" +
+	"\vDeleteWater\x12\x1d.hvatit.v1.DeleteWaterRequest\x1a\x1e.hvatit.v1.DeleteWaterResponse\x12U\n" +
+	"\x0eListContainers\x12 .hvatit.v1.ListContainersRequest\x1a!.hvatit.v1.ListContainersResponse\x12j\n" +
+	"\x15AnalyzeContainerPhoto\x12'.hvatit.v1.AnalyzeContainerPhotoRequest\x1a(.hvatit.v1.AnalyzeContainerPhotoResponse\x12X\n" +
+	"\x0fCreateContainer\x12!.hvatit.v1.CreateContainerRequest\x1a\".hvatit.v1.CreateContainerResponse\x12X\n" +
+	"\x0fUpdateContainer\x12!.hvatit.v1.UpdateContainerRequest\x1a\".hvatit.v1.UpdateContainerResponse\x12X\n" +
+	"\x0fDeleteContainer\x12!.hvatit.v1.DeleteContainerRequest\x1a\".hvatit.v1.DeleteContainerResponse\x12^\n" +
+	"\x11ReorderContainers\x12#.hvatit.v1.ReorderContainersRequest\x1a$.hvatit.v1.ReorderContainersResponse2\x98\x04\n" +
 	"\x0fActivityService\x12^\n" +
 	"\x11ListActivityKinds\x12#.hvatit.v1.ListActivityKindsRequest\x1a$.hvatit.v1.ListActivityKindsResponse\x12R\n" +
 	"\rQuoteActivity\x12\x1f.hvatit.v1.QuoteActivityRequest\x1a .hvatit.v1.QuoteActivityResponse\x12L\n" +
@@ -2798,132 +3997,182 @@ func file_hvatit_v1_activity_proto_rawDescGZIP() []byte {
 	return file_hvatit_v1_activity_proto_rawDescData
 }
 
-var file_hvatit_v1_activity_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_hvatit_v1_activity_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_hvatit_v1_activity_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_hvatit_v1_activity_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_hvatit_v1_activity_proto_goTypes = []any{
-	(ActivityUnit)(0),                 // 0: hvatit.v1.ActivityUnit
-	(CarrySkip)(0),                    // 1: hvatit.v1.CarrySkip
-	(*WaterDay)(nil),                  // 2: hvatit.v1.WaterDay
-	(*GetWaterRequest)(nil),           // 3: hvatit.v1.GetWaterRequest
-	(*GetWaterResponse)(nil),          // 4: hvatit.v1.GetWaterResponse
-	(*AddWaterRequest)(nil),           // 5: hvatit.v1.AddWaterRequest
-	(*AddWaterResponse)(nil),          // 6: hvatit.v1.AddWaterResponse
-	(*UndoLastWaterRequest)(nil),      // 7: hvatit.v1.UndoLastWaterRequest
-	(*UndoLastWaterResponse)(nil),     // 8: hvatit.v1.UndoLastWaterResponse
-	(*DeleteWaterRequest)(nil),        // 9: hvatit.v1.DeleteWaterRequest
-	(*DeleteWaterResponse)(nil),       // 10: hvatit.v1.DeleteWaterResponse
-	(*ActivityKind)(nil),              // 11: hvatit.v1.ActivityKind
-	(*ListActivityKindsRequest)(nil),  // 12: hvatit.v1.ListActivityKindsRequest
-	(*ListActivityKindsResponse)(nil), // 13: hvatit.v1.ListActivityKindsResponse
-	(*ActivityAmount)(nil),            // 14: hvatit.v1.ActivityAmount
-	(*QuoteActivityRequest)(nil),      // 15: hvatit.v1.QuoteActivityRequest
-	(*QuoteActivityResponse)(nil),     // 16: hvatit.v1.QuoteActivityResponse
-	(*ActivityEntry)(nil),             // 17: hvatit.v1.ActivityEntry
-	(*LogActivityRequest)(nil),        // 18: hvatit.v1.LogActivityRequest
-	(*LogActivityResponse)(nil),       // 19: hvatit.v1.LogActivityResponse
-	(*ListActivitiesRequest)(nil),     // 20: hvatit.v1.ListActivitiesRequest
-	(*ListActivitiesResponse)(nil),    // 21: hvatit.v1.ListActivitiesResponse
-	(*DeleteActivityRequest)(nil),     // 22: hvatit.v1.DeleteActivityRequest
-	(*DeleteActivityResponse)(nil),    // 23: hvatit.v1.DeleteActivityResponse
-	(*HealthWorkout)(nil),             // 24: hvatit.v1.HealthWorkout
-	(*ImportWorkoutsRequest)(nil),     // 25: hvatit.v1.ImportWorkoutsRequest
-	(*ImportWorkoutsResponse)(nil),    // 26: hvatit.v1.ImportWorkoutsResponse
-	(*BankDay)(nil),                   // 27: hvatit.v1.BankDay
-	(*BurnEquivalent)(nil),            // 28: hvatit.v1.BurnEquivalent
-	(*CarryPlan)(nil),                 // 29: hvatit.v1.CarryPlan
-	(*Bank)(nil),                      // 30: hvatit.v1.Bank
-	(*GetBankRequest)(nil),            // 31: hvatit.v1.GetBankRequest
-	(*GetBankResponse)(nil),           // 32: hvatit.v1.GetBankResponse
-	(*PreviewCarryRequest)(nil),       // 33: hvatit.v1.PreviewCarryRequest
-	(*PreviewCarryResponse)(nil),      // 34: hvatit.v1.PreviewCarryResponse
-	(*ApplyCarryRequest)(nil),         // 35: hvatit.v1.ApplyCarryRequest
-	(*ApplyCarryResponse)(nil),        // 36: hvatit.v1.ApplyCarryResponse
-	(*SpreadOption)(nil),              // 37: hvatit.v1.SpreadOption
-	(*PreviewSpreadRequest)(nil),      // 38: hvatit.v1.PreviewSpreadRequest
-	(*PreviewSpreadResponse)(nil),     // 39: hvatit.v1.PreviewSpreadResponse
-	(*SpreadBankRequest)(nil),         // 40: hvatit.v1.SpreadBankRequest
-	(*SpreadBankResponse)(nil),        // 41: hvatit.v1.SpreadBankResponse
-	(*LocalDate)(nil),                 // 42: hvatit.v1.LocalDate
-	(*WaterEntry)(nil),                // 43: hvatit.v1.WaterEntry
-	(*timestamppb.Timestamp)(nil),     // 44: google.protobuf.Timestamp
-	(DataSource)(0),                   // 45: hvatit.v1.DataSource
+	(ContainerKind)(0),                    // 0: hvatit.v1.ContainerKind
+	(ActivityUnit)(0),                     // 1: hvatit.v1.ActivityUnit
+	(CarrySkip)(0),                        // 2: hvatit.v1.CarrySkip
+	(*WaterDay)(nil),                      // 3: hvatit.v1.WaterDay
+	(*GetWaterRequest)(nil),               // 4: hvatit.v1.GetWaterRequest
+	(*GetWaterResponse)(nil),              // 5: hvatit.v1.GetWaterResponse
+	(*AddWaterRequest)(nil),               // 6: hvatit.v1.AddWaterRequest
+	(*AddWaterResponse)(nil),              // 7: hvatit.v1.AddWaterResponse
+	(*UndoLastWaterRequest)(nil),          // 8: hvatit.v1.UndoLastWaterRequest
+	(*UndoLastWaterResponse)(nil),         // 9: hvatit.v1.UndoLastWaterResponse
+	(*DeleteWaterRequest)(nil),            // 10: hvatit.v1.DeleteWaterRequest
+	(*DeleteWaterResponse)(nil),           // 11: hvatit.v1.DeleteWaterResponse
+	(*WaterContainer)(nil),                // 12: hvatit.v1.WaterContainer
+	(*ListContainersRequest)(nil),         // 13: hvatit.v1.ListContainersRequest
+	(*ListContainersResponse)(nil),        // 14: hvatit.v1.ListContainersResponse
+	(*AnalyzeContainerPhotoRequest)(nil),  // 15: hvatit.v1.AnalyzeContainerPhotoRequest
+	(*ContainerSuggestion)(nil),           // 16: hvatit.v1.ContainerSuggestion
+	(*AnalyzeContainerPhotoResponse)(nil), // 17: hvatit.v1.AnalyzeContainerPhotoResponse
+	(*CreateContainerRequest)(nil),        // 18: hvatit.v1.CreateContainerRequest
+	(*CreateContainerResponse)(nil),       // 19: hvatit.v1.CreateContainerResponse
+	(*UpdateContainerRequest)(nil),        // 20: hvatit.v1.UpdateContainerRequest
+	(*UpdateContainerResponse)(nil),       // 21: hvatit.v1.UpdateContainerResponse
+	(*DeleteContainerRequest)(nil),        // 22: hvatit.v1.DeleteContainerRequest
+	(*DeleteContainerResponse)(nil),       // 23: hvatit.v1.DeleteContainerResponse
+	(*ReorderContainersRequest)(nil),      // 24: hvatit.v1.ReorderContainersRequest
+	(*ReorderContainersResponse)(nil),     // 25: hvatit.v1.ReorderContainersResponse
+	(*ActivityKind)(nil),                  // 26: hvatit.v1.ActivityKind
+	(*ListActivityKindsRequest)(nil),      // 27: hvatit.v1.ListActivityKindsRequest
+	(*ListActivityKindsResponse)(nil),     // 28: hvatit.v1.ListActivityKindsResponse
+	(*ActivityAmount)(nil),                // 29: hvatit.v1.ActivityAmount
+	(*QuoteActivityRequest)(nil),          // 30: hvatit.v1.QuoteActivityRequest
+	(*QuoteActivityResponse)(nil),         // 31: hvatit.v1.QuoteActivityResponse
+	(*ActivityEntry)(nil),                 // 32: hvatit.v1.ActivityEntry
+	(*LogActivityRequest)(nil),            // 33: hvatit.v1.LogActivityRequest
+	(*LogActivityResponse)(nil),           // 34: hvatit.v1.LogActivityResponse
+	(*ListActivitiesRequest)(nil),         // 35: hvatit.v1.ListActivitiesRequest
+	(*ListActivitiesResponse)(nil),        // 36: hvatit.v1.ListActivitiesResponse
+	(*DeleteActivityRequest)(nil),         // 37: hvatit.v1.DeleteActivityRequest
+	(*DeleteActivityResponse)(nil),        // 38: hvatit.v1.DeleteActivityResponse
+	(*HealthWorkout)(nil),                 // 39: hvatit.v1.HealthWorkout
+	(*ImportWorkoutsRequest)(nil),         // 40: hvatit.v1.ImportWorkoutsRequest
+	(*ImportWorkoutsResponse)(nil),        // 41: hvatit.v1.ImportWorkoutsResponse
+	(*BankDay)(nil),                       // 42: hvatit.v1.BankDay
+	(*BurnEquivalent)(nil),                // 43: hvatit.v1.BurnEquivalent
+	(*CarryPlan)(nil),                     // 44: hvatit.v1.CarryPlan
+	(*Bank)(nil),                          // 45: hvatit.v1.Bank
+	(*GetBankRequest)(nil),                // 46: hvatit.v1.GetBankRequest
+	(*GetBankResponse)(nil),               // 47: hvatit.v1.GetBankResponse
+	(*PreviewCarryRequest)(nil),           // 48: hvatit.v1.PreviewCarryRequest
+	(*PreviewCarryResponse)(nil),          // 49: hvatit.v1.PreviewCarryResponse
+	(*ApplyCarryRequest)(nil),             // 50: hvatit.v1.ApplyCarryRequest
+	(*ApplyCarryResponse)(nil),            // 51: hvatit.v1.ApplyCarryResponse
+	(*SpreadOption)(nil),                  // 52: hvatit.v1.SpreadOption
+	(*PreviewSpreadRequest)(nil),          // 53: hvatit.v1.PreviewSpreadRequest
+	(*PreviewSpreadResponse)(nil),         // 54: hvatit.v1.PreviewSpreadResponse
+	(*SpreadBankRequest)(nil),             // 55: hvatit.v1.SpreadBankRequest
+	(*SpreadBankResponse)(nil),            // 56: hvatit.v1.SpreadBankResponse
+	(*LocalDate)(nil),                     // 57: hvatit.v1.LocalDate
+	(*WaterEntry)(nil),                    // 58: hvatit.v1.WaterEntry
+	(*timestamppb.Timestamp)(nil),         // 59: google.protobuf.Timestamp
+	(DataSource)(0),                       // 60: hvatit.v1.DataSource
+	(*Photo)(nil),                         // 61: hvatit.v1.Photo
+	(*NormRect)(nil),                      // 62: hvatit.v1.NormRect
+	(Confidence)(0),                       // 63: hvatit.v1.Confidence
 }
 var file_hvatit_v1_activity_proto_depIdxs = []int32{
-	42, // 0: hvatit.v1.WaterDay.date:type_name -> hvatit.v1.LocalDate
-	43, // 1: hvatit.v1.WaterDay.entries:type_name -> hvatit.v1.WaterEntry
-	42, // 2: hvatit.v1.GetWaterRequest.date:type_name -> hvatit.v1.LocalDate
-	2,  // 3: hvatit.v1.GetWaterResponse.water:type_name -> hvatit.v1.WaterDay
-	44, // 4: hvatit.v1.AddWaterRequest.drunk_at:type_name -> google.protobuf.Timestamp
-	45, // 5: hvatit.v1.AddWaterRequest.source:type_name -> hvatit.v1.DataSource
-	43, // 6: hvatit.v1.AddWaterResponse.entry:type_name -> hvatit.v1.WaterEntry
-	2,  // 7: hvatit.v1.AddWaterResponse.water:type_name -> hvatit.v1.WaterDay
-	2,  // 8: hvatit.v1.UndoLastWaterResponse.water:type_name -> hvatit.v1.WaterDay
-	2,  // 9: hvatit.v1.DeleteWaterResponse.water:type_name -> hvatit.v1.WaterDay
-	0,  // 10: hvatit.v1.ActivityKind.unit:type_name -> hvatit.v1.ActivityUnit
-	11, // 11: hvatit.v1.ListActivityKindsResponse.kinds:type_name -> hvatit.v1.ActivityKind
-	14, // 12: hvatit.v1.QuoteActivityRequest.amount:type_name -> hvatit.v1.ActivityAmount
-	14, // 13: hvatit.v1.QuoteActivityResponse.to_clear_debt:type_name -> hvatit.v1.ActivityAmount
-	44, // 14: hvatit.v1.ActivityEntry.done_at:type_name -> google.protobuf.Timestamp
-	45, // 15: hvatit.v1.ActivityEntry.source:type_name -> hvatit.v1.DataSource
-	14, // 16: hvatit.v1.LogActivityRequest.amount:type_name -> hvatit.v1.ActivityAmount
-	44, // 17: hvatit.v1.LogActivityRequest.done_at:type_name -> google.protobuf.Timestamp
-	17, // 18: hvatit.v1.LogActivityResponse.entry:type_name -> hvatit.v1.ActivityEntry
-	42, // 19: hvatit.v1.ListActivitiesRequest.from:type_name -> hvatit.v1.LocalDate
-	42, // 20: hvatit.v1.ListActivitiesRequest.to:type_name -> hvatit.v1.LocalDate
-	17, // 21: hvatit.v1.ListActivitiesResponse.entries:type_name -> hvatit.v1.ActivityEntry
-	44, // 22: hvatit.v1.HealthWorkout.start:type_name -> google.protobuf.Timestamp
-	44, // 23: hvatit.v1.HealthWorkout.end:type_name -> google.protobuf.Timestamp
-	45, // 24: hvatit.v1.HealthWorkout.source:type_name -> hvatit.v1.DataSource
-	24, // 25: hvatit.v1.ImportWorkoutsRequest.workouts:type_name -> hvatit.v1.HealthWorkout
-	42, // 26: hvatit.v1.BankDay.date:type_name -> hvatit.v1.LocalDate
-	42, // 27: hvatit.v1.CarryPlan.source_date:type_name -> hvatit.v1.LocalDate
-	1,  // 28: hvatit.v1.CarryPlan.skip:type_name -> hvatit.v1.CarrySkip
-	27, // 29: hvatit.v1.Bank.days:type_name -> hvatit.v1.BankDay
-	29, // 30: hvatit.v1.Bank.pending_carry:type_name -> hvatit.v1.CarryPlan
-	17, // 31: hvatit.v1.Bank.credited_now:type_name -> hvatit.v1.ActivityEntry
-	28, // 32: hvatit.v1.Bank.burn_equivalents:type_name -> hvatit.v1.BurnEquivalent
-	30, // 33: hvatit.v1.GetBankResponse.bank:type_name -> hvatit.v1.Bank
-	29, // 34: hvatit.v1.PreviewCarryResponse.plan:type_name -> hvatit.v1.CarryPlan
-	29, // 35: hvatit.v1.ApplyCarryResponse.plan:type_name -> hvatit.v1.CarryPlan
-	17, // 36: hvatit.v1.ApplyCarryResponse.credited:type_name -> hvatit.v1.ActivityEntry
-	30, // 37: hvatit.v1.ApplyCarryResponse.bank:type_name -> hvatit.v1.Bank
-	37, // 38: hvatit.v1.PreviewSpreadResponse.options:type_name -> hvatit.v1.SpreadOption
-	30, // 39: hvatit.v1.SpreadBankResponse.bank:type_name -> hvatit.v1.Bank
-	3,  // 40: hvatit.v1.WaterService.GetWater:input_type -> hvatit.v1.GetWaterRequest
-	5,  // 41: hvatit.v1.WaterService.AddWater:input_type -> hvatit.v1.AddWaterRequest
-	7,  // 42: hvatit.v1.WaterService.UndoLastWater:input_type -> hvatit.v1.UndoLastWaterRequest
-	9,  // 43: hvatit.v1.WaterService.DeleteWater:input_type -> hvatit.v1.DeleteWaterRequest
-	12, // 44: hvatit.v1.ActivityService.ListActivityKinds:input_type -> hvatit.v1.ListActivityKindsRequest
-	15, // 45: hvatit.v1.ActivityService.QuoteActivity:input_type -> hvatit.v1.QuoteActivityRequest
-	18, // 46: hvatit.v1.ActivityService.LogActivity:input_type -> hvatit.v1.LogActivityRequest
-	20, // 47: hvatit.v1.ActivityService.ListActivities:input_type -> hvatit.v1.ListActivitiesRequest
-	22, // 48: hvatit.v1.ActivityService.DeleteActivity:input_type -> hvatit.v1.DeleteActivityRequest
-	25, // 49: hvatit.v1.ActivityService.ImportWorkouts:input_type -> hvatit.v1.ImportWorkoutsRequest
-	31, // 50: hvatit.v1.BankService.GetBank:input_type -> hvatit.v1.GetBankRequest
-	33, // 51: hvatit.v1.BankService.PreviewCarry:input_type -> hvatit.v1.PreviewCarryRequest
-	35, // 52: hvatit.v1.BankService.ApplyCarry:input_type -> hvatit.v1.ApplyCarryRequest
-	38, // 53: hvatit.v1.BankService.PreviewSpread:input_type -> hvatit.v1.PreviewSpreadRequest
-	40, // 54: hvatit.v1.BankService.SpreadBank:input_type -> hvatit.v1.SpreadBankRequest
-	4,  // 55: hvatit.v1.WaterService.GetWater:output_type -> hvatit.v1.GetWaterResponse
-	6,  // 56: hvatit.v1.WaterService.AddWater:output_type -> hvatit.v1.AddWaterResponse
-	8,  // 57: hvatit.v1.WaterService.UndoLastWater:output_type -> hvatit.v1.UndoLastWaterResponse
-	10, // 58: hvatit.v1.WaterService.DeleteWater:output_type -> hvatit.v1.DeleteWaterResponse
-	13, // 59: hvatit.v1.ActivityService.ListActivityKinds:output_type -> hvatit.v1.ListActivityKindsResponse
-	16, // 60: hvatit.v1.ActivityService.QuoteActivity:output_type -> hvatit.v1.QuoteActivityResponse
-	19, // 61: hvatit.v1.ActivityService.LogActivity:output_type -> hvatit.v1.LogActivityResponse
-	21, // 62: hvatit.v1.ActivityService.ListActivities:output_type -> hvatit.v1.ListActivitiesResponse
-	23, // 63: hvatit.v1.ActivityService.DeleteActivity:output_type -> hvatit.v1.DeleteActivityResponse
-	26, // 64: hvatit.v1.ActivityService.ImportWorkouts:output_type -> hvatit.v1.ImportWorkoutsResponse
-	32, // 65: hvatit.v1.BankService.GetBank:output_type -> hvatit.v1.GetBankResponse
-	34, // 66: hvatit.v1.BankService.PreviewCarry:output_type -> hvatit.v1.PreviewCarryResponse
-	36, // 67: hvatit.v1.BankService.ApplyCarry:output_type -> hvatit.v1.ApplyCarryResponse
-	39, // 68: hvatit.v1.BankService.PreviewSpread:output_type -> hvatit.v1.PreviewSpreadResponse
-	41, // 69: hvatit.v1.BankService.SpreadBank:output_type -> hvatit.v1.SpreadBankResponse
-	55, // [55:70] is the sub-list for method output_type
-	40, // [40:55] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	57, // 0: hvatit.v1.WaterDay.date:type_name -> hvatit.v1.LocalDate
+	58, // 1: hvatit.v1.WaterDay.entries:type_name -> hvatit.v1.WaterEntry
+	57, // 2: hvatit.v1.GetWaterRequest.date:type_name -> hvatit.v1.LocalDate
+	3,  // 3: hvatit.v1.GetWaterResponse.water:type_name -> hvatit.v1.WaterDay
+	59, // 4: hvatit.v1.AddWaterRequest.drunk_at:type_name -> google.protobuf.Timestamp
+	60, // 5: hvatit.v1.AddWaterRequest.source:type_name -> hvatit.v1.DataSource
+	58, // 6: hvatit.v1.AddWaterResponse.entry:type_name -> hvatit.v1.WaterEntry
+	3,  // 7: hvatit.v1.AddWaterResponse.water:type_name -> hvatit.v1.WaterDay
+	3,  // 8: hvatit.v1.UndoLastWaterResponse.water:type_name -> hvatit.v1.WaterDay
+	3,  // 9: hvatit.v1.DeleteWaterResponse.water:type_name -> hvatit.v1.WaterDay
+	0,  // 10: hvatit.v1.WaterContainer.kind:type_name -> hvatit.v1.ContainerKind
+	61, // 11: hvatit.v1.WaterContainer.photo:type_name -> hvatit.v1.Photo
+	62, // 12: hvatit.v1.WaterContainer.crop:type_name -> hvatit.v1.NormRect
+	59, // 13: hvatit.v1.WaterContainer.created_at:type_name -> google.protobuf.Timestamp
+	59, // 14: hvatit.v1.WaterContainer.updated_at:type_name -> google.protobuf.Timestamp
+	12, // 15: hvatit.v1.ListContainersResponse.containers:type_name -> hvatit.v1.WaterContainer
+	0,  // 16: hvatit.v1.ContainerSuggestion.kind:type_name -> hvatit.v1.ContainerKind
+	62, // 17: hvatit.v1.ContainerSuggestion.crop:type_name -> hvatit.v1.NormRect
+	63, // 18: hvatit.v1.ContainerSuggestion.volume_confidence:type_name -> hvatit.v1.Confidence
+	16, // 19: hvatit.v1.AnalyzeContainerPhotoResponse.suggestion:type_name -> hvatit.v1.ContainerSuggestion
+	0,  // 20: hvatit.v1.CreateContainerRequest.kind:type_name -> hvatit.v1.ContainerKind
+	62, // 21: hvatit.v1.CreateContainerRequest.crop:type_name -> hvatit.v1.NormRect
+	12, // 22: hvatit.v1.CreateContainerResponse.container:type_name -> hvatit.v1.WaterContainer
+	12, // 23: hvatit.v1.CreateContainerResponse.containers:type_name -> hvatit.v1.WaterContainer
+	0,  // 24: hvatit.v1.UpdateContainerRequest.kind:type_name -> hvatit.v1.ContainerKind
+	62, // 25: hvatit.v1.UpdateContainerRequest.crop:type_name -> hvatit.v1.NormRect
+	12, // 26: hvatit.v1.UpdateContainerResponse.container:type_name -> hvatit.v1.WaterContainer
+	12, // 27: hvatit.v1.UpdateContainerResponse.containers:type_name -> hvatit.v1.WaterContainer
+	12, // 28: hvatit.v1.DeleteContainerResponse.containers:type_name -> hvatit.v1.WaterContainer
+	12, // 29: hvatit.v1.ReorderContainersResponse.containers:type_name -> hvatit.v1.WaterContainer
+	1,  // 30: hvatit.v1.ActivityKind.unit:type_name -> hvatit.v1.ActivityUnit
+	26, // 31: hvatit.v1.ListActivityKindsResponse.kinds:type_name -> hvatit.v1.ActivityKind
+	29, // 32: hvatit.v1.QuoteActivityRequest.amount:type_name -> hvatit.v1.ActivityAmount
+	29, // 33: hvatit.v1.QuoteActivityResponse.to_clear_debt:type_name -> hvatit.v1.ActivityAmount
+	59, // 34: hvatit.v1.ActivityEntry.done_at:type_name -> google.protobuf.Timestamp
+	60, // 35: hvatit.v1.ActivityEntry.source:type_name -> hvatit.v1.DataSource
+	29, // 36: hvatit.v1.LogActivityRequest.amount:type_name -> hvatit.v1.ActivityAmount
+	59, // 37: hvatit.v1.LogActivityRequest.done_at:type_name -> google.protobuf.Timestamp
+	32, // 38: hvatit.v1.LogActivityResponse.entry:type_name -> hvatit.v1.ActivityEntry
+	57, // 39: hvatit.v1.ListActivitiesRequest.from:type_name -> hvatit.v1.LocalDate
+	57, // 40: hvatit.v1.ListActivitiesRequest.to:type_name -> hvatit.v1.LocalDate
+	32, // 41: hvatit.v1.ListActivitiesResponse.entries:type_name -> hvatit.v1.ActivityEntry
+	59, // 42: hvatit.v1.HealthWorkout.start:type_name -> google.protobuf.Timestamp
+	59, // 43: hvatit.v1.HealthWorkout.end:type_name -> google.protobuf.Timestamp
+	60, // 44: hvatit.v1.HealthWorkout.source:type_name -> hvatit.v1.DataSource
+	39, // 45: hvatit.v1.ImportWorkoutsRequest.workouts:type_name -> hvatit.v1.HealthWorkout
+	57, // 46: hvatit.v1.BankDay.date:type_name -> hvatit.v1.LocalDate
+	57, // 47: hvatit.v1.CarryPlan.source_date:type_name -> hvatit.v1.LocalDate
+	2,  // 48: hvatit.v1.CarryPlan.skip:type_name -> hvatit.v1.CarrySkip
+	42, // 49: hvatit.v1.Bank.days:type_name -> hvatit.v1.BankDay
+	44, // 50: hvatit.v1.Bank.pending_carry:type_name -> hvatit.v1.CarryPlan
+	32, // 51: hvatit.v1.Bank.credited_now:type_name -> hvatit.v1.ActivityEntry
+	43, // 52: hvatit.v1.Bank.burn_equivalents:type_name -> hvatit.v1.BurnEquivalent
+	45, // 53: hvatit.v1.GetBankResponse.bank:type_name -> hvatit.v1.Bank
+	44, // 54: hvatit.v1.PreviewCarryResponse.plan:type_name -> hvatit.v1.CarryPlan
+	44, // 55: hvatit.v1.ApplyCarryResponse.plan:type_name -> hvatit.v1.CarryPlan
+	32, // 56: hvatit.v1.ApplyCarryResponse.credited:type_name -> hvatit.v1.ActivityEntry
+	45, // 57: hvatit.v1.ApplyCarryResponse.bank:type_name -> hvatit.v1.Bank
+	52, // 58: hvatit.v1.PreviewSpreadResponse.options:type_name -> hvatit.v1.SpreadOption
+	45, // 59: hvatit.v1.SpreadBankResponse.bank:type_name -> hvatit.v1.Bank
+	4,  // 60: hvatit.v1.WaterService.GetWater:input_type -> hvatit.v1.GetWaterRequest
+	6,  // 61: hvatit.v1.WaterService.AddWater:input_type -> hvatit.v1.AddWaterRequest
+	8,  // 62: hvatit.v1.WaterService.UndoLastWater:input_type -> hvatit.v1.UndoLastWaterRequest
+	10, // 63: hvatit.v1.WaterService.DeleteWater:input_type -> hvatit.v1.DeleteWaterRequest
+	13, // 64: hvatit.v1.WaterService.ListContainers:input_type -> hvatit.v1.ListContainersRequest
+	15, // 65: hvatit.v1.WaterService.AnalyzeContainerPhoto:input_type -> hvatit.v1.AnalyzeContainerPhotoRequest
+	18, // 66: hvatit.v1.WaterService.CreateContainer:input_type -> hvatit.v1.CreateContainerRequest
+	20, // 67: hvatit.v1.WaterService.UpdateContainer:input_type -> hvatit.v1.UpdateContainerRequest
+	22, // 68: hvatit.v1.WaterService.DeleteContainer:input_type -> hvatit.v1.DeleteContainerRequest
+	24, // 69: hvatit.v1.WaterService.ReorderContainers:input_type -> hvatit.v1.ReorderContainersRequest
+	27, // 70: hvatit.v1.ActivityService.ListActivityKinds:input_type -> hvatit.v1.ListActivityKindsRequest
+	30, // 71: hvatit.v1.ActivityService.QuoteActivity:input_type -> hvatit.v1.QuoteActivityRequest
+	33, // 72: hvatit.v1.ActivityService.LogActivity:input_type -> hvatit.v1.LogActivityRequest
+	35, // 73: hvatit.v1.ActivityService.ListActivities:input_type -> hvatit.v1.ListActivitiesRequest
+	37, // 74: hvatit.v1.ActivityService.DeleteActivity:input_type -> hvatit.v1.DeleteActivityRequest
+	40, // 75: hvatit.v1.ActivityService.ImportWorkouts:input_type -> hvatit.v1.ImportWorkoutsRequest
+	46, // 76: hvatit.v1.BankService.GetBank:input_type -> hvatit.v1.GetBankRequest
+	48, // 77: hvatit.v1.BankService.PreviewCarry:input_type -> hvatit.v1.PreviewCarryRequest
+	50, // 78: hvatit.v1.BankService.ApplyCarry:input_type -> hvatit.v1.ApplyCarryRequest
+	53, // 79: hvatit.v1.BankService.PreviewSpread:input_type -> hvatit.v1.PreviewSpreadRequest
+	55, // 80: hvatit.v1.BankService.SpreadBank:input_type -> hvatit.v1.SpreadBankRequest
+	5,  // 81: hvatit.v1.WaterService.GetWater:output_type -> hvatit.v1.GetWaterResponse
+	7,  // 82: hvatit.v1.WaterService.AddWater:output_type -> hvatit.v1.AddWaterResponse
+	9,  // 83: hvatit.v1.WaterService.UndoLastWater:output_type -> hvatit.v1.UndoLastWaterResponse
+	11, // 84: hvatit.v1.WaterService.DeleteWater:output_type -> hvatit.v1.DeleteWaterResponse
+	14, // 85: hvatit.v1.WaterService.ListContainers:output_type -> hvatit.v1.ListContainersResponse
+	17, // 86: hvatit.v1.WaterService.AnalyzeContainerPhoto:output_type -> hvatit.v1.AnalyzeContainerPhotoResponse
+	19, // 87: hvatit.v1.WaterService.CreateContainer:output_type -> hvatit.v1.CreateContainerResponse
+	21, // 88: hvatit.v1.WaterService.UpdateContainer:output_type -> hvatit.v1.UpdateContainerResponse
+	23, // 89: hvatit.v1.WaterService.DeleteContainer:output_type -> hvatit.v1.DeleteContainerResponse
+	25, // 90: hvatit.v1.WaterService.ReorderContainers:output_type -> hvatit.v1.ReorderContainersResponse
+	28, // 91: hvatit.v1.ActivityService.ListActivityKinds:output_type -> hvatit.v1.ListActivityKindsResponse
+	31, // 92: hvatit.v1.ActivityService.QuoteActivity:output_type -> hvatit.v1.QuoteActivityResponse
+	34, // 93: hvatit.v1.ActivityService.LogActivity:output_type -> hvatit.v1.LogActivityResponse
+	36, // 94: hvatit.v1.ActivityService.ListActivities:output_type -> hvatit.v1.ListActivitiesResponse
+	38, // 95: hvatit.v1.ActivityService.DeleteActivity:output_type -> hvatit.v1.DeleteActivityResponse
+	41, // 96: hvatit.v1.ActivityService.ImportWorkouts:output_type -> hvatit.v1.ImportWorkoutsResponse
+	47, // 97: hvatit.v1.BankService.GetBank:output_type -> hvatit.v1.GetBankResponse
+	49, // 98: hvatit.v1.BankService.PreviewCarry:output_type -> hvatit.v1.PreviewCarryResponse
+	51, // 99: hvatit.v1.BankService.ApplyCarry:output_type -> hvatit.v1.ApplyCarryResponse
+	54, // 100: hvatit.v1.BankService.PreviewSpread:output_type -> hvatit.v1.PreviewSpreadResponse
+	56, // 101: hvatit.v1.BankService.SpreadBank:output_type -> hvatit.v1.SpreadBankResponse
+	81, // [81:102] is the sub-list for method output_type
+	60, // [60:81] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_hvatit_v1_activity_proto_init() }
@@ -2932,13 +4181,14 @@ func file_hvatit_v1_activity_proto_init() {
 		return
 	}
 	file_hvatit_v1_common_proto_init()
+	file_hvatit_v1_activity_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hvatit_v1_activity_proto_rawDesc), len(file_hvatit_v1_activity_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   40,
+			NumEnums:      3,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

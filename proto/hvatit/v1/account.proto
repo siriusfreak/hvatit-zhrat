@@ -52,6 +52,10 @@ message GetServerInfoResponse {
   string contact = 11; // support contact (e-mail or URL); "" = none published
   bool voice = 12; // voice input is configured (whisper)
   bool web_search = 13; // receipt enrichment may search the web
+  bool water_containers = 14; // WaterService's containers (ADR-0005) are there; false = old server, hide them
+  // FeedbackService and the admin's report list (ADR-0006) are there; false = old server: «Сообщить о проблеме»
+  // opens the support contact (`contact`, else `support_url`) and shake-to-report stays off.
+  bool feedback = 15;
 }
 
 // The signed-in person.
@@ -104,6 +108,9 @@ message Me {
   // Confident drafts (high confidence, no question) are confirmed by the server after this many
   // hours without a reaction; 0 = never (default). The fully automatic mode.
   int32 auto_confirm_hours = 16;
+  // The language the server writes in for this person when no call names one (draft status lines, texts made
+  // in the background): "ru" or "en" (ADR-0003); "" = never set, Russian.
+  string locale = 17;
 }
 
 message GetMeRequest {}
@@ -117,6 +124,7 @@ message UpdateMeRequest {
   string display_name = 2; // "" = unchanged
   bool auto_confirm_set = 3; // apply auto_confirm_hours
   int32 auto_confirm_hours = 4; // 0..72
+  string locale = 5; // "" = unchanged; "ru" | "en" (anything else: INVALID_ARGUMENT)
 }
 
 message UpdateMeResponse {

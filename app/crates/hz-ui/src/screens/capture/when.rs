@@ -147,20 +147,31 @@ impl WhenSheet {
         let (day, at) = (self.day, self.at);
         match self.target {
             SheetTarget::Draft(id) => {
-                let version = self
-                    .env
-                    .stores
-                    .inbox
-                    .read(cx)
-                    .drafts
-                    .iter()
-                    .find(|d| d.id == id)
-                    .map(|d| d.version)
-                    .unwrap_or_default();
-                self.env
-                    .stores
-                    .capture
-                    .update(cx, |c, cx| c.set_time(id, version, day, at, cx));
+                let inbox = self.env.stores.inbox.read(cx);
+                let draft = inbox.shown_draft(id);
+                let version = draft.as_ref().map(|d| d.version).unwrap_or_default();
+                // A ready draft takes its new time at once (ADR-0004); else it goes with the confirm.
+                let instant = inbox.instant && draft.as_ref().is_some_and(|d| d.editable());
+                let what = format!(
+                    "{} {}",
+                    crate::model::MealType::of_hour(at.hour()).word(),
+                    at.list()
+                );
+                let done = instant
+                    && self.env.stores.inbox.update(cx, |s, cx| {
+                        s.edit(
+                            id,
+                            crate::model::edit::DraftEdit::Time { day, at },
+                            &what,
+                            cx,
+                        )
+                    });
+                if !done {
+                    self.env
+                        .stores
+                        .capture
+                        .update(cx, |c, cx| c.set_time(id, version, day, at, cx));
+                }
             }
             SheetTarget::Meal(id) => self
                 .env
@@ -222,7 +233,12 @@ impl Render for WhenSheet {
                         gpui::ElementId::Name(
                             format!("{}-when-preset-{h}", screen_of(self.target)).into(),
                         ),
-                        &c.sentence(),
+                        // «Обед 13:00»: the slot follows from the hour.
+                        &format!(
+                            "{} {}",
+                            fmt::capitalize(crate::model::MealType::of_hour(h).word()),
+                            c.sentence()
+                        ),
                         self.at == c,
                         move |_, _, cx| {
                             let _ = me.update(cx, |s, cx| s.set_at(c, cx));
@@ -246,7 +262,7 @@ impl Render for WhenSheet {
             .child(segmented(
                 &l,
                 &format!("{screen}-when-day"),
-                &["Вчера", "Сегодня"],
+                &[t!("Вчера", "Yesterday"), t!("Сегодня", "Today")],
                 selected,
                 move |i, _, cx| {
                     let _ =
@@ -264,7 +280,7 @@ impl Render for WhenSheet {
             .child(
                 div().mt(px(16.)).child(
                     Btn::new("when-save", BtnKind::Primary, BtnSize::L)
-                        .label("Сохранить")
+                        .label(t!("Сохранить", "Save"))
                         .block()
                         .mark(format!("{screen}-when-save"))
                         .on_click(move |_, _, cx| {

@@ -152,7 +152,7 @@ func TestLocalStreamEndsWithItsSession(t *testing.T) {
 	if _, err := hzv1.NewAccountServiceClient(ts.conn).SignOut(coreCtx(t, gleb.GetSessionToken()), &hzv1.SignOutRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := streamEnd(t, phone); status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != msgSessionEnded {
+	if err := streamEnd(t, phone); status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != msgSessionEnded.RU {
 		t.Fatalf("the signed-out device's stream: %v", err)
 	}
 
@@ -175,7 +175,7 @@ func TestLocalStreamEndsWithItsSession(t *testing.T) {
 		&hzv1.SetAccessRequest{UserId: gleb.GetMe().GetUserId(), Access: hzv1.Access_ACCESS_BLOCKED}); err != nil {
 		t.Fatal(err)
 	}
-	if err := streamEnd(t, tablet); status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != msgSessionBlocked {
+	if err := streamEnd(t, tablet); status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != msgSessionBlocked.RU {
 		t.Fatalf("a blocked person's stream: %v", err)
 	}
 	// The administrator's own stream is untouched by all of it.

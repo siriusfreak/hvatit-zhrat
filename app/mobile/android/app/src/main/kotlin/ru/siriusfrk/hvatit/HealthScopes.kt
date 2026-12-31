@@ -38,7 +38,7 @@ object HealthScopes {
     /** [background]: Health Connect offers background reads, so they are asked for along with any read scope. */
     fun permissions(write: List<String>, read: List<String>, background: Boolean = false): Set<String> {
         val unknown = write.filterNot { it in WRITE } + read.filterNot { it in READ }
-        if (unknown.isNotEmpty()) throw BridgeError.invalidArgs("Неизвестные разделы Здоровья: ${unknown.joinToString()}")
+        if (unknown.isNotEmpty()) throw BridgeError.invalidArgs(L10n.tr("Неизвестные разделы Здоровья: ${unknown.joinToString()}", "Unknown Health sections: ${unknown.joinToString()}"))
         val extra = if (background && read.isNotEmpty()) listOf(READ_IN_BACKGROUND) else emptyList()
         return (write.flatMap { WRITE.getValue(it) } + read.flatMap { READ.getValue(it) } + extra).toSet()
     }

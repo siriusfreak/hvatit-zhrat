@@ -24,9 +24,7 @@ use crate::{
         button::icon_button,
         chips::{TagKind, tag},
         chrome::avatar,
-        col, row,
-        surface::card,
-        text,
+        col, row, text,
     },
     design::{BODY, BODY_M, CAPTION, Look, NUM_L, look},
     fmt::count,
@@ -54,10 +52,10 @@ const GAP: f32 = 10.;
 /// The access of a person in a word and its tag's kind: «админ», «доступ», «закрыт», «ждёт».
 fn access_word(u: &User) -> (TagKind, &'static str) {
     match (u.is_admin, u.access) {
-        (true, _) => (TagKind::Plain, "админ"),
-        (_, Access::Approved) => (TagKind::Good, "доступ"),
-        (_, Access::Blocked) => (TagKind::Bad, "закрыт"),
-        (_, Access::Pending) => (TagKind::Warn, "ждёт"),
+        (true, _) => (TagKind::Plain, t!("админ", "admin")),
+        (_, Access::Approved) => (TagKind::Good, t!("доступ", "approved")),
+        (_, Access::Blocked) => (TagKind::Bad, t!("закрыт", "blocked")),
+        (_, Access::Pending) => (TagKind::Warn, t!("ждёт", "waiting")),
     }
 }
 
@@ -90,6 +88,7 @@ impl UsersScreen {
         let subs = vec![
             cx.observe(&account, |_, _, cx| cx.notify()),
             cx.observe(&env.stores.session, |_, _, cx| cx.notify()),
+            cx.observe(&env.stores.feedback, |_, _, cx| cx.notify()),
             // Access changes still in their undo window go out when the person leaves the screen.
             cx.subscribe(&env.nav, |this, _, _: &crate::shell::nav::Navigated, cx| {
                 let here = this.env.nav.read(cx).stack().last() == Some(&Route::AdminUsers);
@@ -129,7 +128,7 @@ impl UsersScreen {
                     .justify_center()
                     .cursor_pointer()
                     .role(Role::Button)
-                    .aria_label(format!("Открыть доступ: {}", u.name))
+                    .aria_label(tf!("Открыть доступ: {}", "Approve: {}", u.name))
                     .child(icon_w(Ic::Check, 20., 2.6, p.good_ink))
                     .on_click(move |_, _, cx| {
                         a1.update(cx, |a, cx| a.set_access(id, Access::Approved, cx))
@@ -150,7 +149,7 @@ impl UsersScreen {
                     .justify_center()
                     .cursor_pointer()
                     .role(Role::Button)
-                    .aria_label(format!("Закрыть доступ: {}", u.name))
+                    .aria_label(tf!("Закрыть доступ: {}", "Block: {}", u.name))
                     .child(icon_w(Ic::X, 20., 2.4, p.ink2))
                     .on_click(move |_, _, cx| {
                         a2.update(cx, |a, cx| a.set_access(id, Access::Blocked, cx))
@@ -202,7 +201,7 @@ impl Render for UsersScreen {
             "admin-users-announce",
             Ic::Megaphone,
             false,
-            "Объявление",
+            t!("Объявление", "Announcement"),
             move |_, _, cx| nav.update(cx, |n, cx| n.push(Route::AdminAnnounce, cx)),
         )
         .relative()
@@ -213,7 +212,7 @@ impl Render for UsersScreen {
                 back_label(&self.env, &Route::AdminUsers, cx),
                 back_action(&self.env),
             )),
-            "Люди",
+            t!("Люди", "People"),
             Some(megaphone.into_any_element()),
         );
         let Some(a) = admin else {
@@ -221,7 +220,10 @@ impl Render for UsersScreen {
                 &l,
                 BODY,
                 p.ink2,
-                "Этот раздел — только для администратора.",
+                t!(
+                    "Этот раздел — только для администратора.",
+                    "This section is for admins only."
+                ),
             ));
             return screen("admin-users", &l, top_bar, body, cx);
         };
@@ -242,22 +244,25 @@ impl Render for UsersScreen {
             .split_once('\u{00A0}')
             .map(|(_, w)| w.to_string())
             .unwrap_or_default();
-        let counters = card(&l)
-            .flex_row()
+        let counters = row()
             .items_start()
             .justify_between()
             .gap(px(12.))
-            .p(px(14.))
+            .px(px(4.))
+            .py(px(6.))
             .child(counter(total, people_word))
-            .child(counter(a.active_week(), "активны за неделю".into()))
-            .child(counter(a.pending().len(), "ждут".into()));
+            .child(counter(
+                a.active_week(),
+                t!("активны за неделю", "active this week").into(),
+            ))
+            .child(counter(a.pending().len(), t!("ждут", "waiting").into()));
 
         let pending = a.pending();
         let waiting = (!pending.is_empty()).then(|| {
             sectioned_in(
                 &l,
                 GAP,
-                "ждут доступа",
+                t!("ждут доступа", "waiting for access"),
                 None,
                 rows(
                     &l,
@@ -286,9 +291,9 @@ impl Render for UsersScreen {
         if rest > 0 {
             let this = cx.entity().downgrade();
             list.push(
-                SRow::new("admin-users-more", "Показать всех")
+                SRow::new("admin-users-more", t!("Показать всех", "Show everyone"))
                     .title_color(p.accent_ink)
-                    .value_text(format!("ещё {rest}"))
+                    .value_text(tf!("ещё {rest}", "{rest} more"))
                     .trailing(icon(Ic::ChevronDown, 18., p.ink3))
                     .min_h(46.)
                     .mark("admin-users-more")
@@ -300,15 +305,20 @@ impl Render for UsersScreen {
                     }),
             );
         }
-        let everyone = sectioned_noted(&l, GAP, "все", "только счётчики, не еда", rows(&l, list));
+        let everyone = sectioned_noted(
+            &l,
+            GAP,
+            t!("все", "everyone"),
+            t!("только счётчики, не еда", "counts only, not food"),
+            rows(&l, list),
+        );
 
         let status = &a.system;
-        let system = card(&l)
-            .flex_row()
-            .items_center()
+        let system = row()
+            .items_start()
             .gap(px(10.))
-            .px(px(14.))
-            .py(px(12.))
+            .px(px(4.))
+            .py(px(6.))
             .child(icon(
                 Ic::Activity,
                 18.,
@@ -333,7 +343,11 @@ impl Render for UsersScreen {
             .children(invites)
             .children(waiting)
             .child(everyone)
-            .child(system);
+            .child(system)
+            .children(
+                crate::screens::feedback::admin::users_row(&l, &self.env, cx)
+                    .map(|r| rows(&l, vec![r])),
+            );
         screen("admin-users", &l, top_bar, body, cx)
     }
 }
@@ -388,7 +402,12 @@ impl Render for UserAccessSheet {
             (a.users().into_iter().find(|u| u.id == self.id), a.today)
         };
         let Some(u) = user else {
-            return col().child(text(&l, BODY, p.ink2, "Человек не найден."));
+            return col().child(text(
+                &l,
+                BODY,
+                p.ink2,
+                t!("Человек не найден.", "Person not found."),
+            ));
         };
         let head = row()
             .gap(px(12.))
@@ -407,7 +426,7 @@ impl Render for UserAccessSheet {
         if u.is_me {
             buttons.push(
                 Btn::new("user-new-login", BtnKind::Primary, BtnSize::M)
-                    .label("Новый вход для себя")
+                    .label(t!("Новый вход для себя", "New sign-in for myself"))
                     .icon(Ic::KeyRound)
                     .block()
                     .mark("user-new-login")
@@ -422,16 +441,21 @@ impl Render for UserAccessSheet {
                     &l,
                     CAPTION,
                     p.ink3,
-                    "Код для второго телефона — или чтобы вернуться после выхода: выход закрывает вход на этом \
-                     устройстве насовсем. Если других администраторов нет, без такого кода вернуть доступ сможет \
-                     только тот, у кого есть доступ к самому серверу.",
+                    t!(
+                        "Код для второго телефона — или чтобы вернуться после выхода: выход закрывает вход на этом \
+                         устройстве насовсем. Если других администраторов нет, без такого кода вернуть доступ \
+                         сможет только тот, у кого есть доступ к самому серверу.",
+                        "A code for a second phone, or to come back after signing out: signing out ends the sign-in \
+                         on this device for good. If there are no other admins, without such a code only someone \
+                         with access to the server itself can let you back in."
+                    ),
                 ))
                 .child(col().gap(px(8.)).children(buttons));
         }
         if u.access != Access::Approved {
             buttons.push(
                 Btn::new("user-access-open", BtnKind::Primary, BtnSize::M)
-                    .label("Открыть доступ")
+                    .label(t!("Открыть доступ", "Open access"))
                     .icon(Ic::Check)
                     .block()
                     .mark("user-access-open")
@@ -442,7 +466,7 @@ impl Render for UserAccessSheet {
         if u.access != Access::Blocked {
             buttons.push(
                 Btn::new("user-access-close", BtnKind::Secondary, BtnSize::M)
-                    .label("Закрыть доступ")
+                    .label(t!("Закрыть доступ", "Close access"))
                     .icon(Ic::Lock)
                     .block()
                     .mark("user-access-close")
@@ -456,10 +480,13 @@ impl Render for UserAccessSheet {
                 &l,
                 CAPTION,
                 p.ink3,
-                format!(
+                tf!(
                     "Новый вход в этот аккаунт — второй телефон, вход после выхода — создаёт оператор сервера \
                      командой foodbot invite --for-user {}: код открыл бы чужой дневник, а администратору видны \
                      только счётчики.",
+                    "A new sign-in to this account (a second phone, after signing out) is made by the server's \
+                     operator with foodbot invite --for-user {}: the code would open someone else's diary, and \
+                     admins see only counts.",
                     u.id
                 ),
             )
@@ -474,7 +501,10 @@ impl Render for UserAccessSheet {
                 &l,
                 CAPTION,
                 p.ink3,
-                "Закрытый доступ не удаляет дневник: откроешь — всё на месте.",
+                t!(
+                    "Закрытый доступ не удаляет дневник: откроешь — всё на месте.",
+                    "Closing access doesn't delete the diary: open it again and everything is there."
+                ),
             ))
             .child(col().gap(px(8.)).children(buttons))
             .children(new_login)

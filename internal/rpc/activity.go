@@ -3,13 +3,13 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/profile"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
@@ -32,7 +32,7 @@ const (
 	maxWorkoutKm         = 1000
 )
 
-func (s *activityServer) ListActivityKinds(context.Context, *hzv1.ListActivityKindsRequest) (*hzv1.ListActivityKindsResponse, error) {
+func (s *activityServer) ListActivityKinds(ctx context.Context, _ *hzv1.ListActivityKindsRequest) (*hzv1.ListActivityKindsResponse, error) {
 	out := &hzv1.ListActivityKindsResponse{}
 	for _, a := range profile.Activities() {
 		unit := hzv1.ActivityUnit_ACTIVITY_UNIT_TIME
@@ -43,15 +43,15 @@ func (s *activityServer) ListActivityKinds(context.Context, *hzv1.ListActivityKi
 			unit = hzv1.ActivityUnit_ACTIVITY_UNIT_FLOORS
 		}
 		out.Kinds = append(out.Kinds, &hzv1.ActivityKind{
-			Kind: a.Kind, Name: a.Name, Emoji: a.Emoji, Met: a.MET, SpeedKmh: a.SpeedKmh, Unit: unit,
-			Title: a.Title(), SupportsIncline: views.SupportsIncline(a.Kind),
+			Kind: a.Kind, Name: activityName(ctx, a), Emoji: a.Emoji, Met: a.MET, SpeedKmh: a.SpeedKmh, Unit: unit,
+			Title: activityTitle(ctx, a), SupportsIncline: views.SupportsIncline(a.Kind),
 		})
 	}
 	return out, nil
 }
 
 // resolveActivity reads kind, amount, speed and incline; a refusal is INVALID_ARGUMENT with its reason.
-func resolveActivity(kind string, a *hzv1.ActivityAmount, speed, incline float64, allowEmpty bool) (profile.Activity, int, error) {
+func resolveActivity(ctx context.Context, kind string, a *hzv1.ActivityAmount, speed, incline float64, allowEmpty bool) (profile.Activity, int, error) {
 	act, minutes, err := views.ResolveActivity(views.ActivityInput{
 		Kind:           kind,
 		Amount:         views.Amount{Minutes: int(a.GetMinutes()), Km: a.GetKm(), Floors: int(a.GetFloors())},
@@ -61,9 +61,9 @@ func resolveActivity(kind string, a *hzv1.ActivityAmount, speed, incline float64
 	var refusal *views.ActivityError
 	switch {
 	case errors.Is(err, views.ErrUnknownActivity):
-		return act, 0, diaryInvalid("Не знаю такую активность — выберите из списка.")
+		return act, 0, diaryInvalid(i18n.Tr(ctx, "Не знаю такую активность — выберите из списка.", "I don't know that activity — pick one from the list."))
 	case errors.As(err, &refusal):
-		return act, 0, diaryInvalid(refusal.Msg)
+		return act, 0, diaryInvalid(pickEn(ctx, refusal.Msg, refusal.En))
 	case err != nil:
 		return act, 0, diaryInvalid(err.Error())
 	}
@@ -87,7 +87,7 @@ func protoAmount(a views.Amount) *hzv1.ActivityAmount {
 }
 
 func (s *activityServer) QuoteActivity(ctx context.Context, req *hzv1.QuoteActivityRequest) (*hzv1.QuoteActivityResponse, error) {
-	act, minutes, err := resolveActivity(req.GetKind(), req.GetAmount(), req.GetSpeedKmh(), req.GetInclinePercent(), true)
+	act, minutes, err := resolveActivity(ctx, req.GetKind(), req.GetAmount(), req.GetSpeedKmh(), req.GetInclinePercent(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -106,12 +106,12 @@ func (s *activityServer) QuoteActivity(ctx context.Context, req *hzv1.QuoteActiv
 	q := views.Quote(act, minutes, u.Profile.WeightKG, debt)
 	return &hzv1.QuoteActivityResponse{
 		Minutes: int32(q.Minutes), Kcal: int32(q.Kcal), DebtKcal: int32(q.DebtKcal),
-		WouldRepayKcal: int32(q.WouldRepayKcal), ToClearDebt: protoAmount(q.ToClearDebt), Title: act.Title(),
+		WouldRepayKcal: int32(q.WouldRepayKcal), ToClearDebt: protoAmount(q.ToClearDebt), Title: activityTitle(ctx, act),
 	}, nil
 }
 
 func (s *activityServer) LogActivity(ctx context.Context, req *hzv1.LogActivityRequest) (*hzv1.LogActivityResponse, error) {
-	act, minutes, err := resolveActivity(req.GetKind(), req.GetAmount(), req.GetSpeedKmh(), req.GetInclinePercent(), false)
+	act, minutes, err := resolveActivity(ctx, req.GetKind(), req.GetAmount(), req.GetSpeedKmh(), req.GetInclinePercent(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (s *activityServer) LogActivity(ctx context.Context, req *hzv1.LogActivityR
 	}
 	earned := profile.BurnedKcal(act, minutes, u.Profile.WeightKG)
 	if earned <= 0 {
-		return nil, diaryInvalid("Слишком мало, чтобы что-то записать.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Слишком мало, чтобы что-то записать.", "Too little to log anything."))
 	}
 	debt, horizon, err := currentDebt(ctx, s.d, dc)
 	if err != nil {
@@ -147,16 +147,16 @@ func (s *activityServer) LogActivity(ctx context.Context, req *hzv1.LogActivityR
 		repay = &postgres.Repay{Today: dc.today(), Horizon: horizon}
 	}
 	e, _, err := s.d.Store.RecordActivity(ctx, dc.c.UserID, postgres.ActivityEntry{
-		DoneAt: doneAt, Kind: act.Kind, Title: act.Title(), Minutes: minutes, Kcal: earned,
+		DoneAt: doneAt, Kind: act.Kind, Title: activityTitle(ctx, act), Minutes: minutes, Kcal: earned,
 		Source: "manual", Km: math.Round(km*100) / 100,
 	}, repay)
 	if err != nil {
 		return nil, diaryStoreErr(ctx, s.d, "log activity", err)
 	}
-	msg := views.ActivityMessage(earned, e.CreditedKcal, debt)
+	msg := activityMessage(ctx, earned, e.CreditedKcal, debt)
 	if !recent && debt > 0 {
-		msg = fmt.Sprintf("Записал %s движения. Тренировка раньше вчерашнего дня, поэтому в долг не засчитываю, но в расчёт веса она войдёт.",
-			views.KcalString(earned))
+		msg = i18n.Trf(ctx, "Записал %s движения. Тренировка раньше вчерашнего дня, поэтому в долг не засчитываю, но в расчёт веса она войдёт.", "Logged %s of activity. The workout is older than yesterday, so it doesn't count toward the debt, but it does count toward your weight estimate.",
+			i18n.From(ctx).Unit(earned, "ккал", "kcal"))
 	}
 	return &hzv1.LogActivityResponse{
 		Entry: protoActivityEntry(e), EarnedKcal: int32(earned), RepaidKcal: int32(e.CreditedKcal),
@@ -210,16 +210,16 @@ func (s *activityServer) DeleteActivity(ctx context.Context, req *hzv1.DeleteAct
 func (s *activityServer) ImportWorkouts(ctx context.Context, req *hzv1.ImportWorkoutsRequest) (*hzv1.ImportWorkoutsResponse, error) {
 	ws := req.GetWorkouts()
 	if len(ws) > maxImportWorkouts {
-		return nil, diaryInvalid(fmt.Sprintf("Не больше %s тренировок за раз.", views.IntString(maxImportWorkouts)))
+		return nil, diaryInvalid(i18n.Trf(ctx, "Не больше %s тренировок за раз.", "No more than %s workouts at once.", i18n.From(ctx).Int(maxImportWorkouts)))
 	}
 	for _, w := range ws {
 		switch {
 		case strings.TrimSpace(w.GetExternalId()) == "" || utf8.RuneCountInString(w.GetExternalId()) > maxExternalIDLen:
-			return nil, diaryInvalid("У каждой тренировки нужен её идентификатор из Здоровья.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "У каждой тренировки нужен её идентификатор из Здоровья.", "Every workout needs its ID from Health."))
 		case !isHealthSource(w.GetSource()):
-			return nil, diaryInvalid("Тренировки импортируются только из Apple Health или Health Connect.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "Тренировки импортируются только из Apple Health или Health Connect.", "Workouts are imported only from Apple Health or Health Connect."))
 		case w.GetStart() == nil || w.GetStart().CheckValid() != nil:
-			return nil, diaryInvalid("У каждой тренировки нужно время начала.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "У каждой тренировки нужно время начала.", "Every workout needs a start time."))
 		}
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
@@ -277,7 +277,7 @@ func (s *activityServer) ImportWorkouts(ctx context.Context, req *hzv1.ImportWor
 			stored = "other"
 		}
 		e, inserted, err := s.d.Store.RecordActivity(ctx, dc.c.UserID, postgres.ActivityEntry{
-			DoneAt: start, Kind: stored, Title: views.WorkoutTitle(w.GetTitle(), kind), Minutes: minutes, Kcal: kcal,
+			DoneAt: start, Kind: stored, Title: workoutTitle(ctx, w.GetTitle(), kind), Minutes: minutes, Kcal: kcal,
 			Source: dbDataSource(w.GetSource()), ExternalID: strings.TrimSpace(w.GetExternalId()),
 			Km: math.Round(km*100) / 100,
 		}, repay)

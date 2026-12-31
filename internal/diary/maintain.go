@@ -34,7 +34,7 @@ func (s *Service) maintainOnce(ctx context.Context) {
 // reclaimStale re-queues drafts whose worker vanished (a crash, a kill; a
 // normal shutdown puts them back itself) and fails those that keep losing it.
 func (s *Service) reclaimStale(ctx context.Context) {
-	refs, err := s.store.DraftRequeueStale(ctx, s.opts.StaleAfter, s.opts.MaxAttempts, msgGaveUp, lineRetrying)
+	refs, err := s.store.DraftRequeueStale(ctx, s.opts.StaleAfter, s.opts.MaxAttempts, msgGaveUp.RU, lineRetrying.RU)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("drafts: stale reclaim failed", "err", err)

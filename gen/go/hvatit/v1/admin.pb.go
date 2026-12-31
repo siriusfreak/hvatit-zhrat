@@ -1035,7 +1035,7 @@ var File_hvatit_v1_admin_proto protoreflect.FileDescriptor
 
 const file_hvatit_v1_admin_proto_rawDesc = "" +
 	"\n" +
-	"\x15hvatit/v1/admin.proto\x12\thvatit.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17hvatit/v1/account.proto\"\x90\x04\n" +
+	"\x15hvatit/v1/admin.proto\x12\thvatit.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17hvatit/v1/account.proto\x1a\x18hvatit/v1/feedback.proto\"\x90\x04\n" +
 	"\tUserUsage\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x1a\n" +
@@ -1116,7 +1116,7 @@ const file_hvatit_v1_admin_proto_rawDesc = "" +
 	"\ainvites\x18\x01 \x03(\v2\x11.hvatit.v1.InviteR\ainvites\"2\n" +
 	"\x13RevokeInviteRequest\x12\x1b\n" +
 	"\tinvite_id\x18\x01 \x01(\x03R\binviteId\"\x16\n" +
-	"\x14RevokeInviteResponse2\xce\x04\n" +
+	"\x14RevokeInviteResponse2\xeb\x06\n" +
 	"\fAdminService\x12F\n" +
 	"\tListUsers\x12\x1b.hvatit.v1.ListUsersRequest\x1a\x1c.hvatit.v1.ListUsersResponse\x12F\n" +
 	"\tSetAccess\x12\x1b.hvatit.v1.SetAccessRequest\x1a\x1c.hvatit.v1.SetAccessResponse\x12d\n" +
@@ -1124,7 +1124,10 @@ const file_hvatit_v1_admin_proto_rawDesc = "" +
 	"\x0fGetSystemStatus\x12!.hvatit.v1.GetSystemStatusRequest\x1a\".hvatit.v1.GetSystemStatusResponse\x12O\n" +
 	"\fCreateInvite\x12\x1e.hvatit.v1.CreateInviteRequest\x1a\x1f.hvatit.v1.CreateInviteResponse\x12L\n" +
 	"\vListInvites\x12\x1d.hvatit.v1.ListInvitesRequest\x1a\x1e.hvatit.v1.ListInvitesResponse\x12O\n" +
-	"\fRevokeInvite\x12\x1e.hvatit.v1.RevokeInviteRequest\x1a\x1f.hvatit.v1.RevokeInviteResponseB\x9f\x01\n" +
+	"\fRevokeInvite\x12\x1e.hvatit.v1.RevokeInviteRequest\x1a\x1f.hvatit.v1.RevokeInviteResponse\x12O\n" +
+	"\fListFeedback\x12\x1e.hvatit.v1.ListFeedbackRequest\x1a\x1f.hvatit.v1.ListFeedbackResponse\x12^\n" +
+	"\x11SetFeedbackStatus\x12#.hvatit.v1.SetFeedbackStatusRequest\x1a$.hvatit.v1.SetFeedbackStatusResponse\x12j\n" +
+	"\x15GetFeedbackScreenshot\x12'.hvatit.v1.GetFeedbackScreenshotRequest\x1a(.hvatit.v1.GetFeedbackScreenshotResponseB\x9f\x01\n" +
 	"\rcom.hvatit.v1B\n" +
 	"AdminProtoP\x01Z=github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1;hvatitv1\xa2\x02\x03HXX\xaa\x02\tHvatit.V1\xca\x02\tHvatit\\V1\xe2\x02\x15Hvatit\\V1\\GPBMetadata\xea\x02\n" +
 	"Hvatit::V1b\x06proto3"
@@ -1143,25 +1146,31 @@ func file_hvatit_v1_admin_proto_rawDescGZIP() []byte {
 
 var file_hvatit_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_hvatit_v1_admin_proto_goTypes = []any{
-	(*UserUsage)(nil),                   // 0: hvatit.v1.UserUsage
-	(*ListUsersRequest)(nil),            // 1: hvatit.v1.ListUsersRequest
-	(*ListUsersResponse)(nil),           // 2: hvatit.v1.ListUsersResponse
-	(*SetAccessRequest)(nil),            // 3: hvatit.v1.SetAccessRequest
-	(*SetAccessResponse)(nil),           // 4: hvatit.v1.SetAccessResponse
-	(*PublishAnnouncementRequest)(nil),  // 5: hvatit.v1.PublishAnnouncementRequest
-	(*PublishAnnouncementResponse)(nil), // 6: hvatit.v1.PublishAnnouncementResponse
-	(*GetSystemStatusRequest)(nil),      // 7: hvatit.v1.GetSystemStatusRequest
-	(*GetSystemStatusResponse)(nil),     // 8: hvatit.v1.GetSystemStatusResponse
-	(*Invite)(nil),                      // 9: hvatit.v1.Invite
-	(*CreateInviteRequest)(nil),         // 10: hvatit.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),        // 11: hvatit.v1.CreateInviteResponse
-	(*ListInvitesRequest)(nil),          // 12: hvatit.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),         // 13: hvatit.v1.ListInvitesResponse
-	(*RevokeInviteRequest)(nil),         // 14: hvatit.v1.RevokeInviteRequest
-	(*RevokeInviteResponse)(nil),        // 15: hvatit.v1.RevokeInviteResponse
-	(Access)(0),                         // 16: hvatit.v1.Access
-	(*timestamppb.Timestamp)(nil),       // 17: google.protobuf.Timestamp
-	(*Announcement)(nil),                // 18: hvatit.v1.Announcement
+	(*UserUsage)(nil),                     // 0: hvatit.v1.UserUsage
+	(*ListUsersRequest)(nil),              // 1: hvatit.v1.ListUsersRequest
+	(*ListUsersResponse)(nil),             // 2: hvatit.v1.ListUsersResponse
+	(*SetAccessRequest)(nil),              // 3: hvatit.v1.SetAccessRequest
+	(*SetAccessResponse)(nil),             // 4: hvatit.v1.SetAccessResponse
+	(*PublishAnnouncementRequest)(nil),    // 5: hvatit.v1.PublishAnnouncementRequest
+	(*PublishAnnouncementResponse)(nil),   // 6: hvatit.v1.PublishAnnouncementResponse
+	(*GetSystemStatusRequest)(nil),        // 7: hvatit.v1.GetSystemStatusRequest
+	(*GetSystemStatusResponse)(nil),       // 8: hvatit.v1.GetSystemStatusResponse
+	(*Invite)(nil),                        // 9: hvatit.v1.Invite
+	(*CreateInviteRequest)(nil),           // 10: hvatit.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),          // 11: hvatit.v1.CreateInviteResponse
+	(*ListInvitesRequest)(nil),            // 12: hvatit.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),           // 13: hvatit.v1.ListInvitesResponse
+	(*RevokeInviteRequest)(nil),           // 14: hvatit.v1.RevokeInviteRequest
+	(*RevokeInviteResponse)(nil),          // 15: hvatit.v1.RevokeInviteResponse
+	(Access)(0),                           // 16: hvatit.v1.Access
+	(*timestamppb.Timestamp)(nil),         // 17: google.protobuf.Timestamp
+	(*Announcement)(nil),                  // 18: hvatit.v1.Announcement
+	(*ListFeedbackRequest)(nil),           // 19: hvatit.v1.ListFeedbackRequest
+	(*SetFeedbackStatusRequest)(nil),      // 20: hvatit.v1.SetFeedbackStatusRequest
+	(*GetFeedbackScreenshotRequest)(nil),  // 21: hvatit.v1.GetFeedbackScreenshotRequest
+	(*ListFeedbackResponse)(nil),          // 22: hvatit.v1.ListFeedbackResponse
+	(*SetFeedbackStatusResponse)(nil),     // 23: hvatit.v1.SetFeedbackStatusResponse
+	(*GetFeedbackScreenshotResponse)(nil), // 24: hvatit.v1.GetFeedbackScreenshotResponse
 }
 var file_hvatit_v1_admin_proto_depIdxs = []int32{
 	16, // 0: hvatit.v1.UserUsage.access:type_name -> hvatit.v1.Access
@@ -1183,15 +1192,21 @@ var file_hvatit_v1_admin_proto_depIdxs = []int32{
 	10, // 16: hvatit.v1.AdminService.CreateInvite:input_type -> hvatit.v1.CreateInviteRequest
 	12, // 17: hvatit.v1.AdminService.ListInvites:input_type -> hvatit.v1.ListInvitesRequest
 	14, // 18: hvatit.v1.AdminService.RevokeInvite:input_type -> hvatit.v1.RevokeInviteRequest
-	2,  // 19: hvatit.v1.AdminService.ListUsers:output_type -> hvatit.v1.ListUsersResponse
-	4,  // 20: hvatit.v1.AdminService.SetAccess:output_type -> hvatit.v1.SetAccessResponse
-	6,  // 21: hvatit.v1.AdminService.PublishAnnouncement:output_type -> hvatit.v1.PublishAnnouncementResponse
-	8,  // 22: hvatit.v1.AdminService.GetSystemStatus:output_type -> hvatit.v1.GetSystemStatusResponse
-	11, // 23: hvatit.v1.AdminService.CreateInvite:output_type -> hvatit.v1.CreateInviteResponse
-	13, // 24: hvatit.v1.AdminService.ListInvites:output_type -> hvatit.v1.ListInvitesResponse
-	15, // 25: hvatit.v1.AdminService.RevokeInvite:output_type -> hvatit.v1.RevokeInviteResponse
-	19, // [19:26] is the sub-list for method output_type
-	12, // [12:19] is the sub-list for method input_type
+	19, // 19: hvatit.v1.AdminService.ListFeedback:input_type -> hvatit.v1.ListFeedbackRequest
+	20, // 20: hvatit.v1.AdminService.SetFeedbackStatus:input_type -> hvatit.v1.SetFeedbackStatusRequest
+	21, // 21: hvatit.v1.AdminService.GetFeedbackScreenshot:input_type -> hvatit.v1.GetFeedbackScreenshotRequest
+	2,  // 22: hvatit.v1.AdminService.ListUsers:output_type -> hvatit.v1.ListUsersResponse
+	4,  // 23: hvatit.v1.AdminService.SetAccess:output_type -> hvatit.v1.SetAccessResponse
+	6,  // 24: hvatit.v1.AdminService.PublishAnnouncement:output_type -> hvatit.v1.PublishAnnouncementResponse
+	8,  // 25: hvatit.v1.AdminService.GetSystemStatus:output_type -> hvatit.v1.GetSystemStatusResponse
+	11, // 26: hvatit.v1.AdminService.CreateInvite:output_type -> hvatit.v1.CreateInviteResponse
+	13, // 27: hvatit.v1.AdminService.ListInvites:output_type -> hvatit.v1.ListInvitesResponse
+	15, // 28: hvatit.v1.AdminService.RevokeInvite:output_type -> hvatit.v1.RevokeInviteResponse
+	22, // 29: hvatit.v1.AdminService.ListFeedback:output_type -> hvatit.v1.ListFeedbackResponse
+	23, // 30: hvatit.v1.AdminService.SetFeedbackStatus:output_type -> hvatit.v1.SetFeedbackStatusResponse
+	24, // 31: hvatit.v1.AdminService.GetFeedbackScreenshot:output_type -> hvatit.v1.GetFeedbackScreenshotResponse
+	22, // [22:32] is the sub-list for method output_type
+	12, // [12:22] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
@@ -1203,6 +1218,7 @@ func file_hvatit_v1_admin_proto_init() {
 		return
 	}
 	file_hvatit_v1_account_proto_init()
+	file_hvatit_v1_feedback_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

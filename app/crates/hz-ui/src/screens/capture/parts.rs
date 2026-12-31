@@ -34,35 +34,39 @@ pub enum HeaderEnd {
     Text(&'static str, Action),
 }
 
+/// The 36 round close button of a sheet on `subtle` (a 44 hit area).
+pub fn close_button(l: &Look, mark: &str, f: Action) -> AnyElement {
+    let p = l.p;
+    let pad = hit_pad(36.);
+    div()
+        .id(ElementId::Name(format!("{mark}-close").into()))
+        .relative()
+        .flex_none()
+        .p(px(pad))
+        .m(px(-pad))
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(t!("Закрыть", "Close"))
+        .child(
+            div()
+                .size(px(36.))
+                .rounded(px(18.))
+                .bg(p.subtle)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Ic::X, 20., p.ink2)),
+        )
+        .child(marks::mark(format!("{mark}-close")))
+        .on_click(move |_, w, cx| f(w, cx))
+        .into_any_element()
+}
+
 /// A sheet's title row as on the board: padding 12 4 `bottom`, `H2` and the close button (or a text action).
 pub fn sheet_header(l: &Look, mark: &str, title: &str, end: HeaderEnd, bottom: f32) -> Div {
     let p = l.p;
     let end = match end {
-        HeaderEnd::Close(f) => {
-            let pad = hit_pad(36.);
-            div()
-                .id(ElementId::Name(format!("{mark}-close").into()))
-                .relative()
-                .flex_none()
-                .p(px(pad))
-                .m(px(-pad))
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_label("Закрыть")
-                .child(
-                    div()
-                        .size(px(36.))
-                        .rounded(px(18.))
-                        .bg(p.subtle)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(Ic::X, 20., p.ink2)),
-                )
-                .child(marks::mark(format!("{mark}-close")))
-                .on_click(move |_, w, cx| f(w, cx))
-                .into_any_element()
-        }
+        HeaderEnd::Close(f) => close_button(l, mark, f),
         HeaderEnd::Text(label, f) => {
             let pad = hit_pad(18.);
             div()
@@ -183,6 +187,7 @@ pub fn popover(l: &Look, mark: &str, top: f32, items: Vec<MenuItem>, close: Acti
                 cx.stop_propagation();
                 close_layer(w, cx)
             })
+            .child(crate::shell::back::layer(close.clone()))
             .child(card),
     )
     .with_priority(1)
@@ -212,6 +217,7 @@ pub fn dialog_over(
             .bottom(px(-cover.1))
             .bg(p.overlay.scrim)
             .occlude()
+            .child(crate::shell::back::layer(cancel.clone()))
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 cancel(w, cx)
@@ -220,6 +226,19 @@ pub fn dialog_over(
     )
     .with_priority(2)
     .into_any_element()
+}
+
+/// «Нужен микрофон»: the title of the microphone primer and of S20's inline ask.
+pub fn mic_title() -> &'static str {
+    t!("Нужен микрофон", "Microphone needed")
+}
+
+/// Why the microphone: the body of the primer and of S20's inline ask.
+pub fn mic_body() -> &'static str {
+    t!(
+        "Нужен микрофон, чтобы наговорить еду. Запись уходит на сервер для расшифровки и не хранится.",
+        "To say what you ate I need the microphone. The recording goes to the server to be transcribed and isn't kept."
+    )
 }
 
 /// The microphone primer of the first recording (DESIGN.md S20).
@@ -234,15 +253,15 @@ pub fn mic_primer(
     dialog_over(
         l,
         mark,
-        "Нужен микрофон",
-        "Нужен микрофон, чтобы наговорить еду. Запись уходит на сервер для расшифровки и не хранится.",
+        mic_title(),
+        mic_body(),
         vec![
             Btn::new(
                 ElementId::Name(format!("{mark}-allow").into()),
                 BtnKind::Primary,
                 BtnSize::M,
             )
-            .label("Разрешить микрофон")
+            .label(t!("Разрешить микрофон", "Allow microphone"))
             .icon(Ic::Mic)
             .block()
             .mark(format!("{mark}-allow"))
@@ -253,7 +272,7 @@ pub fn mic_primer(
                 BtnKind::Tertiary,
                 BtnSize::M,
             )
-            .label("Не сейчас")
+            .label(t!("Не сейчас", "Not now"))
             .block()
             .mark(format!("{mark}-later"))
             .on_click(move |_, w, cx| later2(w, cx))
@@ -262,4 +281,22 @@ pub fn mic_primer(
         later,
         cover,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{Locale, with_locale};
+
+    #[test]
+    fn the_mic_ask_reads_in_both_languages() {
+        with_locale(Locale::Ru, || {
+            assert_eq!(mic_title(), "Нужен микрофон");
+            assert!(mic_body().starts_with("Нужен микрофон, чтобы"));
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(mic_title(), "Microphone needed");
+            assert!(mic_body().is_ascii(), "{}", mic_body());
+        });
+    }
 }

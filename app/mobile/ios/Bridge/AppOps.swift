@@ -5,11 +5,15 @@ import UIKit
 enum AppOps {
     static func register(_ table: inout [String: Bridge.Handler]) {
         table["app.info"] = { _ in try info() }
+        table["app.languages"] = { _ in languages() }
         table["app.open_settings"] = { _ in try await openSettings() }
         table["app.open_url"] = { args in try await openURL(args) }
         table["app.share_text"] = { args in try await shareText(args) }
         table["app.haptic"] = { args in try await haptic(args) }
+        table["app.status_bar"] = { args in try await statusBar(args) }
         table["app.keyboard"] = { args in try await keyboard(args) }
+        table["app.shake"] = { args in shake(args) }
+        table["app.screenshot"] = { args in try await screenshot(args) }
     }
 
     static func info() throws -> JSONObject {
@@ -28,6 +32,13 @@ enum AppOps {
             "cache_dir": paths.cache.path,
             "installation_id": try InstallationID.value(in: paths.data),
         ]
+    }
+
+    /// `app.languages`: the person's preferred languages in order ("en-US", "ru-RU"), as set in Settings → General
+    /// → Language & Region (or the app's own language there). Locale.current follows the bundle's localizations
+    /// instead, so it is not asked.
+    static func languages() -> JSONObject {
+        ["languages": Locale.preferredLanguages]
     }
 
     /// "27.2" or "27.2.1", like UIDevice.systemVersion (which is main-thread only).
@@ -57,7 +68,7 @@ enum AppOps {
     @MainActor
     static func openSettings() async throws -> JSONObject {
         guard let url = URL(string: UIApplication.openSettingsURLString) else {
-            throw BridgeError.unavailable("Настройки недоступны")
+            throw BridgeError.unavailable(L10n.tr("Настройки недоступны", "Settings are unavailable"))
         }
         _ = await UIApplication.shared.open(url)
         return [:]
@@ -67,7 +78,7 @@ enum AppOps {
     static func openURL(_ args: Args) async throws -> JSONObject {
         let text = try args.string("url")
         guard let url = URL(string: text), url.scheme != nil else {
-            throw BridgeError.invalidArgs("Неверная ссылка: \(text)")
+            throw BridgeError.invalidArgs(L10n.tr("Неверная ссылка: \(text)", "Invalid link: \(text)"))
         }
         let opened = await UIApplication.shared.open(url)
         return ["opened": opened]
@@ -100,8 +111,14 @@ enum AppOps {
         case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
         case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
         case "selection": UISelectionFeedbackGenerator().selectionChanged()
-        case let other: throw BridgeError.invalidArgs("Неизвестный вид отклика: \(other)")
+        case let other: throw BridgeError.invalidArgs(L10n.tr("Неизвестный вид отклика: \(other)", "Unknown haptic kind: \(other)"))
         }
+        return [:]
+    }
+
+    @MainActor
+    static func statusBar(_ args: Args) async throws -> JSONObject {
+        Chrome.shared.set(lightGlyphs: args.bool("light", default: false))
         return [:]
     }
 
@@ -111,10 +128,71 @@ enum AppOps {
         let show = args.bool("show", default: true)
         let kind = args.optionalString("kind") ?? "default"
         guard ["default", "number", "decimal", "email"].contains(kind) else {
-            throw BridgeError.invalidArgs("Неизвестный вид клавиатуры: \(kind)")
+            throw BridgeError.invalidArgs(L10n.tr("Неизвестный вид клавиатуры: \(kind)", "Unknown keyboard kind: \(kind)"))
         }
         kind.withCString { hz_ios_keyboard(show, $0) }
         return [:]
+    }
+}
+
+extension AppOps {
+    /// `app.shake` (ADR-0006 §5.1): the system's shake gesture reaches `HZWindow`, which posts `shake` while this
+    /// is on. Every iPhone has it; the person may have turned it off in Accessibility → Touch → Shake to Undo,
+    /// which the app cannot read, and Settings says so.
+    static func shake(_ args: Args) -> JSONObject {
+        Shake.enabled = args.bool("enabled", default: false)
+        return ["supported": true]
+    }
+
+    /// `app.screenshot` (ADR-0006 §4.2): the key window drawn into a JPEG in Caches/screenshots, its long side at
+    /// most `max_edge`. The Metal layer of gpui is drawn only when it keeps its contents; an empty (one-colour)
+    /// frame is `unavailable`, and the app goes without a screenshot.
+    @MainActor
+    static func screenshot(_ args: Args) async throws -> JSONObject {
+        guard let window = Presenter.keyWindow else {
+            throw BridgeError.unavailable(L10n.tr("Нет окна для снимка", "No window to capture"))
+        }
+        let maxEdge = CGFloat(try args.int("max_edge", default: 2048))
+        let quality = CGFloat(try args.double("quality", default: 0.8))
+        let size = window.bounds.size
+        guard size.width > 0, size.height > 0 else {
+            throw BridgeError.unavailable(L10n.tr("Окно пустое", "The window is empty"))
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(window.screen.scale, maxEdge / max(size.width, size.height))
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        guard let cg = image.cgImage, !Self.blank(cg), let data = image.jpegData(compressionQuality: quality) else {
+            throw BridgeError.unavailable(L10n.tr("Снимок экрана не получился", "The screenshot came out empty"))
+        }
+        let file = try AppPaths.cache("screenshots").appendingPathComponent("\(UUID().uuidString).jpg")
+        try data.write(to: file, options: .atomic)
+        return ["path": file.path, "width": cg.width, "height": cg.height]
+    }
+
+    /// One colour everywhere, sampled on a grid: the frame was not drawn.
+    private static func blank(_ image: CGImage) -> Bool {
+        let (w, h) = (16, 32)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let first = Array(pixels[0..<4])
+        return stride(from: 0, to: pixels.count, by: 4).allSatisfy { Array(pixels[$0..<$0 + 4]) == first }
+    }
+}
+
+/// Whether a shake is reported (`app.shake`); read on the main thread by `HZWindow`.
+enum Shake {
+    private static let lock = NSLock()
+    private static var on = false
+
+    static var enabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return on }
+        set { lock.lock(); on = newValue; lock.unlock() }
     }
 }
 
@@ -130,7 +208,7 @@ struct AppPaths {
             let cache = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             return AppPaths(data: data, cache: cache)
         } catch {
-            throw BridgeError.internal("Нет каталога данных приложения: \(error.localizedDescription)")
+            throw BridgeError.internal(L10n.tr("Нет каталога данных приложения: \(error.localizedDescription)", "No app data folder: \(error.localizedDescription)"))
         }
     }
 
@@ -159,7 +237,7 @@ enum InstallationID {
         do {
             try Data(id.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
-            throw BridgeError.internal("Не удалось сохранить идентификатор установки: \(error.localizedDescription)")
+            throw BridgeError.internal(L10n.tr("Не удалось сохранить идентификатор установки: \(error.localizedDescription)", "Couldn't save the installation id: \(error.localizedDescription)"))
         }
         return id
     }

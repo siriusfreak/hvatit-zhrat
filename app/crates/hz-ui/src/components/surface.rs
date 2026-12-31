@@ -1,134 +1,31 @@
 //! Surfaces (DESIGN.md §9.5, §9.19): card, group and list row; section header; banners, empty states and the
-//! skeleton; the porcelain plate illustration with an icon in its well.
+//! skeleton; the enamel plate illustration with an icon in it.
 
 use gpui::{
     AnyElement, Div, ElementId, Hsla, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, linear_color_stop, linear_gradient,
-    prelude::FluentBuilder as _, px, relative,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 
-use super::{col, overline, pulse, row, text};
+use super::{col, pulse, row, section_title, text};
 use crate::{
     design::{
-        ASIDE_S, BODY, BODY_M, CAPTION, H2, LABEL, Look, R_CARD, R_GROUP, R_LG, R_XS,
-        SECTION_ABOVE, SECTION_BELOW, sh1, sh2,
+        BODY, BODY_M, CAPTION, H2, LABEL, Look, R_CARD, R_GROUP, R_LG, R_XS, RIM_GAP, RIM_PIC,
+        SECTION_ABOVE, SECTION_BELOW, sh2,
     },
     icons::{Ic, icon, icon_w},
 };
 
-/// A card: `surface`, 1 px `line`, radius 20, SH1. Padding is the caller's (12–16).
+/// A card: flat white enamel, `surface`, radius 20, no edge and no shadow. Padding is the caller's (12–16).
 pub fn card(l: &Look) -> Div {
-    let p = l.p;
-    col()
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.line)
-        .rounded(px(R_CARD))
-        .shadow(sh1(&p))
+    col().bg(l.p.surface).rounded(px(R_CARD))
 }
 
-/// A list group: radius 18, rows separated by 1 px `line` (each row after the first draws its top hairline).
+/// A list group: radius 20, rows separated by 1 px `line` (each row after the first draws its top hairline).
 pub fn group(l: &Look) -> Div {
-    let p = l.p;
-    col()
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.line)
-        .rounded(px(R_GROUP))
-        .overflow_hidden()
+    col().bg(l.p.surface).rounded(px(R_GROUP)).overflow_hidden()
 }
 
-/// What a list row shows at its end.
-pub enum Trailing {
-    None,
-    /// A value in `LABEL` `ink3`.
-    Value(SharedString),
-    /// `chevron-right` 18 `ink3`.
-    Chevron,
-    /// A value and the chevron.
-    ValueChevron(SharedString),
-    Element(AnyElement),
-}
-
-/// A list row: min height 52 (two lines 56), padding 0 16, gap 12; leading icon 20 `ink2`, title `BODY`,
-/// subtitle `CAPTION` `ink3`, a trailing value, toggle or chevron. Danger rows: icon and title in `bad_ink`, no
-/// chevron. At text scale ≥ 1,2 the trailing value moves under the title.
-pub struct ListRow {
-    pub id: ElementId,
-    pub icon: Option<Ic>,
-    pub title: SharedString,
-    pub subtitle: Option<SharedString>,
-    pub trailing: Trailing,
-    pub danger: bool,
-    pub first: bool,
-}
-
-impl ListRow {
-    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
-        Self {
-            id: id.into(),
-            icon: None,
-            title: title.into(),
-            subtitle: None,
-            trailing: Trailing::None,
-            danger: false,
-            first: false,
-        }
-    }
-
-    pub fn render(self, l: &Look, on_click: Option<super::OnClick>) -> gpui::Stateful<Div> {
-        let p = l.p;
-        let (title_c, icon_c) = if self.danger {
-            (p.bad_ink, p.bad_ink)
-        } else {
-            (p.ink, p.ink2)
-        };
-        let large = l.large_text();
-        let (value, chevron, element) = match self.trailing {
-            Trailing::None => (None, false, None),
-            Trailing::Value(v) => (Some(v), false, None),
-            Trailing::Chevron => (None, true, None),
-            Trailing::ValueChevron(v) => (Some(v), true, None),
-            Trailing::Element(e) => (None, false, Some(e)),
-        };
-        let chevron = chevron && !self.danger;
-        let two_lines = self.subtitle.is_some() || (large && value.is_some());
-        let mut texts =
-            col()
-                .flex_1()
-                .min_w_0()
-                .child(text(l, BODY.sized(15., 20.), title_c, self.title));
-        if let Some(s) = self.subtitle {
-            texts = texts.child(text(l, CAPTION, p.ink3, s));
-        }
-        if large && let Some(v) = value.clone() {
-            texts = texts.child(text(l, LABEL, p.ink3, v));
-        }
-        row()
-            .id(self.id)
-            .gap(px(12.))
-            .min_h(px(if two_lines { 56. } else { 52. }))
-            .px(px(16.))
-            .py(px(6.))
-            .when(!self.first, |d| d.border_t_1().border_color(p.line))
-            .when_some(self.icon, |d, ic| d.child(icon(ic, 20., icon_c)))
-            .child(texts)
-            .when(!large, |d| {
-                d.when_some(value, |d, v| {
-                    d.child(text(l, LABEL, p.ink3, v).whitespace_nowrap())
-                })
-            })
-            .children(element)
-            .when(chevron, |d| d.child(icon(Ic::ChevronRight, 18., p.ink3)))
-            .when_some(on_click, |d, f| {
-                d.cursor_pointer()
-                    .active(move |s| s.bg(p.subtle))
-                    .on_click(f)
-            })
-    }
-}
-
-/// An overline section header inside a list: 14 above, 6 below, 4 from the sides; an optional right element.
+/// A section header inside a list ([`section_title`]): 18 above, 8 below, 4 from the sides; an optional right element.
 pub fn section(l: &Look, title: &str, right: Option<AnyElement>) -> Div {
     row()
         .justify_between()
@@ -136,7 +33,7 @@ pub fn section(l: &Look, title: &str, right: Option<AnyElement>) -> Div {
         .pt(px(SECTION_ABOVE))
         .pb(px(SECTION_BELOW))
         .px(px(4.))
-        .child(overline(l, title))
+        .child(section_title(l, title))
         .children(right)
 }
 
@@ -152,7 +49,7 @@ pub enum BannerKind {
     Water,
 }
 
-/// A banner: radius 14, padding 10–12, icon + text + an optional action in `LABEL` `accent_ink`.
+/// A banner: radius 18, padding 10–12, icon + text + an optional action in `LABEL` `accent_ink`.
 pub fn banner(
     l: &Look,
     id: impl Into<ElementId>,
@@ -238,15 +135,15 @@ pub fn load_error(
         ic,
         None,
         &error.message,
-        Some(("Повторить", retry)),
+        Some((t!("Повторить", "Retry"), retry)),
         Some(format!("{id}-retry")),
     )
 }
 
-/// The porcelain plate with an icon in its well (illustration for empty and waiting states).
-pub fn plate_art(l: &Look, ic: Ic, size: f32) -> Div {
+/// Anything round with the rim of a round photo ([`PhotoTile::round`](crate::photo::PhotoTile::round)) around it:
+/// the picture of what has no photo. As there, the rim lies 4,5 outside the box.
+pub fn ringed(l: &Look, size: f32, fill: Hsla, child: impl gpui::IntoElement) -> Div {
     let p = l.p;
-    let well = size - 34.;
     div()
         .relative()
         .flex_none()
@@ -254,40 +151,54 @@ pub fn plate_art(l: &Look, ic: Ic, size: f32) -> Div {
         .child(
             div()
                 .absolute()
-                .inset_0()
+                .inset(px(-(RIM_GAP + RIM_PIC)))
                 .rounded_full()
-                .bg(linear_gradient(
-                    145.,
-                    linear_color_stop(p.surface_raised, 0.),
-                    linear_color_stop(p.well, 1.),
-                ))
-                .shadow(sh2(&p))
-                .border_1()
-                .border_color(p.line),
+                .bg(p.surface)
+                .border(px(RIM_PIC))
+                .border_color(p.rim),
         )
         .child(
             div()
-                .absolute()
-                .top(px(17.))
-                .left(px(17.))
-                .size(px(well))
+                .relative()
+                .size_full()
                 .rounded_full()
-                .bg(p.well)
-                .border_1()
-                .border_color(p.line),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
+                .bg(fill)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon_w(ic, size * 40. / 150., 1.8, p.accent_ink)),
+                .child(child),
         )
 }
 
-/// An empty state: plate illustration, `H2` title, `BODY` `ink2`, an optional joke in `ASIDE_S`.
+/// The enamel plate with an icon in it (illustration for empty and waiting states): white, the cobalt rim at the
+/// edge and its faint second line inside.
+pub fn plate_art(l: &Look, ic: Ic, size: f32) -> Div {
+    let p = l.p;
+    let inner = size * 0.09;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .bg(p.surface)
+        .border(px((size / 60.).clamp(1.5, 3.)))
+        .border_color(p.rim)
+        .shadow(sh2(&p))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .absolute()
+                .inset(px(inner))
+                .rounded_full()
+                .border(px(RIM_PIC))
+                .border_color(p.rim.opacity(0.35)),
+        )
+        .child(icon_w(ic, size * 40. / 150., 1.8, p.accent_ink))
+}
+
+/// An empty state: plate illustration, `H2` title, `BODY` `ink2`, an optional second line in `BODY`.
 pub fn empty_state(
     l: &Look,
     ic: Ic,
@@ -309,11 +220,7 @@ pub fn empty_state(
                 .w_full()
                 .text_center(),
         )
-        .children(joke.map(|j| {
-            text(l, ASIDE_S, p.ink2, j.to_string())
-                .w_full()
-                .text_center()
-        }))
+        .children(joke.map(|j| text(l, BODY, p.ink2, j.to_string()).w_full().text_center()))
 }
 
 /// A skeleton line: `subtle`, radius 6, pulsing.
@@ -329,7 +236,7 @@ pub fn skeleton_line(l: &Look, id: impl Into<ElementId>, width: f32, height: f32
     )
 }
 
-/// A skeleton card (loading lists): a 56 tile and two lines.
+/// A skeleton card (loading lists): a round photo and two lines.
 pub fn skeleton_card(l: &Look, id: &str) -> Div {
     let p = l.p;
     card(l).p(px(12.)).child(
@@ -338,7 +245,7 @@ pub fn skeleton_card(l: &Look, id: &str) -> Div {
             .child(pulse(
                 l,
                 ElementId::Name(format!("{id}-tile").into()),
-                div().size(px(56.)).rounded(px(12.)).bg(p.subtle),
+                div().size(px(48.)).rounded_full().bg(p.subtle),
             ))
             .child(
                 col()

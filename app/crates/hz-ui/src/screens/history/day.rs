@@ -1,9 +1,9 @@
 //! S24 · День — `/day/:date` (DESIGN.md §10).
 //!
-//! Top bar «‹ История» · «пт, 25 декабря». The day's card: plate 128 («+600 перебор»), «2 700» «из 2 100 ккал»,
+//! Top bar «‹ История» · «пт, 25 декабря». The day, open on the page: plate 128 («+600 перебор»), «2 700» «из 2 100 ккал»,
 //! the macro line and the tag of the day; what the bank did with its balance («Перебор разложен на 3 дня по
-//! −200 — сегодня, завтра и в пн.» · «Банк»); the meals; water and steps; «Добавить в этот день» (the text
-//! sheet). `GetDay(date)` fills it; until then the card is a skeleton.
+//! −200 — сегодня, завтра и в пн.» · «Банк»); the meals with their round photos; water and steps; «Добавить в этот день» (the text
+//! sheet). `GetDay(date)` fills it; until then it is a skeleton.
 
 use std::rc::Rc;
 
@@ -15,13 +15,13 @@ use gpui::{
 use jiff::civil::Date;
 
 use super::model::{PastDay, long_label, short_label, water_amount};
+use crate::components::meters::verdict;
 use crate::{
     components::{
         Action, Btn, BtnKind, BtnSize,
-        chips::{TagKind, tag},
         chrome::top_bar,
         col,
-        plate::{DAY, plate},
+        plate::{DAY, PlateView},
         row,
         surface::{card, skeleton_card},
         text,
@@ -30,7 +30,7 @@ use crate::{
     fmt::{self, Clock},
     icons::{Ic, icon},
     marks,
-    model::Light,
+    model::day::Slice,
     screens::today::today::meal_row,
     shell::{
         Env,
@@ -56,37 +56,29 @@ impl DayScreen {
     }
 }
 
-/// The plate, the numbers and the tag.
+/// The plate, the numbers and what they come to.
 fn summary_card(l: &Look, d: &PastDay, today: Date) -> Div {
     let p = l.p;
-    let verdict = d.verdict(today).map(|(word, light)| {
-        let (kind, ic) = match light {
-            Light::Good => (TagKind::Good, Ic::Check),
-            Light::Warn => (TagKind::Warn, Ic::TriangleAlert),
-            Light::Bad => (TagKind::Bad, Ic::TriangleAlert),
-        };
-        tag(l, kind, Some(ic), word).mt(px(2.))
-    });
-    // The 128 plate's well holds 26 / 30 at ×1,0; from ×1,2 the plate grows with the text, so its centre
+    // The plate says «+600 перебор» itself.
+    let said = d
+        .verdict(today)
+        .filter(|_| d.plate.eaten <= d.plate.effective)
+        .map(|(word, light)| verdict(l, word, Some(light)).mt(px(2.)));
+    // The 128 plate's middle holds 23 / 27 at ×1,0; from ×1,2 the plate grows with the text, so its centre
     // still fits inside the rim.
     let size = if l.large_text() {
-        ((DAY.0 * l.text_scale).round(), DAY.1)
+        (DAY * l.text_scale).round()
     } else {
         DAY
     };
-    card(l)
-        .flex_row()
-        .items_center()
-        .gap(px(14.))
-        .p(px(14.))
-        .child(plate(
-            l,
-            "day-plate",
-            d.plate,
-            size,
-            d.plate.a11y_value(&[]),
-            None,
-        ))
+    row()
+        .gap(px(18.))
+        .px(px(4.))
+        .py(px(6.))
+        .child(
+            PlateView::new("day-plate", d.plate, size, d.plate.a11y_value(&[]))
+                .slices(d.meals.iter().map(Slice::meal).collect()),
+        )
         .child(
             col()
                 .flex_1()
@@ -95,7 +87,7 @@ fn summary_card(l: &Look, d: &PastDay, today: Date) -> Div {
                 .child(text(l, NUM_L, p.ink, fmt::int(d.plate.eaten)))
                 .child(text(l, CAPTION, p.ink3, d.of_line()))
                 .child(text(l, CAPTION, p.ink2, d.macros.line()))
-                .children(verdict),
+                .children(said),
         )
 }
 
@@ -123,7 +115,7 @@ fn bank_card(l: &Look, env: &Env, note: &str) -> Div {
                 .text_color(p.accent_ink)
                 .cursor_pointer()
                 .role(Role::Link)
-                .child("Банк")
+                .child(Route::Bank.title())
                 .child(marks::mark("day-bank"))
                 .on_click(move |_, _, cx| nav.update(cx, |n, cx| n.select(Tab::Bank, cx))),
         )
@@ -147,7 +139,7 @@ fn water_steps(l: &Look, d: &PastDay) -> Option<Div> {
                             l,
                             CAPTION,
                             p.water_ink,
-                            format!("{} воды", water_amount(d.water_ml)),
+                            tf!("{} воды", "{} of water", water_amount(d.water_ml)),
                         )),
                 )
             })
@@ -193,7 +185,7 @@ impl Render for DayScreen {
                 self.date,
             );
             Btn::new("day-add", BtnKind::Secondary, BtnSize::M)
-                .label("Добавить в этот день")
+                .label(t!("Добавить в этот день", "Add to this day"))
                 .icon(Ic::Plus)
                 .block()
                 .mark("day-add")
@@ -232,7 +224,10 @@ impl Render for DayScreen {
                     &l,
                     CAPTION,
                     p.ink2,
-                    "В этот день ничего не записано.",
+                    t!(
+                        "В этот день ничего не записано.",
+                        "Nothing was logged on this day."
+                    ),
                 )));
             }
             Some(d) => {

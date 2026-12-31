@@ -101,9 +101,13 @@ impl PhotoSource for LivePhotos {
                     bytes,
                 });
             }
+            // A container's thumbnail asks for its part of the photo (`#crop=…`, ADR-0005); a server without
+            // crops sends the whole photo.
+            let (photo_key, crop) = hz_core::containers::Crop::split_key(&key);
             let req = pb::GetPhotoRequest {
-                key: key.clone(),
+                key: photo_key.to_string(),
                 max_edge: max_edge as i32,
+                crop: crop.map(|c| c.to_pb()),
             };
             let resp = match core
                 .api

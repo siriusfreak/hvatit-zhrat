@@ -33,6 +33,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 )
 
 // Identifiers of the app (ADR-0001, A17).
@@ -45,7 +46,7 @@ const (
 const DefaultInstanceName = "Хватит жрать"
 
 // policyUpdated is the date of the last change of the privacy policy, shown on the page.
-const policyUpdated = "26 декабря 2026"
+const policyUpdated = "29 декабря 2026"
 
 // Placeholders stand where the operator's details go until they are configured: visible on purpose, so an
 // operator who forgot them sees it on their own pages.
@@ -102,6 +103,12 @@ type Config struct {
 	// privacy policy states the criteria instead.
 	LogRetention    string
 	BackupRetention string
+	// FeedbackRetentionDays: reports marked done are removed this many days after they came (FEEDBACK_RETENTION_DAYS);
+	// 0 = kept until the account is deleted.
+	FeedbackRetentionDays int
+	// FeedbackTelegram: new reports are also sent to the administrators in Telegram (a bot token and
+	// TELEGRAM_ADMIN_USERS); those copies stay in their chats, and the privacy policy says so.
+	FeedbackTelegram bool
 
 	// PagesDir holds *.tmpl that replace the embedded templates of the same name ("" = none).
 	PagesDir string
@@ -147,6 +154,11 @@ type pageData struct {
 	WebSearch   bool
 	LogsKept    string // LOG_RETENTION; "" = the criteria
 	BackupsKept string // BACKUP_RETENTION; "" = the criteria
+	// FeedbackKept, FeedbackKeptEN: how long a report marked done is kept («180 дней», "180 days"); "" = until
+	// the account is deleted.
+	FeedbackKept   string
+	FeedbackKeptEN string
+	FeedbackTG     bool // Config.FeedbackTelegram
 
 	// The link page.
 	Code       string       // a valid key, formatted XXXX-XXXX
@@ -275,7 +287,7 @@ func New(cfg Config) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /{$}", s.static("index", "«"+name+"» — дневник питания, который ведёт себя сам",
-		"Фото еды превращаются в записи дневника сами: приложение считает калории и БЖУ, вам остаётся подтвердить."))
+		"Фото еды превращаются в записи дневника сами: приложение считает калории и БЖУ, вам остаётся нажать «Записать»."))
 	mux.HandleFunc("GET /privacy", s.static("privacy", "Политика конфиденциальности — «"+name+"»",
 		"Какие данные собирает приложение «Хватит жрать» на этом сервере, зачем, где они хранятся и как их удалить."))
 	mux.HandleFunc("GET /support", s.static("support", "Поддержка — «"+name+"»",
@@ -364,6 +376,11 @@ func (s *site) data(page, title, description string) pageData {
 		AuthMode: c.AuthMode, LoginHost: c.LoginHost,
 		Voice: c.Voice, VoiceHost: c.VoiceHost, VoiceOwn: c.VoiceSelfHosted, WebSearch: c.WebSearch,
 		LogsKept: strings.TrimSpace(c.LogRetention), BackupsKept: strings.TrimSpace(c.BackupRetention),
+		FeedbackTG: c.FeedbackTelegram,
+	}
+	if c.FeedbackRetentionDays > 0 {
+		d.FeedbackKept = strings.ReplaceAll(i18n.RU.Days(c.FeedbackRetentionDays), "\u00A0", " ")
+		d.FeedbackKeptEN = strings.ReplaceAll(i18n.EN.Days(c.FeedbackRetentionDays), "\u00A0", " ")
 	}
 	if operator == "" {
 		d.Operator = OperatorPlaceholder

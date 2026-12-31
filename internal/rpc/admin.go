@@ -14,6 +14,7 @@ import (
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
 
@@ -59,7 +60,7 @@ func (s *adminServer) admin(ctx context.Context) (Caller, error) {
 		return Caller{}, err
 	}
 	if !c.IsAdmin {
-		return Caller{}, status.Error(codes.PermissionDenied, "Только для администратора.")
+		return Caller{}, status.Error(codes.PermissionDenied, i18n.Tr(ctx, "Только для администратора.", "Admins only."))
 	}
 	return c, nil
 }
@@ -122,30 +123,30 @@ func (s *adminServer) SetAccess(ctx context.Context, req *hzv1.SetAccessRequest)
 	}
 	access, ok := AccessFromProto(req.GetAccess())
 	if !ok {
-		return nil, status.Error(codes.InvalidArgument, "Укажите доступ: одобрен, ожидает или закрыт")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Укажите доступ: одобрен, ожидает или закрыт", "Choose the access: approved, pending or blocked"))
 	}
 	target := req.GetUserId()
 	if target == 0 {
-		return nil, status.Error(codes.InvalidArgument, "Не указан пользователь")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Не указан пользователь", "No user given"))
 	}
 	if target == c.UserID {
-		return nil, status.Error(codes.FailedPrecondition, "Свой доступ менять нельзя")
+		return nil, status.Error(codes.FailedPrecondition, i18n.Tr(ctx, "Свой доступ менять нельзя", "You can't change your own access"))
 	}
 	// A Telegram administrator of the configuration is approved again on their next call (as in the bot), so
 	// closing their access would change nothing but end their device sessions: it is refused as what it is.
 	if access != domain.AccessApproved && slices.Contains(s.d.AdminTGIDs, target) {
-		return nil, status.Error(codes.FailedPrecondition, msgSeedAdmin)
+		return nil, status.Error(codes.FailedPrecondition, say(ctx, msgSeedAdmin))
 	}
 	before, err := s.d.Store.UserUsage(ctx, target)
 	if errors.Is(err, postgres.ErrUserNotFound) {
-		return nil, status.Error(codes.NotFound, "Пользователь не найден")
+		return nil, status.Error(codes.NotFound, i18n.Tr(ctx, "Пользователь не найден", "User not found"))
 	}
 	if err != nil {
 		return nil, s.d.Internal(ctx, "set access: read", err)
 	}
 	if err := s.d.Store.SetAccess(ctx, target, access); err != nil {
 		if errors.Is(err, postgres.ErrUserNotFound) {
-			return nil, status.Error(codes.NotFound, "Пользователь не найден")
+			return nil, status.Error(codes.NotFound, i18n.Tr(ctx, "Пользователь не найден", "User not found"))
 		}
 		return nil, s.d.Internal(ctx, "set access", err)
 	}
@@ -179,14 +180,14 @@ func (s *adminServer) PublishAnnouncement(ctx context.Context, req *hzv1.Publish
 	}
 	text := strings.TrimSpace(strings.ReplaceAll(req.GetText(), "\r\n", "\n"))
 	if text == "" {
-		return nil, status.Error(codes.InvalidArgument, "Текст объявления пустой")
+		return nil, status.Error(codes.InvalidArgument, i18n.Tr(ctx, "Текст объявления пустой", "The announcement is empty"))
 	}
 	if n := utf8.RuneCountInString(text); n > maxAnnouncementRunes {
-		return nil, status.Errorf(codes.InvalidArgument, "Слишком длинное объявление: %d символов, можно до %d", n, maxAnnouncementRunes)
+		return nil, status.Error(codes.InvalidArgument, i18n.Trf(ctx, "Слишком длинное объявление: %d символов, можно до %d", "The announcement is too long: %d characters, up to %d allowed", n, maxAnnouncementRunes))
 	}
 	if req.GetTelegram() && s.d.Telegram == nil {
 		// Checked before storing: a retry after this error must not publish twice.
-		return nil, status.Error(codes.FailedPrecondition, "Telegram на сервере не настроен — отправьте объявление только в приложение")
+		return nil, status.Error(codes.FailedPrecondition, i18n.Tr(ctx, "Telegram на сервере не настроен — отправьте объявление только в приложение", "Telegram isn't set up on the server — send the announcement to the app only"))
 	}
 	a, err := s.d.Store.InsertAnnouncement(ctx, text, c.UserID)
 	if err != nil {
@@ -234,7 +235,7 @@ func (s *adminServer) GetSystemStatus(ctx context.Context, _ *hzv1.GetSystemStat
 			resp.StorageError = lastErr.Error()
 		}
 	} else {
-		resp.StorageError = "хранилище фото не настроено"
+		resp.StorageError = i18n.Tr(ctx, "хранилище фото не настроено", "photo storage isn't set up")
 	}
 	return resp, nil
 }
@@ -242,19 +243,19 @@ func (s *adminServer) GetSystemStatus(ctx context.Context, _ *hzv1.GetSystemStat
 // --- invites (HZ_AUTH=local) ---
 
 // msgSeedAdmin: SetAccess of an administrator named by the server's configuration.
-const msgSeedAdmin = "Этого администратора назначает конфигурация сервера (TELEGRAM_ADMIN_USERS) — закрыть ему доступ здесь нельзя"
+var msgSeedAdmin = i18n.T("Этого администратора назначает конфигурация сервера (TELEGRAM_ADMIN_USERS) — закрыть ему доступ здесь нельзя", "This admin is set by the server's configuration (TELEGRAM_ADMIN_USERS) — they can't be blocked here")
 
 // Russian messages of the invites.
-const (
-	msgInvitesNotHere = "Приглашения работают только при входе по приглашениям (HZ_AUTH=local): на этом сервере людей впускает сервис входа"
-	msgInviteTTL      = "Срок приглашения — от 1 до 720 часов (по умолчанию 168, неделя)"
-	msgInviteNoUser   = "Пользователь не найден"
-	msgInviteBlocked  = "Пользователь заблокирован — сначала откройте ему доступ"
-	msgInviteNoID     = "Не указано приглашение"
-	msgInviteGone     = "Приглашение не найдено"
-	msgInviteSpent    = "Приглашение уже использовано — отозвать его нельзя. Чтобы закрыть человеку доступ, заблокируйте его в списке людей: его входы на всех устройствах завершатся."
+var (
+	msgInvitesNotHere = i18n.T("Приглашения работают только при входе по приглашениям (HZ_AUTH=local): на этом сервере людей впускает сервис входа", "Invites work only when the server signs people in by invite (HZ_AUTH=local): on this server people get in through the sign-in service")
+	msgInviteTTL      = i18n.T("Срок приглашения — от 1 до 720 часов (по умолчанию 168, неделя)", "An invite lasts 1 to 720 hours (168 by default, a week)")
+	msgInviteNoUser   = i18n.T("Пользователь не найден", "User not found")
+	msgInviteBlocked  = i18n.T("Пользователь заблокирован — сначала откройте ему доступ", "The user is blocked — unblock them first")
+	msgInviteNoID     = i18n.T("Не указано приглашение", "No invite given")
+	msgInviteGone     = i18n.T("Приглашение не найдено", "Invite not found")
+	msgInviteSpent    = i18n.T("Приглашение уже использовано — отозвать его нельзя. Чтобы закрыть человеку доступ, заблокируйте его в списке людей: его входы на всех устройствах завершатся.", "The invite has already been used — it can't be revoked. To close someone's access, block them in the list of people: their sign-ins on every device will end.")
 	// msgInviteNotYours: a device invite opens that person's diary; %d is their user id.
-	msgInviteNotYours = "Новое устройство можно добавить только себе. Другому человеку его добавляет оператор сервера: foodbot invite --for-user %d"
+	msgInviteNotYours = i18n.T("Новое устройство можно добавить только себе. Другому человеку его добавляет оператор сервера: foodbot invite --for-user %d", "You can add a new device only for yourself. For someone else, the server operator adds it: foodbot invite --for-user %d")
 )
 
 // inviter is the administrator of an invite call on a server with invites.
@@ -264,7 +265,7 @@ func (s *adminServer) inviter(ctx context.Context) (Caller, error) {
 		return Caller{}, err
 	}
 	if s.d.Auth.mode() != AuthModeLocal {
-		return Caller{}, status.Error(codes.FailedPrecondition, msgInvitesNotHere)
+		return Caller{}, status.Error(codes.FailedPrecondition, say(ctx, msgInvitesNotHere))
 	}
 	return c, nil
 }
@@ -294,7 +295,7 @@ func (s *adminServer) CreateInvite(ctx context.Context, req *hzv1.CreateInviteRe
 	}
 	hours := req.GetTtlHours()
 	if hours < 0 || hours > int32(accounts.InviteMaxTTL/time.Hour) {
-		return nil, status.Error(codes.InvalidArgument, msgInviteTTL)
+		return nil, status.Error(codes.InvalidArgument, say(ctx, msgInviteTTL))
 	}
 	inv, code, err := s.accounts(ctx).CreateInvite(ctx, accounts.InviteParams{
 		DisplayName: req.GetDisplayName(),
@@ -305,13 +306,13 @@ func (s *adminServer) CreateInvite(ctx context.Context, req *hzv1.CreateInviteRe
 	})
 	switch {
 	case errors.Is(err, accounts.ErrInviteTTL):
-		return nil, status.Error(codes.InvalidArgument, msgInviteTTL)
+		return nil, status.Error(codes.InvalidArgument, say(ctx, msgInviteTTL))
 	case errors.Is(err, accounts.ErrInviteNotYours):
-		return nil, status.Errorf(codes.PermissionDenied, msgInviteNotYours, req.GetForUserId())
+		return nil, status.Errorf(codes.PermissionDenied, say(ctx, msgInviteNotYours), req.GetForUserId())
 	case errors.Is(err, accounts.ErrInviteUserUnknown):
-		return nil, status.Error(codes.NotFound, msgInviteNoUser)
+		return nil, status.Error(codes.NotFound, say(ctx, msgInviteNoUser))
 	case errors.Is(err, accounts.ErrInviteUserBlocked):
-		return nil, status.Error(codes.FailedPrecondition, msgInviteBlocked)
+		return nil, status.Error(codes.FailedPrecondition, say(ctx, msgInviteBlocked))
 	case err != nil:
 		return nil, s.d.Internal(ctx, "create invite", err)
 	}
@@ -344,14 +345,14 @@ func (s *adminServer) RevokeInvite(ctx context.Context, req *hzv1.RevokeInviteRe
 		return nil, err
 	}
 	if req.GetInviteId() <= 0 {
-		return nil, status.Error(codes.InvalidArgument, msgInviteNoID)
+		return nil, status.Error(codes.InvalidArgument, say(ctx, msgInviteNoID))
 	}
 	err := s.accounts(ctx).RevokeInvite(ctx, req.GetInviteId())
 	switch {
 	case errors.Is(err, accounts.ErrInviteNotFound):
-		return nil, status.Error(codes.NotFound, msgInviteGone)
+		return nil, status.Error(codes.NotFound, say(ctx, msgInviteGone))
 	case errors.Is(err, accounts.ErrInviteUsed):
-		return nil, status.Error(codes.FailedPrecondition, msgInviteSpent)
+		return nil, status.Error(codes.FailedPrecondition, say(ctx, msgInviteSpent))
 	case err != nil:
 		return nil, s.d.Internal(ctx, "revoke invite", err)
 	}

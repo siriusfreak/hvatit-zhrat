@@ -1,6 +1,6 @@
 //! S23 · История — `/history` (DESIGN.md §10).
 //!
-//! Top bar «‹ Сегодня» · «История»; «Неделя / Месяц»; the week card «неделя · 19–25 декабря», «2 090 ккал в
+//! Top bar «‹ Сегодня» · «История»; «Неделя / Месяц»; the week, open on the page: «неделя · 19–25 декабря», «2 090 ккал в
 //! день в среднем» and the week in words; then the month of mini plates (the day's rim in its status colour,
 //! a dashed rim for a day not fully logged, the bare track for a day without entries, today in `accent_ink`)
 //! with its legend, or the seven days of the week as rows. A day opens S24.
@@ -12,26 +12,27 @@ use std::{
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use jiff::civil::Date;
 
 use super::{
     model::{
-        DayState, DaySummary, WEEKDAYS, WeekSummary, month_cells, month_span, month_title,
-        range_label, short_label,
+        DayState, DaySummary, WeekSummary, month_cells, month_span, month_title, range_label,
+        short_label, weekdays,
     },
     store::{HistoryMode, HistoryStore},
 };
+use crate::components::chrome::fade_under;
+use crate::components::meters::verdict;
 use crate::{
     components::{
         Action,
         chrome::top_bar,
         col,
         controls::segmented,
-        meters::light_colours,
-        overline,
+        dateline,
         plate::mini_ring,
         pulse, row,
         surface::{card, group, skeleton_line},
@@ -50,6 +51,7 @@ use crate::{
 
 pub struct HistoryScreen {
     env: Env,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -61,7 +63,11 @@ impl HistoryScreen {
             cx.notify()
         })];
         env.stores.history.update(cx, |h, cx| h.ensure_visible(cx));
-        Self { env, _subs: subs }
+        Self {
+            env,
+            scroll: ScrollHandle::new(),
+            _subs: subs,
+        }
     }
 }
 
@@ -71,8 +77,9 @@ struct Snapshot {
     mode: HistoryMode,
     month: (i16, i8),
     can_forward: bool,
+    /// Of the week shown, or of the month up to today.
     week: WeekSummary,
-    /// The week card's days are all known.
+    /// Its days are all known.
     week_known: bool,
     /// The days of the month or week on screen.
     days: HashMap<Date, DaySummary>,
@@ -101,7 +108,8 @@ impl Snapshot {
                 Err(_) => break,
             }
         }
-        let week_known = h.range_known(h.week_start(), h.week_end);
+        let span = h.summary_span();
+        let week_known = h.range_known(span.0, span.1);
         let failed = h
             .failure()
             .filter(|_| !unknown.is_empty() || !week_known)
@@ -111,7 +119,7 @@ impl Snapshot {
             mode: h.mode,
             month: h.month,
             can_forward: h.can_go_forward(),
-            week: h.week(),
+            week: h.overview(),
             week_known,
             days: h.range(from, to).into_iter().map(|d| (d.date, d)).collect(),
             unknown,
@@ -183,8 +191,14 @@ fn chevron(
 /// ‹ › for the month card or the week list.
 fn chevrons(l: &Look, history: &Entity<HistoryStore>, s: &Snapshot) -> Div {
     let (back, ahead) = match s.mode {
-        HistoryMode::Month => ("Предыдущий месяц", "Следующий месяц"),
-        HistoryMode::Week => ("Предыдущая неделя", "Следующая неделя"),
+        HistoryMode::Month => (
+            t!("Предыдущий месяц", "Previous month"),
+            t!("Следующий месяц", "Next month"),
+        ),
+        HistoryMode::Week => (
+            t!("Предыдущая неделя", "Previous week"),
+            t!("Следующая неделя", "Next week"),
+        ),
     };
     row()
         .gap(px(4.))
@@ -206,14 +220,15 @@ fn chevrons(l: &Look, history: &Entity<HistoryStore>, s: &Snapshot) -> Div {
         ))
 }
 
-/// The week card: overline, the average and the week in words; a skeleton until its days are known.
-fn week_card(l: &Look, w: &WeekSummary, today: Date, known: bool) -> Div {
+/// The week, open on the page: dateline, the average and the week in words; a skeleton until its days are known.
+fn week_card(l: &Look, w: &WeekSummary, overline: String, known: bool) -> Div {
     let p = l.p;
     if !known {
-        return card(l)
-            .p(px(14.))
+        return col()
+            .px(px(4.))
+            .py(px(6.))
             .gap(px(10.))
-            .child(overline(l, &w.overline(today)))
+            .child(dateline(l, &overline))
             .child(skeleton_line(l, "history-week-a", 0.45, 28.))
             .child(skeleton_line(l, "history-week-b", 0.85, 12.));
     }
@@ -226,11 +241,20 @@ fn week_card(l: &Look, w: &WeekSummary, today: Date, known: bool) -> Div {
             p.ink,
             w.avg.map(fmt::int).unwrap_or_else(|| "—".into()),
         ))
-        .child(text(l, LABEL, p.ink2, "ккал в день в среднем").pb(px(3.)));
-    card(l)
-        .p(px(14.))
-        .gap(px(6.))
-        .child(overline(l, &w.overline(today)))
+        .child(
+            text(
+                l,
+                LABEL,
+                p.ink2,
+                t!("ккал в день в среднем", "kcal a day on average"),
+            )
+            .pb(px(3.)),
+        );
+    col()
+        .px(px(4.))
+        .py(px(6.))
+        .gap(px(4.))
+        .child(dateline(l, &overline))
         .child(avg)
         .child(text(l, CAPTION, p.ink2, w.line()))
 }
@@ -342,12 +366,15 @@ fn legend(l: &Look) -> Div {
         .gap_y(px(10.))
         .pt(px(10.))
         .px(px(4.))
-        .child(item(filled(p.good), "в норме"))
-        .child(item(filled(p.warn), "до +10\u{00A0}%"))
-        .child(item(filled(p.bad), "перебор"))
+        .child(item(filled(p.good), t!("в норме", "within target")))
+        .child(item(
+            filled(p.warn),
+            &tf!("до +{}", "up to +{}", fmt::percent(10.)),
+        ))
+        .child(item(filled(p.bad), t!("перебор", "over")))
         .child(item(
             div().border(px(1.5)).border_color(p.ink3),
-            "не всё записано",
+            t!("не всё записано", "not all logged"),
         ))
 }
 
@@ -360,7 +387,7 @@ fn month_card(l: &Look, env: &Env, s: &Snapshot) -> Div {
         .pb(px(8.))
         .child(text(l, H3, p.ink, month_title(year, month)))
         .child(chevrons(l, &env.stores.history, s));
-    let weekdays = row().mb(px(4.)).children(WEEKDAYS.iter().map(|w| {
+    let weekdays = row().mb(px(4.)).children(weekdays().iter().map(|w| {
         text(l, CAPTION, p.ink3, w.to_string())
             .flex_1()
             .text_center()
@@ -401,7 +428,6 @@ fn week_row(
 ) -> AnyElement {
     let p = l.p;
     let (word, light) = d.verdict(today);
-    let ink = light.map(|li| light_colours(l, li).2).unwrap_or(p.ink3);
     let name = format!("history-week-{}", d.date);
     let kcal = if d.entries > 0 {
         fmt::int(d.eaten)
@@ -442,11 +468,7 @@ fn week_row(
                 .text_right()
                 .whitespace_nowrap(),
         )
-        .child(
-            text(l, CAPTION, ink, word)
-                .min_w(px(96. * l.text_scale.max(1.)))
-                .whitespace_nowrap(),
-        )
+        .child(verdict(l, word, light).min_w(px(96. * l.text_scale.max(1.))))
         .child(marks::mark(name))
         .on_click(open_day(env, d.date))
         .into_any_element()
@@ -513,7 +535,7 @@ impl Render for HistoryScreen {
             segmented(
                 &l,
                 "history-mode",
-                &["Неделя", "Месяц"],
+                &[t!("Неделя", "Week"), t!("Месяц", "Month")],
                 if s.mode == HistoryMode::Week { 0 } else { 1 },
                 move |i, _, cx| {
                     let mode = if i == 0 {
@@ -541,7 +563,20 @@ impl Render for HistoryScreen {
             .gap(px(12.))
             .child(modes)
             .children(failed)
-            .child(week_card(&l, &s.week, s.today, s.week_known))
+            .child(week_card(
+                &l,
+                &s.week,
+                match s.mode {
+                    HistoryMode::Week => s.week.overline(s.today),
+                    HistoryMode::Month => {
+                        // An English month keeps its capital in a sentence.
+                        let month = month_title(s.month.0, s.month.1);
+                        let ru = crate::stores::lower_first(&month);
+                        t!(format!("месяц · {ru}"), format!("month · {month}"))
+                    }
+                },
+                s.week_known,
+            ))
             .child(match s.mode {
                 HistoryMode::Month => month_card(&l, &self.env, &s),
                 HistoryMode::Week => week_list(&l, &self.env, &s),
@@ -552,16 +587,23 @@ impl Render for HistoryScreen {
             .child(top_bar(
                 &l,
                 Some((Route::History.back_label().into(), back)),
-                "История",
+                Route::History.title(),
                 None,
             ))
             .child(
                 div()
-                    .id("history-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
+                    .child(
+                        div()
+                            .id("history-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(body),
+                    )
+                    .child(fade_under(p.bg, &self.scroll)),
             )
     }
 }

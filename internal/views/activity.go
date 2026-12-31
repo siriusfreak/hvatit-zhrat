@@ -44,13 +44,19 @@ type ActivityInput struct {
 // ErrUnknownActivity is returned for a kind that is not in profile.Activities().
 var ErrUnknownActivity = errors.New("не знаю такую активность — выберите из списка")
 
-// ActivityError is a user-presentable reason the input was refused.
-type ActivityError struct{ Msg string }
+// ActivityError is a user-presentable reason the input was refused: Msg in Russian (the bot's), En for the
+// app's English (ADR-0003).
+type ActivityError struct{ Msg, En string }
 
 func (e *ActivityError) Error() string { return e.Msg }
 
-func refuse(format string, args ...any) error {
-	return &ActivityError{Msg: fmt.Sprintf(format, args...)}
+func refuse(ru, en string, args ...any) error {
+	return &ActivityError{Msg: fmt.Sprintf(ru, args...), En: fmt.Sprintf(en, args...)}
+}
+
+// refuseNamed is refuse for a text that names the activity: its Russian name in ru, its English one in en.
+func refuseNamed(ru, en, nameRU, nameEN string) error {
+	return &ActivityError{Msg: fmt.Sprintf(ru, nameRU), En: fmt.Sprintf(en, nameEN)}
 }
 
 // ResolveActivity turns the input into the activity (re-rated by speed and incline on foot) and the
@@ -63,35 +69,38 @@ func ResolveActivity(in ActivityInput, allowEmpty bool) (profile.Activity, int, 
 		return profile.Activity{}, 0, ErrUnknownActivity
 	}
 	if in.SpeedKmh < 0 || in.InclinePercent < 0 || math.IsNaN(in.SpeedKmh) || math.IsNaN(in.InclinePercent) {
-		return act, 0, refuse("Скорость и уклон не бывают отрицательными.")
+		return act, 0, refuse("Скорость и уклон не бывают отрицательными.", "Speed and incline can't be negative.")
 	}
 	if in.SpeedKmh > 0 || in.InclinePercent > 0 {
 		onFoot, ok := profile.OnFoot(act, in.SpeedKmh, in.InclinePercent)
 		if !ok {
-			return act, 0, refuse("Скорость и уклон считаются только для ходьбы, быстрой ходьбы и бега: скорость 1–25 км/ч, уклон 0–40 %%.")
+			return act, 0, refuse("Скорость и уклон считаются только для ходьбы, быстрой ходьбы и бега: скорость 1–25 км/ч, уклон 0–40 %%.",
+				"Speed and incline count only for walking, brisk walking and running: speed 1–25 km/h, incline 0–40%%.")
 		}
 		act = onFoot
 	}
 	a := in.Amount
 	if a.Minutes < 0 || a.Km < 0 || a.Floors < 0 || math.IsNaN(a.Km) {
-		return act, 0, refuse("Объём тренировки не бывает отрицательным.")
+		return act, 0, refuse("Объём тренировки не бывает отрицательным.", "A workout's amount can't be negative.")
 	}
 	minutes := a.Minutes
 	if minutes == 0 && a.Km > 0 {
 		if act.SpeedKmh <= 0 {
-			return act, 0, refuse("Километры не считаются для «%s» — укажите минуты.", act.Name)
+			return act, 0, refuseNamed("Километры не считаются для «%s» — укажите минуты.", "Kilometers don't count for %s — give minutes.", act.Name, act.NameEN())
 		}
 		if a.Km > MaxActivityKm {
-			return act, 0, refuse("Расстояние — от 0,1 до %s.", UnitString(MaxActivityKm, "км"))
+			return act, 0, &ActivityError{Msg: fmt.Sprintf("Расстояние — от 0,1 до %s.", UnitString(MaxActivityKm, "км")),
+				En: fmt.Sprintf("Distance is 0.1 to %v\u00a0km.", MaxActivityKm)}
 		}
 		minutes = profile.MinutesForDistance(act, a.Km)
 	}
 	if minutes == 0 && a.Floors > 0 {
 		if !act.Floors {
-			return act, 0, refuse("Этажи считаются только для лестничного тренажёра, а не для «%s» — укажите минуты.", act.Name)
+			return act, 0, refuseNamed("Этажи считаются только для лестничного тренажёра, а не для «%s» — укажите минуты.", "Floors count only for the stair climber, not for %s — give minutes.", act.Name, act.NameEN())
 		}
 		if a.Floors > MaxActivityFloors {
-			return act, 0, refuse("Этажей — от 1 до %s.", IntString(MaxActivityFloors))
+			return act, 0, &ActivityError{Msg: fmt.Sprintf("Этажей — от 1 до %s.", IntString(MaxActivityFloors)),
+				En: fmt.Sprintf("Floors are 1 to %d.", MaxActivityFloors)}
 		}
 		minutes = profile.MinutesForFloors(act, a.Floors)
 	}
@@ -99,7 +108,8 @@ func ResolveActivity(in ActivityInput, allowEmpty bool) (profile.Activity, int, 
 		return act, 0, nil
 	}
 	if minutes <= 0 || minutes > MaxActivityMinutes {
-		return act, 0, refuse("Нужен объём: от 1 до %s минут, километры для ходьбы, бега, велосипеда и плавания или этажи для лестничного тренажёра.", IntString(MaxActivityMinutes))
+		return act, 0, refuse("Нужен объём: от 1 до %s минут, километры для ходьбы, бега, велосипеда и плавания или этажи для лестничного тренажёра.",
+			"It needs an amount: 1 to %s minutes, kilometers for walking, running, cycling and swimming, or floors for the stair climber.", IntString(MaxActivityMinutes))
 	}
 	return act, minutes, nil
 }

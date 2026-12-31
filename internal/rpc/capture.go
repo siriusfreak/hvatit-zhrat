@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"google.golang.org/grpc"
@@ -13,6 +12,7 @@ import (
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/diary"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/photos"
 )
 
@@ -30,12 +30,13 @@ func NewCaptureServer(d *Deps) hzv1.CaptureServiceServer {
 	return &captureServer{d: d, heartbeat: 30 * time.Second}
 }
 
-const (
-	msgCaptureConsent = "Сначала разрешите отправлять фото и тексты ИИ — без этого я не посчитаю ни одной калории. Это в настройках приложения"
-	msgCaptureDown    = "Черновики сейчас недоступны — попробуйте чуть позже"
-	msgWatchExpired   = "Вход устарел — обновите его и подпишитесь снова"
-	msgWatchReplaced  = "Черновики открыты на других устройствах — этот поток закрыт, подключитесь снова"
-	msgServerError    = "ошибка сервера, попробуйте ещё раз"
+var (
+	msgCaptureConsent = i18n.T("Сначала разрешите отправлять фото и тексты ИИ — без этого я не посчитаю ни одной калории. Это в настройках приложения", "First allow sending photos and texts to the AI — without it I can't count a single calorie. It's in the app's settings")
+	msgCaptureDown    = i18n.T("Черновики сейчас недоступны — попробуйте чуть позже", "Drafts are unavailable right now — try again a bit later")
+	msgWatchExpired   = i18n.T("Вход устарел — обновите его и подпишитесь снова", "Your sign-in expired — please sign in again")
+	msgWatchReplaced  = i18n.T("Черновики открыты на других устройствах — этот поток закрыт, подключитесь снова", "Drafts are open on another device — reopen them here to keep them updating")
+	msgServerError    = i18n.T("ошибка сервера, попробуйте ещё раз", "server error, please try again")
+	msgPatchUnknown   = i18n.T("Такую правку этот сервер не понимает — обновите приложение или поправьте словами", "This server doesn't understand that edit — update the app or describe the fix in words")
 )
 
 // begin resolves the caller and the drafts service.
@@ -45,7 +46,7 @@ func (s *captureServer) begin(ctx context.Context) (Caller, *diary.Service, erro
 		return Caller{}, nil, err
 	}
 	if s.d == nil || s.d.Drafts == nil {
-		return Caller{}, nil, status.Error(codes.Unavailable, msgCaptureDown)
+		return Caller{}, nil, status.Error(codes.Unavailable, say(ctx, msgCaptureDown))
 	}
 	return c, s.d.Drafts, nil
 }
@@ -57,7 +58,7 @@ func (s *captureServer) beginAI(ctx context.Context) (Caller, *diary.Service, er
 		return Caller{}, nil, err
 	}
 	if !c.Consent {
-		return Caller{}, nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_CONSENT_REQUIRED, msgCaptureConsent)
+		return Caller{}, nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_CONSENT_REQUIRED, say(ctx, msgCaptureConsent))
 	}
 	return c, drafts, nil
 }
@@ -74,45 +75,50 @@ func (s *captureServer) beginAIRun(ctx context.Context) (Caller, *diary.Service,
 	return c, drafts, nil
 }
 
-// fail maps the errors of internal/diary and internal/photos to statuses with their Russian messages;
+// fail maps the errors of internal/diary and internal/photos to statuses with their messages in the caller's language;
 // anything else is logged and becomes INTERNAL.
 func (s *captureServer) fail(ctx context.Context, what string, err error) error {
 	var de *diary.Error
 	var pe *photos.Error
+	if st, ok := status.FromError(err); ok && err != nil && st.Code() != codes.Unknown {
+		return err // already a status with its message (the AI quota, checked inside a call: aiGate)
+	}
 	switch {
 	case errors.As(err, &de):
 		switch de.Kind {
 		case diary.KindInvalid:
-			return status.Error(codes.InvalidArgument, de.Msg)
+			return status.Error(codes.InvalidArgument, de.Msg.In(i18n.From(ctx)))
 		case diary.KindTooLarge:
-			return StatusReason(ctx, codes.InvalidArgument, hzv1.Reason_REASON_LIMIT, de.Msg)
+			return StatusReason(ctx, codes.InvalidArgument, hzv1.Reason_REASON_LIMIT, de.Msg.In(i18n.From(ctx)))
 		case diary.KindNotFound:
-			return status.Error(codes.NotFound, de.Msg)
+			return status.Error(codes.NotFound, de.Msg.In(i18n.From(ctx)))
 		case diary.KindStale:
-			return StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_STALE_VERSION, de.Msg)
+			return StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_STALE_VERSION, de.Msg.In(i18n.From(ctx)))
 		case diary.KindState:
-			return status.Error(codes.FailedPrecondition, de.Msg)
+			return status.Error(codes.FailedPrecondition, de.Msg.In(i18n.From(ctx)))
+		case diary.KindNothingToUndo:
+			return StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_NOTHING_TO_UNDO, de.Msg.In(i18n.From(ctx)))
 		case diary.KindLimit:
-			return StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, de.Msg)
+			return StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, de.Msg.In(i18n.From(ctx)))
 		case diary.KindUnavailable:
 			if de.Err != nil && s.d.Log != nil {
 				s.d.Log.WarnContext(ctx, "rpc: "+what, "err", de.Err)
 			}
-			return status.Error(codes.Unavailable, de.Msg)
+			return status.Error(codes.Unavailable, de.Msg.In(i18n.From(ctx)))
 		}
 	case errors.As(err, &pe):
 		switch pe.Kind {
 		case photos.KindInvalid:
-			return status.Error(codes.InvalidArgument, pe.Msg)
+			return status.Error(codes.InvalidArgument, pe.Msg.In(i18n.From(ctx)))
 		case photos.KindTooLarge:
-			return StatusReason(ctx, codes.InvalidArgument, hzv1.Reason_REASON_LIMIT, pe.Msg)
+			return StatusReason(ctx, codes.InvalidArgument, hzv1.Reason_REASON_LIMIT, pe.Msg.In(i18n.From(ctx)))
 		case photos.KindNotFound:
-			return status.Error(codes.NotFound, pe.Msg)
+			return status.Error(codes.NotFound, pe.Msg.In(i18n.From(ctx)))
 		case photos.KindUnavailable:
 			if pe.Err != nil && s.d.Log != nil {
 				s.d.Log.WarnContext(ctx, "rpc: "+what+": photo storage", "err", pe.Err)
 			}
-			return StatusReason(ctx, codes.Unavailable, hzv1.Reason_REASON_STORAGE_UNAVAILABLE, pe.Msg)
+			return StatusReason(ctx, codes.Unavailable, hzv1.Reason_REASON_STORAGE_UNAVAILABLE, pe.Msg.In(i18n.From(ctx)))
 		}
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
@@ -120,20 +126,20 @@ func (s *captureServer) fail(ctx context.Context, what string, err error) error 
 	return s.d.Internal(ctx, what, err)
 }
 
-// userMessage is the Russian text of an error for per-item results (ConfirmDrafts).
+// userMessage is the text of an error, in the caller's language, for per-item results (ConfirmDrafts).
 func (s *captureServer) userMessage(ctx context.Context, err error) string {
 	var de *diary.Error
 	if errors.As(err, &de) {
-		return de.Msg
+		return de.Msg.In(i18n.From(ctx))
 	}
 	var pe *photos.Error
 	if errors.As(err, &pe) {
-		return pe.Msg
+		return pe.Msg.In(i18n.From(ctx))
 	}
 	if s.d.Log != nil {
 		s.d.Log.ErrorContext(ctx, "rpc: confirm drafts", "err", err)
 	}
-	return msgServerError
+	return say(ctx, msgServerError)
 }
 
 func (s *captureServer) now() time.Time {
@@ -173,7 +179,8 @@ func (s *captureServer) GetPhoto(ctx context.Context, req *hzv1.GetPhotoRequest)
 	if err != nil {
 		return nil, err
 	}
-	img, err := drafts.GetPhoto(ctx, c.UserID, req.GetKey(), int(req.GetMaxEdge()))
+	crop := rectFromProto(req.GetCrop())
+	img, err := drafts.GetPhotoPart(ctx, c.UserID, req.GetKey(), int(req.GetMaxEdge()), photos.Crop{X: crop.X, Y: crop.Y, W: crop.W, H: crop.H})
 	if err != nil {
 		return nil, s.fail(ctx, "get photo", err)
 	}
@@ -187,18 +194,20 @@ func (s *captureServer) SubmitPhotoGroup(ctx context.Context, req *hzv1.SubmitPh
 	if err != nil {
 		return nil, err
 	}
-	v, dup, err := drafts.SubmitPhotoGroup(ctx, c.UserID, diary.PhotoGroup{
+	out, err := drafts.SubmitPhotos(ctx, c.UserID, diary.PhotoGroup{
 		ClientGroupID: req.GetClientGroupId(),
 		Keys:          req.GetPhotoKeys(),
 		Caption:       req.GetCaption(),
 		Origin:        originToDB(req.GetOrigin()),
 		Hint:          hintToDB(req.GetHint()),
 		Timezone:      c.Timezone,
+		JoinNearby:    req.GetJoinNearby(),
 	})
 	if err != nil {
 		return nil, s.fail(ctx, "submit photo group", err)
 	}
-	return &hzv1.SubmitPhotoGroupResponse{Draft: draftToProto(v, LoadLocation(c.Timezone)), Duplicate: dup}, nil
+	return &hzv1.SubmitPhotoGroupResponse{Draft: draftToProto(ctx, out.View, LoadLocation(c.Timezone)), Duplicate: out.Duplicate,
+		Joined: out.Joined, JoinedMealId: out.JoinedMealID}, nil
 }
 
 func (s *captureServer) SubmitText(ctx context.Context, req *hzv1.SubmitTextRequest) (*hzv1.SubmitTextResponse, error) {
@@ -215,7 +224,7 @@ func (s *captureServer) SubmitText(ctx context.Context, req *hzv1.SubmitTextRequ
 	if err != nil {
 		return nil, s.fail(ctx, "submit text", err)
 	}
-	return &hzv1.SubmitTextResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.SubmitTextResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 func (s *captureServer) SubmitVoice(ctx context.Context, req *hzv1.SubmitVoiceRequest) (*hzv1.SubmitVoiceResponse, error) {
@@ -232,7 +241,7 @@ func (s *captureServer) SubmitVoice(ctx context.Context, req *hzv1.SubmitVoiceRe
 	if err != nil {
 		return nil, s.fail(ctx, "submit voice", err)
 	}
-	return &hzv1.SubmitVoiceResponse{Draft: draftToProto(v, LoadLocation(c.Timezone)), Transcript: transcript}, nil
+	return &hzv1.SubmitVoiceResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone)), Transcript: transcript}, nil
 }
 
 // Transcribe only turns speech into text (the speech-to-text service of WHISPER_BASE_URL, nothing goes to
@@ -262,7 +271,7 @@ func (s *captureServer) EditMealWithText(ctx context.Context, req *hzv1.EditMeal
 	if err != nil {
 		return nil, s.fail(ctx, "edit meal with text", err)
 	}
-	return &hzv1.EditMealWithTextResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.EditMealWithTextResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 // --- reading ---
@@ -279,7 +288,7 @@ func (s *captureServer) ListDrafts(ctx context.Context, req *hzv1.ListDraftsRequ
 	loc := LoadLocation(c.Timezone)
 	out := &hzv1.ListDraftsResponse{OpenCount: int32(open), Drafts: make([]*hzv1.Draft, 0, len(views))}
 	for _, v := range views {
-		out.Drafts = append(out.Drafts, draftToProto(v, loc))
+		out.Drafts = append(out.Drafts, draftToProto(ctx, v, loc))
 	}
 	return out, nil
 }
@@ -293,7 +302,7 @@ func (s *captureServer) GetDraft(ctx context.Context, req *hzv1.GetDraftRequest)
 	if err != nil {
 		return nil, s.fail(ctx, "get draft", err)
 	}
-	return &hzv1.GetDraftResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.GetDraftResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 // resyncMargin widens the window of closed drafts a resync re-sends: the clocks of this process and of
@@ -341,7 +350,7 @@ func (s *captureServer) WatchDrafts(_ *hzv1.WatchDraftsRequest, stream grpc.Serv
 		case <-ctx.Done():
 			return status.FromContextError(ctx.Err()).Err()
 		case <-expired:
-			return status.Error(codes.Unauthenticated, msgWatchExpired)
+			return status.Error(codes.Unauthenticated, say(ctx, msgWatchExpired))
 		case <-heartbeat.C:
 			n, err := drafts.OpenCount(ctx, c.UserID)
 			if err != nil {
@@ -357,7 +366,7 @@ func (s *captureServer) WatchDrafts(_ *hzv1.WatchDraftsRequest, stream grpc.Serv
 					return status.FromContextError(ctx.Err()).Err()
 				}
 				// The person opened more streams than diary.MaxWatchers: this, the oldest, gives way.
-				return status.Error(codes.Unavailable, msgWatchReplaced)
+				return status.Error(codes.Unavailable, say(ctx, msgWatchReplaced))
 			}
 			if ev.Resync {
 				start := s.now()
@@ -379,7 +388,7 @@ func (s *captureServer) WatchDrafts(_ *hzv1.WatchDraftsRequest, stream grpc.Serv
 			if err != nil {
 				return s.fail(ctx, "watch drafts", err)
 			}
-			if err := stream.Send(&hzv1.WatchDraftsResponse{Event: &hzv1.WatchDraftsResponse_Draft{Draft: draftToProto(v, loc)}, OpenCount: int32(n)}); err != nil {
+			if err := stream.Send(&hzv1.WatchDraftsResponse{Event: &hzv1.WatchDraftsResponse_Draft{Draft: draftToProto(ctx, v, loc)}, OpenCount: int32(n)}); err != nil {
 				return err
 			}
 		}
@@ -401,7 +410,7 @@ func (s *captureServer) sendSnapshot(ctx context.Context, stream grpc.ServerStre
 		views = append(views, closed...)
 	}
 	for _, v := range views {
-		if err := stream.Send(&hzv1.WatchDraftsResponse{Event: &hzv1.WatchDraftsResponse_Draft{Draft: draftToProto(v, loc)}, OpenCount: int32(open)}); err != nil {
+		if err := stream.Send(&hzv1.WatchDraftsResponse{Event: &hzv1.WatchDraftsResponse_Draft{Draft: draftToProto(ctx, v, loc)}, OpenCount: int32(open)}); err != nil {
 			return err
 		}
 	}
@@ -419,31 +428,37 @@ func (s *captureServer) AmendDraft(ctx context.Context, req *hzv1.AmendDraftRequ
 	if err != nil {
 		return nil, s.fail(ctx, "amend draft", err)
 	}
-	return &hzv1.AmendDraftResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.AmendDraftResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
+}
+
+// aiGate takes a unit of the caller's AI quota when a correction does go to the AI: a chip with its own
+// correction is applied without it (ADR-0004) and costs nothing.
+func (s *captureServer) aiGate(ctx context.Context, c Caller) diary.AIGate {
+	return func() error { return s.d.spendAI(ctx, c) }
 }
 
 func (s *captureServer) AnswerDraftQuestion(ctx context.Context, req *hzv1.AnswerDraftQuestionRequest) (*hzv1.AnswerDraftQuestionResponse, error) {
-	c, drafts, err := s.beginAIRun(ctx)
+	c, drafts, err := s.beginAI(ctx)
 	if err != nil {
 		return nil, err
 	}
-	v, err := drafts.AnswerQuestion(ctx, c.UserID, req.GetDraftId(), int(req.GetVersion()), int(req.GetOptionIndex()), req.GetText())
+	v, _, err := drafts.AnswerQuestion(ctx, c.UserID, req.GetDraftId(), int(req.GetVersion()), int(req.GetOptionIndex()), req.GetText(), s.aiGate(ctx, c))
 	if err != nil {
 		return nil, s.fail(ctx, "answer draft question", err)
 	}
-	return &hzv1.AnswerDraftQuestionResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.AnswerDraftQuestionResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 func (s *captureServer) ApplyRefinement(ctx context.Context, req *hzv1.ApplyRefinementRequest) (*hzv1.ApplyRefinementResponse, error) {
-	c, drafts, err := s.beginAIRun(ctx)
+	c, drafts, err := s.beginAI(ctx)
 	if err != nil {
 		return nil, err
 	}
-	v, err := drafts.ApplyRefinement(ctx, c.UserID, req.GetDraftId(), int(req.GetVersion()), int(req.GetIndex()))
+	v, _, err := drafts.ApplyRefinement(ctx, c.UserID, req.GetDraftId(), int(req.GetVersion()), int(req.GetIndex()), s.aiGate(ctx, c))
 	if err != nil {
 		return nil, s.fail(ctx, "apply refinement", err)
 	}
-	return &hzv1.ApplyRefinementResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.ApplyRefinementResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 func (s *captureServer) AddPhotosToDraft(ctx context.Context, req *hzv1.AddPhotosToDraftRequest) (*hzv1.AddPhotosToDraftResponse, error) {
@@ -455,7 +470,7 @@ func (s *captureServer) AddPhotosToDraft(ctx context.Context, req *hzv1.AddPhoto
 	if err != nil {
 		return nil, s.fail(ctx, "add photos to draft", err)
 	}
-	return &hzv1.AddPhotosToDraftResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.AddPhotosToDraftResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 func (s *captureServer) SetDraftSplit(ctx context.Context, req *hzv1.SetDraftSplitRequest) (*hzv1.SetDraftSplitResponse, error) {
@@ -467,7 +482,59 @@ func (s *captureServer) SetDraftSplit(ctx context.Context, req *hzv1.SetDraftSpl
 	if err != nil {
 		return nil, s.fail(ctx, "set draft split", err)
 	}
-	return &hzv1.SetDraftSplitResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.SetDraftSplitResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
+}
+
+// ApplyDraftPatch is an instant edit (ADR-0004): no AI, so no consent and no quota.
+func (s *captureServer) ApplyDraftPatch(ctx context.Context, req *hzv1.ApplyDraftPatchRequest) (*hzv1.ApplyDraftPatchResponse, error) {
+	c, drafts, err := s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ref diary.PatchRef
+	switch w := req.GetWhich().(type) {
+	case *hzv1.ApplyDraftPatchRequest_PatchId:
+		ref.ID = w.PatchId
+	case *hzv1.ApplyDraftPatchRequest_Patch:
+		p, ok := PatchFromProto(w.Patch)
+		if !ok || len(p.Ops) == 0 {
+			return nil, status.Error(codes.InvalidArgument, say(ctx, msgPatchUnknown))
+		}
+		ref.Custom = &p
+	default:
+		return nil, status.Error(codes.InvalidArgument, say(ctx, msgPatchUnknown))
+	}
+	v, dup, err := drafts.ApplyPatch(ctx, c.UserID, req.GetDraftId(), int(req.GetVersion()), req.GetClientOpId(), ref)
+	if err != nil {
+		return nil, s.fail(ctx, "apply draft patch", err)
+	}
+	return &hzv1.ApplyDraftPatchResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone)), Duplicate: dup}, nil
+}
+
+func (s *captureServer) UndoDraftPatch(ctx context.Context, req *hzv1.UndoDraftPatchRequest) (*hzv1.UndoDraftPatchResponse, error) {
+	c, drafts, err := s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := drafts.UndoPatch(ctx, c.UserID, req.GetDraftId(), int(req.GetVersion()), req.GetClientOpId())
+	if err != nil {
+		return nil, s.fail(ctx, "undo draft patch", err)
+	}
+	return &hzv1.UndoDraftPatchResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
+}
+
+// DetachDraftPhotos re-analyses both drafts: one run of the quota, as AddPhotosToDraft.
+func (s *captureServer) DetachDraftPhotos(ctx context.Context, req *hzv1.DetachDraftPhotosRequest) (*hzv1.DetachDraftPhotosResponse, error) {
+	c, drafts, err := s.beginAIRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := drafts.DetachPhotos(ctx, c.UserID, req.GetDraftId(), req.GetJoinId(), req.GetPhotoKeys(), req.GetClientGroupId())
+	if err != nil {
+		return nil, s.fail(ctx, "detach draft photos", err)
+	}
+	loc := LoadLocation(c.Timezone)
+	return &hzv1.DetachDraftPhotosResponse{Draft: draftToProto(ctx, res.From, loc), Detached: draftToProto(ctx, res.Detached, loc)}, nil
 }
 
 func (s *captureServer) RetryDraft(ctx context.Context, req *hzv1.RetryDraftRequest) (*hzv1.RetryDraftResponse, error) {
@@ -479,7 +546,7 @@ func (s *captureServer) RetryDraft(ctx context.Context, req *hzv1.RetryDraftRequ
 	if err != nil {
 		return nil, s.fail(ctx, "retry draft", err)
 	}
-	return &hzv1.RetryDraftResponse{Draft: draftToProto(v, LoadLocation(c.Timezone))}, nil
+	return &hzv1.RetryDraftResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone))}, nil
 }
 
 // --- the outcome ---
@@ -494,7 +561,7 @@ func (s *captureServer) ConfirmDraft(ctx context.Context, req *hzv1.ConfirmDraft
 		return nil, s.fail(ctx, "confirm draft", err)
 	}
 	loc := LoadLocation(c.Timezone)
-	out := &hzv1.ConfirmDraftResponse{Draft: draftToProto(res.Draft, loc)}
+	out := &hzv1.ConfirmDraftResponse{Draft: draftToProto(ctx, res.Draft, loc)}
 	var keys []string
 	for _, m := range res.Meals {
 		keys = append(keys, m.ImageKeys...)
@@ -507,8 +574,14 @@ func (s *captureServer) ConfirmDraft(ctx context.Context, req *hzv1.ConfirmDraft
 	for _, m := range res.Meals {
 		out.Meals = append(out.Meals, draftMealToProto(m, loc, dims))
 	}
-	if len(res.Meals) > 0 {
+	for _, w := range res.Water {
+		out.Water = append(out.Water, protoWaterEntry(w))
+	}
+	switch {
+	case len(res.Meals) > 0:
 		out.Day = s.dayOf(ctx, c, res.Meals[0].EatenAt.In(loc))
+	case len(res.Water) > 0:
+		out.Day = s.dayOf(ctx, c, res.Water[0].DrunkAt.In(loc)) // a water-only draft
 	}
 	return out, nil
 }
@@ -555,7 +628,7 @@ func (s *captureServer) ConfirmDrafts(ctx context.Context, req *hzv1.ConfirmDraf
 	}
 	if len(req.GetDrafts()) > maxConfirmRefs {
 		return nil, StatusReason(ctx, codes.InvalidArgument, hzv1.Reason_REASON_LIMIT,
-			fmt.Sprintf("Не больше %d черновиков за раз", maxConfirmRefs))
+			i18n.Trf(ctx, "Не больше %d черновиков за раз", "No more than %d drafts at once", maxConfirmRefs))
 	}
 	refs := make([]diary.DraftRef, 0, len(req.GetDrafts()))
 	for _, r := range req.GetDrafts() {
@@ -567,7 +640,7 @@ func (s *captureServer) ConfirmDrafts(ctx context.Context, req *hzv1.ConfirmDraf
 	}
 	out := &hzv1.ConfirmDraftsResponse{OpenCount: int32(open)}
 	for _, r := range results {
-		item := &hzv1.ConfirmDraftResult{DraftId: r.DraftID, Ok: r.Err == nil, MealIds: r.MealIDs}
+		item := &hzv1.ConfirmDraftResult{DraftId: r.DraftID, Ok: r.Err == nil, MealIds: r.MealIDs, WaterIds: r.WaterIDs}
 		if r.Err != nil {
 			item.Error = s.userMessage(ctx, r.Err)
 		}
@@ -585,5 +658,5 @@ func (s *captureServer) RejectDraft(ctx context.Context, req *hzv1.RejectDraftRe
 	if err != nil {
 		return nil, s.fail(ctx, "reject draft", err)
 	}
-	return &hzv1.RejectDraftResponse{Draft: draftToProto(v, LoadLocation(c.Timezone)), OpenCount: int32(open)}, nil
+	return &hzv1.RejectDraftResponse{Draft: draftToProto(ctx, v, LoadLocation(c.Timezone)), OpenCount: int32(open)}, nil
 }

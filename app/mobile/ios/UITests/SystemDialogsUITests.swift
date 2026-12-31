@@ -112,14 +112,15 @@ final class SystemDialogsUITests: XCTestCase {
         print("HZTAP done: \(taps.count) tap(s): \(taps.joined(separator: ", "))")
     }
 
-    /// «Подтвердить все» on a `drafts` notification as a person does it: a long press on the banner, then the action.
+    /// «Записать все» on a `drafts` notification as a person does it: a long press on the banner, then the action.
     /// HZ_ACTION_SCENE=background sends the app home first (the headless path of NotifyOps' delegate), anything
     /// else keeps it open (the `notification` event). The banner is a `xcrun simctl push` whose text contains
     /// HZ_TAP_TEXT, sent by the host once this prints `HZTAP ready` (README.md, "Selftest").
     func testNotificationAction() throws {
         let env = ProcessInfo.processInfo.environment
         let marker = try XCTUnwrap(env["HZ_TAP_TEXT"], "HZ_TAP_TEXT: a text of the pushed banner")
-        let action = env["HZ_ACTION_LABEL"] ?? "Подтвердить все"
+        // The action speaks the app's language (L10n: the choice in Settings, else the device's).
+        let labels = env["HZ_ACTION_LABEL"].map { [$0] } ?? ["Записать все", "Log all"]
         let app = XCUIApplication(bundleIdentifier: "ru.siriusfrk.hvatit")
         app.launch()
         Thread.sleep(forTimeInterval: 2)
@@ -135,8 +136,10 @@ final class SystemDialogsUITests: XCTestCase {
         let wait = Double(env["HZ_TAP_SECONDS"] ?? "") ?? 90
         XCTAssertTrue(banner.waitForExistence(timeout: wait), "no banner with \(marker)")
         banner.press(forDuration: 1.5)
-        let button = springboard.buttons[action]
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "no action «\(action)» after the long press")
+        let button = springboard.buttons
+            .matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no action «\(labels.joined(separator: "» / «"))» after the long press")
+        let action = button.label
         button.tap()
         print("HZTAP \(action) (\(background ? "background" : "foreground"))")
         // The headless confirm (or the event) runs meanwhile; the app's log tells which.

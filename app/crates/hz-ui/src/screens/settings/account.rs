@@ -55,6 +55,10 @@ pub enum AccountIntent {
     SetAutoImport {
         on: bool,
     },
+    /// «Удалять фото записанных приёмов из галереи».
+    SetGalleryCleanup {
+        on: bool,
+    },
     /// `health.request` with these scopes.
     RequestHealth {
         settings: HealthSettings,
@@ -95,6 +99,10 @@ pub enum AccountIntent {
     /// Settings → Тема, remembered on the device.
     SaveTheme {
         theme: ThemeChoice,
+    },
+    /// Settings → «Язык / Language»: remembered on the device, and the server told (`UpdateMe.locale`).
+    SaveLanguage {
+        choice: hz_core::i18n::LanguageChoice,
     },
     /// `DeleteAccount(confirm = true)`, then sign out.
     DeleteAccount,
@@ -199,19 +207,23 @@ impl AccountData {
             targets: None,
             settings: Settings {
                 auto_import: false,
+                gallery_cleanup: false,
+                gallery_deleted: 0,
                 reminders: ReminderSettings::default(),
                 health: HealthSettings::default(),
                 theme: ThemeChoice::System,
+                language: hz_core::i18n::LanguageChoice::System,
             },
             device: Device {
                 os: Os::Desktop,
                 flavor: Flavor::Auto,
                 photos: PhotoAccess::NotDetermined,
                 photos_visible: 0,
+                photos_delete: false,
                 notify: NotifyAccess::NotDetermined,
                 health: HealthAvail::Unavailable,
                 phone_zone: "UTC".into(),
-                app_label: "Хватит жрать".into(),
+                app_label: crate::i18n::app_name().into(),
                 privacy_url: String::new(),
                 telegram: true,
             },
@@ -268,7 +280,9 @@ pub struct AccountStore {
     pub today: Date,
     pub wizard: Wizard,
     pub link: Link,
-    pub busy: Option<Busy>,
+    /// What is out: each question waits for its own answer only (a Health dialog nobody answered must not hold the
+    /// next steps of the onboarding).
+    busy: Vec<Busy>,
     /// S35 of a server in local mode: the open invites (None until they are read).
     pub invites: Option<Vec<Invite>>,
     /// «Пригласить»: the form, and the invite just made (its code is shown once).
@@ -322,7 +336,7 @@ impl AccountStore {
             admin: d.admin,
             today: d.today,
             link: Link::default(),
-            busy: None,
+            busy: vec![],
             invites: None,
             invite_form: InviteForm::default(),
             created: None,
@@ -356,7 +370,7 @@ impl AccountStore {
             ..Wizard::default()
         };
         self.link = Link::default();
-        self.busy = None;
+        self.busy.clear();
         self.invites = None;
         self.invite_form = InviteForm::default();
         self.created = None;
@@ -414,7 +428,7 @@ impl AccountStore {
         let toasts = self.toasts.downgrade();
         let id = self.toasts.update(cx, |t, _| t.reserve());
         let ok = ToastAction {
-            label: "Понятно".into(),
+            label: t!("Понятно", "Got it").into(),
             run: Rc::new(move |_, cx| {
                 let _ = toasts.update(cx, |t, cx| t.dismiss(id, cx));
             }),
@@ -425,22 +439,25 @@ impl AccountStore {
     }
 
     pub fn is_busy(&self, b: Busy) -> bool {
-        self.busy == Some(b)
+        self.busy.contains(&b)
+    }
+
+    /// Nothing is out.
+    pub fn is_idle(&self) -> bool {
+        self.busy.is_empty()
     }
 
     fn start(&mut self, b: Busy, cx: &mut Context<Self>) -> bool {
-        if self.busy.is_some() {
+        if self.is_busy(b) {
             return false;
         }
-        self.busy = Some(b);
+        self.busy.push(b);
         cx.notify();
         true
     }
 
     fn finish(&mut self, b: Busy) {
-        if self.busy == Some(b) {
-            self.busy = None;
-        }
+        self.busy.retain(|x| *x != b);
     }
 
     /// A failed call: the error toast says what the server said; the screen gets its buttons back.
@@ -479,6 +496,13 @@ impl AccountStore {
         if !self.onboarding.done.contains(&step) {
             self.onboarding.done.push(step);
         }
+        // Its question may still be out: the person went on without the answer.
+        match step {
+            Step::Photos => self.finish(Busy::Photos),
+            Step::Health => self.finish(Busy::Health),
+            Step::Notifications => self.finish(Busy::Notifications),
+            _ => {}
+        }
         let next = self.next_step();
         let finished = next.is_none();
         if finished {
@@ -501,7 +525,7 @@ impl AccountStore {
     /// The app came to the foreground on S02: the same `GetMe`, quietly (no busy button, no «Пока ждём»); one at a
     /// time, as iOS reports the activation twice.
     pub fn poll_access(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_none() && !self.polling && self.gate == Gate::Pending {
+        if !self.is_busy(Busy::Access) && !self.polling && self.gate == Gate::Pending {
             self.polling = true;
             self.backend.send(Intent::CheckAccess, cx);
         }
@@ -514,7 +538,14 @@ impl AccountStore {
         self.finish(Busy::Access);
         self.polling = false;
         if !approved && asked {
-            self.info(Ic::Hourglass, "Пока ждём: администратор ещё не ответил", cx);
+            self.info(
+                Ic::Hourglass,
+                t!(
+                    "Пока ждём: администратор ещё не ответил",
+                    "Still waiting: the admin hasn't answered yet",
+                ),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -528,7 +559,7 @@ impl AccountStore {
         let opened = self.gate == Gate::Pending && matches!(gate, Gate::Consent | Gate::Ready);
         self.gate = gate;
         if opened && !self.key_opened {
-            self.info(Ic::CircleCheck, "Доступ открыт", cx);
+            self.info(Ic::CircleCheck, t!("Доступ открыт", "You're in"), cx);
         }
         self.key_opened = false;
     }
@@ -571,7 +602,10 @@ impl AccountStore {
         if was && !on {
             self.info(
                 Ic::Lock,
-                "Согласие отозвано: фото и тексты больше не уходят",
+                t!(
+                    "Согласие отозвано: фото и тексты больше не уходят",
+                    "Consent withdrawn: photos and texts no longer leave the phone",
+                ),
                 cx,
             );
         }
@@ -656,7 +690,10 @@ impl AccountStore {
                 self.key_opened = self.gate == Gate::Pending;
                 self.info(
                     Ic::CheckCheck,
-                    format!("Готово: {} здесь", count(n, words::MEALS)),
+                    {
+                        let meals = count(n, words::MEALS);
+                        tf!("Готово: {meals} здесь", "Done: {meals} moved over")
+                    },
                     cx,
                 );
                 cx.emit(AccountEvent::Linked);
@@ -700,6 +737,22 @@ impl AccountStore {
         self.settings.auto_import = on;
         self.send(AccountIntent::SetAutoImport { on }, cx);
         cx.notify();
+    }
+
+    /// Settings «Удалять фото записанных приёмов из галереи».
+    pub fn set_gallery_cleanup(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings.gallery_cleanup = on;
+        self.send(AccountIntent::SetGalleryCleanup { on }, cx);
+        cx.notify();
+    }
+
+    /// The core's counter changed (a batch ran) or its switch (another screen, a sign-out).
+    pub fn gallery_cleanup_changed(&mut self, on: bool, deleted: u64, cx: &mut Context<Self>) {
+        if (self.settings.gallery_cleanup, self.settings.gallery_deleted) != (on, deleted) {
+            self.settings.gallery_cleanup = on;
+            self.settings.gallery_deleted = deleted;
+            cx.notify();
+        }
     }
 
     /// S08 «Подключить Здоровье» (or «Установить Health Connect» on an Android without it).
@@ -845,7 +898,7 @@ impl AccountStore {
     /// S11 «Посчитать»: the numbers are there at once (local formulas); `PreviewTargets` confirms them.
     pub fn preview_targets(&mut self, cx: &mut Context<Self>) -> bool {
         if self.wizard.draft.goal.is_none() {
-            self.wizard.goal_error = Some(ERR_GOAL);
+            self.wizard.goal_error = Some(err_goal());
             cx.notify();
             return false;
         }
@@ -928,7 +981,10 @@ impl AccountStore {
         let kcal = self.targets.map(|t| t.kcal).unwrap_or_default();
         self.info(
             Ic::Target,
-            format!("Норма — {} в день", fmt::kcal(kcal as f64)),
+            {
+                let kcal = fmt::kcal(kcal as f64);
+                tf!("Норма — {kcal} в день", "Target: {kcal} a day")
+            },
             cx,
         );
         cx.emit(AccountEvent::ProfileSaved);
@@ -972,6 +1028,14 @@ impl AccountStore {
         cx.notify();
     }
 
+    /// Settings → «Язык / Language»: applied at once (every window re-renders) and remembered.
+    pub fn set_language(&mut self, choice: hz_core::i18n::LanguageChoice, cx: &mut Context<Self>) {
+        self.settings.language = choice;
+        crate::i18n::set_language(choice, cx);
+        self.send(AccountIntent::SaveLanguage { choice }, cx);
+        cx.notify();
+    }
+
     pub fn delete_account(&mut self, cx: &mut Context<Self>) {
         if self.start(Busy::Delete, cx) {
             self.send(AccountIntent::DeleteAccount, cx);
@@ -982,7 +1046,7 @@ impl AccountStore {
     pub fn account_deleted(&mut self, cx: &mut Context<Self>) {
         self.finish(Busy::Delete);
         self.me.telegram = None;
-        self.info(Ic::Trash, "Аккаунт удалён", cx);
+        self.info(Ic::Trash, t!("Аккаунт удалён", "Account deleted"), cx);
         cx.notify();
     }
 
@@ -1054,9 +1118,9 @@ impl AccountStore {
             return;
         };
         let text = match access {
-            Access::Approved => format!("{name}: доступ открыт"),
-            Access::Blocked => format!("{name}: доступ закрыт"),
-            Access::Pending => format!("{name}: заявка снова ждёт"),
+            Access::Approved => tf!("{name}: доступ открыт", "{name}: access granted"),
+            Access::Blocked => tf!("{name}: доступ закрыт", "{name}: access blocked"),
+            Access::Pending => tf!("{name}: заявка снова ждёт", "{name}: request pending again"),
         };
         let ic = if access == Access::Approved {
             Ic::Check
@@ -1082,7 +1146,7 @@ impl AccountStore {
         cx.notify();
         let this = cx.entity().downgrade();
         let act = ToastAction {
-            label: "Отменить".into(),
+            label: t!("Отменить", "Undo").into(),
             run: Rc::new(move |_, cx| {
                 let _ = this.update(cx, |s: &mut AccountStore, cx| s.undo_held(key, cx));
             }),
@@ -1296,7 +1360,8 @@ impl AccountStore {
             return;
         };
         let invite = list.remove(at);
-        let text = format!("Приглашение «{}» отозвано", invite.title());
+        let title = invite.title();
+        let text = tf!("Приглашение «{title}» отозвано", "Invite “{title}” revoked");
         self.hold(HeldChange::Revoke { invite, at }, Ic::Ban, text, cx);
     }
 
@@ -1330,12 +1395,15 @@ impl AccountStore {
         cx: &mut Context<Self>,
     ) {
         self.finish(Busy::Publish);
-        let mut text = format!("Отправил: {} в приложении", fmt::int(app as i64));
+        let app = fmt::int(app as i64);
+        let mut text = tf!("Отправил: {app} в приложении", "Sent: {app} in the app");
         if telegram_sent > 0 || telegram_failed > 0 {
-            text.push_str(&format!(", {} в Telegram", fmt::int(telegram_sent as i64)));
+            let sent = fmt::int(telegram_sent as i64);
+            text.push_str(&tf!(", {sent} в Telegram", ", {sent} in Telegram"));
         }
         if telegram_failed > 0 {
-            text.push_str(&format!(", {} не дошло", fmt::int(telegram_failed as i64)));
+            let failed = fmt::int(telegram_failed as i64);
+            text.push_str(&tf!(", {failed} не дошло", ", {failed} failed"));
         }
         if let Some(a) = self.admin.as_mut() {
             a.draft.clear();

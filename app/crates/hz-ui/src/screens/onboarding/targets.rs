@@ -22,19 +22,21 @@ use crate::{
         chips::answer_chip,
         col,
         controls::{segmented, toggle},
+        dateline,
         field::{FieldEvent, FieldNote, TextField},
-        overline, row,
-        surface::{card, group},
+        row,
+        surface::group,
         text,
     },
-    design::{ASIDE_S, BODY, CAPTION, H1, H2, H3, LABEL, Look, NUM_HERO, NUM_M, R_LG, look},
+    design::{BODY, CAPTION, H1, H2, H3, LABEL, Look, NUM_HERO, NUM_M, R_CARD, look},
     fmt,
     icons::{Ic, icon},
+    keyboard::{pinned_sheet, show_spot, spot},
     marks,
     screens::{
         onboarding::{
             flow,
-            kit::{self, Ends, SRow, bottom, dots, radio, rows, screen, top},
+            kit::{self, Ends, SRow, bottom, dots, radio, rows, screen_with, top},
         },
         settings::account::{
             ACTIVITIES, AccountEvent, AccountStore, Busy, Derived, Goal, ManualTargets, Sex, Step,
@@ -51,9 +53,9 @@ use crate::{
 /// «Норма · 1 из 3».
 fn title(step: TargetsStep) -> &'static str {
     match step {
-        TargetsStep::About => "Норма · 1 из 3",
-        TargetsStep::Activity => "Норма · 2 из 3",
-        TargetsStep::Result => "Норма · 3 из 3",
+        TargetsStep::About => t!("Норма · 1 из 3", "Target · 1 of 3"),
+        TargetsStep::Activity => t!("Норма · 2 из 3", "Target · 2 of 3"),
+        TargetsStep::Result => t!("Норма · 3 из 3", "Target · 3 of 3"),
     }
 }
 
@@ -134,7 +136,7 @@ impl TargetsScreen {
             };
             let a = make(
                 "",
-                "лет",
+                t!("лет", "yrs"),
                 KeyboardKind::Number,
                 draft.age.map(|v| v.to_string()),
                 window,
@@ -142,7 +144,7 @@ impl TargetsScreen {
             );
             let h = make(
                 "",
-                "см",
+                t!("см", "cm"),
                 KeyboardKind::Number,
                 draft.height_cm.map(|v| v.to_string()),
                 window,
@@ -150,7 +152,7 @@ impl TargetsScreen {
             );
             let w = make(
                 "",
-                "кг",
+                fmt::units::kg(),
                 KeyboardKind::Decimal,
                 draft
                     .weight_kg
@@ -224,7 +226,7 @@ impl TargetsScreen {
         )
     }
 
-    fn about(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    fn about(&mut self, cx: &mut Context<Self>) -> (gpui::Div, gpui::Div) {
         let l = look(cx);
         let p = l.p;
         let (draft, sex_error) = {
@@ -248,19 +250,26 @@ impl TargetsScreen {
         );
         let sex_note = match sex_error {
             Some(m) => text(&l, LABEL, p.bad_ink, m).mt(px(6.)),
-            None => text(&l, CAPTION, p.ink3, "От пола зависит формула расхода.").mt(px(4.)),
+            None => text(
+                &l,
+                CAPTION,
+                p.ink3,
+                t!(
+                    "От пола зависит формула расхода.",
+                    "The energy formula depends on sex."
+                ),
+            )
+            .mt(px(4.)),
         };
         let account = self.account.clone();
         let from_health = draft.weight_from_health;
         let health = row()
             .gap(px(12.))
-            .mt(px(12.))
-            .px(px(12.))
-            .py(px(10.))
+            .mt(px(16.))
+            .px(px(16.))
+            .py(px(12.))
             .bg(p.surface)
-            .border_1()
-            .border_color(p.line)
-            .rounded(px(R_LG))
+            .rounded(px(R_CARD))
             .child(icon(Ic::HeartPulse, 20., p.ink2))
             .child(
                 col()
@@ -270,13 +279,16 @@ impl TargetsScreen {
                         &l,
                         BODY.sized(15., 20.),
                         p.ink,
-                        "Брать вес из Здоровья",
+                        t!("Брать вес из Здоровья", "Take weight from Health"),
                     ))
                     .child(text(
                         &l,
                         CAPTION,
                         p.ink3,
-                        "норма пересчитается сама после взвешивания",
+                        t!(
+                            "норма пересчитается сама после взвешивания",
+                            "the target updates itself after a weigh-in"
+                        ),
                     )),
             )
             .child(
@@ -285,7 +297,7 @@ impl TargetsScreen {
                     .child(toggle(
                         &l,
                         "targets-health-weight-toggle",
-                        "Брать вес из Здоровья",
+                        t!("Брать вес из Здоровья", "Take weight from Health"),
                         from_health,
                         false,
                         move |_, _, cx| {
@@ -296,40 +308,68 @@ impl TargetsScreen {
                     ))
                     .child(marks::mark("targets-health-weight")),
             );
-        let next = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+        let next = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
             if this.account.update(cx, |a, cx| a.check_about(cx)) {
                 this.env.nav.update(cx, |n, cx| {
                     n.push(Route::Targets(TargetsStep::Activity), cx)
                 });
+                return;
+            }
+            // The first thing missing comes to the person: with the keyboard up it may be scrolled out of sight.
+            let e = this.account.read(cx).wizard.errors.clone();
+            if e.sex.is_some() {
+                show_spot("targets-sex", window, cx);
+                return;
+            }
+            let fields = [
+                (e.age, &this.age),
+                (e.height, &this.height),
+                (e.weight, &this.weight),
+            ];
+            if let Some((_, Some(f))) = fields.into_iter().find(|(e, _)| e.is_some()) {
+                f.update(cx, |f, cx| f.show(window, cx));
             }
         });
         let (Some(age), Some(height), Some(weight)) = (&self.age, &self.height, &self.weight)
         else {
-            return col();
+            return (col(), col());
         };
-        col()
+        let body = col()
             .flex_1()
             .px(px(20.))
             .pt(px(8.))
-            .child(text(&l, H1, p.ink, "Посчитаем норму"))
+            .child(text(
+                &l,
+                H1,
+                p.ink,
+                t!("Посчитаем норму", "Let's find your target"),
+            ))
             .child(
                 text(
                     &l,
                     BODY,
                     p.ink2,
-                    "По формуле Миффлина — Сан Жеора, как в боте. Цифры видишь только ты.",
+                    t!(
+                        "По формуле Миффлина — Сан Жеора, как в боте. Цифры видишь только ты.",
+                        "With the Mifflin–St Jeor formula, as in the bot. Only you see the numbers."
+                    ),
                 )
                 .mt(px(8.)),
             )
-            .child(text(&l, LABEL, p.ink2, "Пол").mt(px(20.)))
+            .child(text(&l, LABEL, p.ink2, t!("Пол", "Sex")).mt(px(20.)))
             .child(
-                div()
-                    .mt(px(6.))
+                col()
                     .relative()
-                    .child(sex)
-                    .child(marks::mark("targets-sex")),
+                    .child(
+                        div()
+                            .mt(px(6.))
+                            .relative()
+                            .child(sex)
+                            .child(marks::mark("targets-sex")),
+                    )
+                    .child(sex_note)
+                    .child(spot("targets-sex")),
             )
-            .child(sex_note)
             .child(
                 row()
                     .items_start()
@@ -339,14 +379,14 @@ impl TargetsScreen {
                         div()
                             .flex_1()
                             .relative()
-                            .child(labelled(&l, "Возраст", age))
+                            .child(labelled(&l, t!("Возраст", "Age"), age))
                             .child(marks::mark("targets-age")),
                     )
                     .child(
                         div()
                             .flex_1()
                             .relative()
-                            .child(labelled(&l, "Рост", height))
+                            .child(labelled(&l, t!("Рост", "Height"), height))
                             .child(marks::mark("targets-height")),
                     ),
             )
@@ -354,22 +394,21 @@ impl TargetsScreen {
                 div()
                     .mt(px(16.))
                     .relative()
-                    .child(labelled(&l, "Вес", weight))
+                    .child(labelled(&l, t!("Вес", "Weight"), weight))
                     .child(marks::mark("targets-weight")),
             )
-            .child(health)
-            .child(
-                bottom(cx, 20., 40.).child(
-                    Btn::new("targets-next", BtnKind::Primary, BtnSize::L)
-                        .label("Дальше")
-                        .block()
-                        .mark("targets-next")
-                        .on_click(next),
-                ),
-            )
+            .child(health);
+        let foot = bottom(cx, 20., 40.).child(
+            Btn::new("targets-next", BtnKind::Primary, BtnSize::L)
+                .label(t!("Дальше", "Next"))
+                .block()
+                .mark("targets-next")
+                .on_click(next),
+        );
+        (body, foot)
     }
 
-    fn activity(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    fn activity(&mut self, cx: &mut Context<Self>) -> (gpui::Div, gpui::Div) {
         let l = look(cx);
         let p = l.p;
         let (draft, goal_error) = {
@@ -444,27 +483,31 @@ impl TargetsScreen {
                     .update(cx, |n, cx| n.push(Route::Targets(TargetsStep::Result), cx));
             }
         });
-        col()
+        let body = col()
             .flex_1()
             .px(px(20.))
             .pt(px(8.))
-            .child(text(&l, H2, p.ink, "Сколько двигаешься?"))
+            .child(text(
+                &l,
+                H2,
+                p.ink,
+                t!("Сколько двигаешься?", "How active are you?"),
+            ))
             .child(group(&l).mt(px(10.)).children(radios))
-            .child(text(&l, H2, p.ink, "Что хочется?").mt(px(18.)))
+            .child(text(&l, H2, p.ink, t!("Что хочется?", "What's the goal?")).mt(px(18.)))
             .child(row().flex_wrap().gap(px(8.)).mt(px(10.)).children(chips))
-            .children(goal_error.map(|m| text(&l, LABEL, p.bad_ink, m).mt(px(8.))))
-            .child(
-                bottom(cx, 20., 40.).child(
-                    Btn::new("targets-count", BtnKind::Primary, BtnSize::L)
-                        .label("Посчитать")
-                        .block()
-                        .mark("targets-count")
-                        .on_click(count),
-                ),
-            )
+            .children(goal_error.map(|m| text(&l, LABEL, p.bad_ink, m).mt(px(8.))));
+        let foot = bottom(cx, 20., 40.).child(
+            Btn::new("targets-count", BtnKind::Primary, BtnSize::L)
+                .label(t!("Посчитать", "Calculate"))
+                .block()
+                .mark("targets-count")
+                .on_click(count),
+        );
+        (body, foot)
     }
 
-    fn result(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    fn result(&mut self, cx: &mut Context<Self>) -> (gpui::Div, gpui::Div) {
         let l = look(cx);
         let p = l.p;
         let (derived, zone, today, busy) = {
@@ -479,24 +522,28 @@ impl TargetsScreen {
         let onboarding = flow::onboarding(&self.env, cx);
         let Some(d) = derived else {
             // A draft without its numbers (opened before S10/S11 were done): back to the first step.
-            return col().flex_1().px(px(20.)).pt(px(8.)).child(text(
+            let body = col().flex_1().px(px(20.)).pt(px(8.)).child(text(
                 &l,
                 BODY,
                 p.ink2,
-                "Сначала заполни рост, вес, возраст и цель.",
+                t!(
+                    "Сначала заполни рост, вес, возраст и цель.",
+                    "Fill in your height, weight, age and goal first."
+                ),
             ));
+            return (body, col());
         };
-        // The cells of a card side by side, equal as on the board; from text scale 1,2 each as wide as its words,
+        // The cells of a row side by side, equal as on the board; from text scale 1,2 each as wide as its words,
         // wrapping onto the next line when they do not fit (Б · Ж over У, Клетчатка over Вода) instead of
         // breaking a word.
         let large = l.large_text();
         let numbers = |cells: Vec<(&str, String, String)>| {
-            card(&l)
-                .flex_row()
+            row()
+                .items_start()
                 .when(large, |d| d.flex_wrap())
-                .p(px(14.))
+                .px(px(16.))
+                .py(px(12.))
                 .gap(px(10.))
-                .mt(px(10.))
                 .children(cells.into_iter().map(|(t, v, s)| {
                     col()
                         .when(large, |d| d.flex_grow(1.))
@@ -521,10 +568,8 @@ impl TargetsScreen {
                 },
             )])
         };
-        let formula = card(&l)
-            .px(px(14.))
-            .py(px(12.))
-            .mt(px(12.))
+        let formula = col()
+            .mt(px(8.))
             .child(text(&l, CAPTION, p.ink2, d.bmr_line()))
             .child(l.role(div(), CAPTION).text_color(p.ink2).child(goal_line));
         let nav = self.env.nav.clone();
@@ -532,15 +577,18 @@ impl TargetsScreen {
         let extra = rows(
             &l,
             vec![
-                SRow::new("targets-manual", "Задать вручную")
+                SRow::new("targets-manual", t!("Задать вручную", "Set manually"))
                     .icon(Ic::SquarePen)
-                    .subtitle("ккал и Б/Ж/У своими числами")
+                    .subtitle(t!(
+                        "ккал и Б/Ж/У своими числами",
+                        "kcal and macros, your own numbers"
+                    ))
                     .chevron()
                     .mark("targets-manual")
                     .on_click(move |_, _, cx| {
                         nav.update(cx, |n, cx| n.open_sheet(Sheet::ManualTargets, cx))
                     }),
-                SRow::new("targets-timezone", "Часовой пояс")
+                SRow::new("targets-timezone", t!("Часовой пояс", "Time zone"))
                     .icon(Ic::Clock)
                     .subtitle(zone_label(&zone, today))
                     .chevron()
@@ -555,7 +603,7 @@ impl TargetsScreen {
         let norm = text(&l, NUM_HERO, p.ink, fmt::int(d.kcal))
             .flex_none()
             .whitespace_nowrap();
-        let per_day = text(&l, H3, p.ink2, "ккал в день");
+        let per_day = text(&l, H3, p.ink2, t!("ккал в день", "kcal a day"));
         let hero = if large {
             col().mt(px(2.)).child(norm).child(per_day)
         } else {
@@ -567,58 +615,80 @@ impl TargetsScreen {
                 .child(per_day.mb(px(2.)))
         };
         let account = self.account.clone();
+        let names = fmt::macro_names();
         let save_label = if onboarding {
-            "Сохранить и начать"
+            t!("Сохранить и начать", "Save and start")
         } else {
-            "Сохранить"
+            t!("Сохранить", "Save")
         };
-        col()
+        let body = col()
             .flex_1()
             .px(px(20.))
             .pt(px(8.))
-            .child(overline(&l, "твоя норма"))
+            .child(dateline(&l, t!("твоя норма", "your target")))
             .child(hero)
             .child(formula)
             .children((d.goal == Goal::LoseHard).then(|| {
-                text(&l, CAPTION, p.warn_ink, "Не дольше 8\u{00A0}недель подряд.").mt(px(8.))
+                text(
+                    &l,
+                    CAPTION,
+                    p.warn_ink,
+                    t!(
+                        "Не дольше 8\u{00A0}недель подряд.",
+                        "No longer than 8\u{00A0}weeks in a row."
+                    ),
+                )
+                .mt(px(8.))
             }))
-            .child(numbers(vec![
-                (
-                    "Белки",
-                    fmt::grams(d.protein_g as f64),
-                    format!("1,8{}г на кг", fmt::NBSP),
-                ),
-                (
-                    "Жиры",
-                    fmt::grams(d.fat_g as f64),
-                    format!("27{}% ккал", fmt::NBSP),
-                ),
-                ("Углеводы", fmt::grams(d.carbs_g as f64), "остальное".into()),
-            ]))
-            .child(numbers(vec![
-                ("Клетчатка", fmt::grams(d.fiber_g as f64), d.fiber_note()),
-                ("Вода", fmt::liters(d.water_ml), d.water_note()),
-            ]))
+            .child(
+                group(&l)
+                    .mt(px(16.))
+                    .child(numbers(vec![
+                        (names[0], fmt::grams(d.protein_g as f64), {
+                            let g = fmt::grams(1.8);
+                            tf!("{g} на кг", "{g} per kg")
+                        }),
+                        (names[1], fmt::grams(d.fat_g as f64), {
+                            let share = fmt::percent(27.);
+                            tf!("{share} ккал", "{share} of kcal")
+                        }),
+                        (
+                            names[2],
+                            fmt::grams(d.carbs_g as f64),
+                            t!("остальное", "the rest").into(),
+                        ),
+                    ]))
+                    .child(
+                        numbers(vec![
+                            (names[3], fmt::grams(d.fiber_g as f64), d.fiber_note()),
+                            (t!("Вода", "Water"), fmt::liters(d.water_ml), d.water_note()),
+                        ])
+                        .border_t_1()
+                        .border_color(p.line),
+                    ),
+            )
             .child(extra)
             .child(
                 text(
                     &l,
-                    ASIDE_S,
+                    BODY,
                     p.ink2,
-                    "Пересчитать можно в любой момент — в профиле.",
+                    t!(
+                        "Пересчитать можно в любой момент — в профиле.",
+                        "You can recalculate any time in your profile."
+                    ),
                 )
                 .mt(px(12.)),
-            )
-            .child(
-                bottom(cx, 20., 40.).child(
-                    Btn::new("targets-save", BtnKind::Primary, BtnSize::L)
-                        .label(save_label)
-                        .block()
-                        .busy(busy)
-                        .mark("targets-save")
-                        .on_click(move |_, _, cx| account.update(cx, |a, cx| a.save_profile(cx))),
-                ),
-            )
+            );
+        let foot = bottom(cx, 20., 40.).child(
+            Btn::new("targets-save", BtnKind::Primary, BtnSize::L)
+                .label(save_label)
+                .block()
+                .busy(busy)
+                .mark("targets-save")
+                .on_click(move |_, _, cx| account.update(cx, |a, cx| a.save_profile(cx))),
+        );
+        (body, foot)
     }
 }
 
@@ -626,12 +696,12 @@ impl Render for TargetsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let top = self.top_bar(&l, cx);
-        let body = match self.step {
+        let (body, foot) = match self.step {
             TargetsStep::About => self.about(cx),
             TargetsStep::Activity => self.activity(cx),
             TargetsStep::Result => self.result(cx),
         };
-        screen("targets", &l, top, body, cx)
+        screen_with("targets", &l, top, body, foot, cx)
     }
 }
 
@@ -667,13 +737,13 @@ impl ManualSheet {
                 })
             };
         let kcal = field(
-            "ккал",
+            fmt::units::kcal(),
             pick(start.map(|d| d.kcal), start_targets.map(|t| t.kcal)),
             window,
             cx,
         );
         let protein = field(
-            "г",
+            fmt::units::g(),
             pick(
                 start.map(|d| d.protein_g),
                 start_targets.map(|t| t.protein_g),
@@ -682,18 +752,29 @@ impl ManualSheet {
             cx,
         );
         let fat = field(
-            "г",
+            fmt::units::g(),
             pick(start.map(|d| d.fat_g), start_targets.map(|t| t.fat_g)),
             window,
             cx,
         );
         let carbs = field(
-            "г",
+            fmt::units::g(),
             pick(start.map(|d| d.carbs_g), start_targets.map(|t| t.carbs_g)),
             window,
             cx,
         );
-        let subs = vec![cx.observe(&account, |_, _, cx| cx.notify())];
+        let mut subs = vec![cx.observe(&account, |_, _, cx| cx.notify())];
+        for f in [&kcal, &protein, &fat, &carbs] {
+            // Typing takes the message away.
+            subs.push(cx.subscribe(f, |this: &mut Self, f, ev: &FieldEvent, cx| {
+                if matches!(ev, FieldEvent::Changed(_)) {
+                    f.update(cx, |f, cx| f.set_note(FieldNote::None, cx));
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+            }));
+        }
         Self {
             account,
             kcal,
@@ -705,7 +786,7 @@ impl ManualSheet {
         }
     }
 
-    fn save(&mut self, _: &gpui::ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let num = |f: &Entity<TextField>, cx: &App| parse_int(&f.read(cx).value(cx));
         let (k, p, f, c) = (
             num(&self.kcal, cx),
@@ -726,17 +807,42 @@ impl ManualSheet {
                 };
                 self.account.update(cx, |a, cx| a.save_manual(t, cx));
             }
-            _ => self.error = Some(ERR_MANUAL),
+            _ => {
+                self.error = Some(err_manual());
+                // «Сохранить» stays in place while the fields scroll: the first wrong one comes to the person.
+                let wrong = [
+                    (&self.kcal, k.is_some_and(|k| (800..=6000).contains(&k))),
+                    (&self.protein, p.is_some()),
+                    (&self.fat, f.is_some()),
+                    (&self.carbs, c.is_some()),
+                ];
+                let mut first = true;
+                for (field, ok) in wrong {
+                    if !ok {
+                        field.update(cx, |f, cx| {
+                            f.set_note(FieldNote::Error("".into()), cx);
+                            if std::mem::take(&mut first) {
+                                f.show(window, cx);
+                            }
+                        });
+                    }
+                }
+            }
         }
         cx.notify();
     }
 }
 
 /// The message of the manual targets out of range (numbers as the formatter writes them: «6 000» with U+202F).
-const ERR_MANUAL: &str = "Калории — от 800 до 6\u{202F}000, Б/Ж/У — целые граммы.";
+fn err_manual() -> &'static str {
+    t!(
+        "Калории — от 800 до 6\u{202F}000, Б/Ж/У — целые граммы.",
+        "Calories from 800 to 6,000; protein, fat and carbs in whole grams."
+    )
+}
 
 impl Render for ManualSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let p = l.p;
         let busy = self.account.read(cx).is_busy(Busy::Profile);
@@ -749,6 +855,7 @@ impl Render for ManualSheet {
                 row().items_start().gap(px(12.)).child(a).child(b)
             }
         };
+        let names = fmt::macro_names();
         // Each field with its e2e mark («manual-kcal»…).
         let field = |label: &str, f: &Entity<TextField>, mark: &str| {
             div()
@@ -759,32 +866,40 @@ impl Render for ManualSheet {
                 .child(marks::mark(mark.to_string()))
                 .into_any_element()
         };
-        col()
+        let body = col()
             .gap(px(14.))
-            .pb(px(8.))
             .child(pair(
-                field("Калории", &self.kcal, "manual-kcal"),
-                field("Белки", &self.protein, "manual-protein"),
+                field(t!("Калории", "Calories"), &self.kcal, "manual-kcal"),
+                field(names[0], &self.protein, "manual-protein"),
             ))
             .child(pair(
-                field("Жиры", &self.fat, "manual-fat"),
-                field("Углеводы", &self.carbs, "manual-carbs"),
+                field(names[1], &self.fat, "manual-fat"),
+                field(names[2], &self.carbs, "manual-carbs"),
             ))
-            .children(self.error.map(|m| text(&l, LABEL, p.bad_ink, m)))
             .child(text(
                 &l,
                 CAPTION,
                 p.ink3,
-                "Мастер потом заменит ручные цифры",
-            ))
+                t!(
+                    "Мастер потом заменит ручные цифры",
+                    "Running the wizard later replaces these numbers"
+                ),
+            ));
+        // Why it did not go, right over the button: in view whatever the fields are scrolled to.
+        let save = col()
+            .gap(px(8.))
+            .pt(px(14.))
+            .pb(px(8.))
+            .children(self.error.map(|m| text(&l, LABEL, p.bad_ink, m)))
             .child(
                 Btn::new("manual-save", BtnKind::Primary, BtnSize::M)
-                    .label("Сохранить")
+                    .label(t!("Сохранить", "Save"))
                     .block()
                     .busy(busy)
                     .mark("manual-save")
                     .on_click(cx.listener(Self::save)),
-            )
+            );
+        pinned_sheet(&l, "manual-body", None, body, save, window, cx)
     }
 }
 
@@ -830,7 +945,7 @@ impl Render for TimezoneSheet {
             radio(
                 &l,
                 "timezone-phone",
-                "Как на телефоне".into_any_element(),
+                t!("Как на телефоне", "Same as the phone").into_any_element(),
                 Some(format!("{}, {}", zone_city(&phone), zone_offset(&phone, today)).into()),
                 zone.follows_phone,
                 Ends::of(0, n),
@@ -838,12 +953,12 @@ impl Render for TimezoneSheet {
             )
             .into_any_element(),
         ];
-        for (i, (iana, city)) in ZONES.iter().enumerate() {
+        for (i, (iana, _)) in ZONES.iter().enumerate() {
             list.push(
                 radio(
                     &l,
                     &format!("timezone-{i}"),
-                    city.into_any_element(),
+                    zone_city(iana).into_any_element(),
                     Some(zone_offset(iana, today).into()),
                     !zone.follows_phone && zone.iana == *iana,
                     Ends::of(i + 1, n),

@@ -55,6 +55,14 @@ class FoodRulesTest {
     }
 
     @Test
+    fun aFlowerIsNotAMeal() {
+        // Labels of real photos: a sunflower, a borscht with herbs, a fruit salad among leaves.
+        assertEquals("other", FoodRules.classify(listOf("Petal" to 0.99f, "Flower" to 0.98f, "Plant" to 0.86f, "Cuisine" to 0.84f)).kind)
+        assertEquals("food", FoodRules.classify(listOf("Food" to 0.96f, "Cuisine" to 0.9f, "Flower" to 0.65f, "Plant" to 0.49f)).kind)
+        assertEquals("food", FoodRules.classify(listOf("Plant" to 0.7f, "Food" to 0.63f)).kind)
+    }
+
+    @Test
     fun emptyIsOtherWithZeroScore() {
         val v = FoodRules.classify(emptyList())
         assertEquals("other", v.kind)

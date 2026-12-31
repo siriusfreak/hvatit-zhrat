@@ -34,7 +34,7 @@ import java.io.File
  * `notify.*`: local notifications. A schedule is a persisted list plus one inexact alarm per item
  * (`AlarmManager.setWindow`, 10 min window: no exact-alarm permission); [NotificationReceiver] posts the item when
  * its alarm fires and [BootReceiver] re-arms the list after a reboot, an update or a clock/zone change. Taps open
- * [MainActivity] (event `notification`, action `open`); «Подтвердить все» on a drafts notification runs the Rust core
+ * [MainActivity] (event `notification`, action `open`); «Записать все» on a drafts notification runs the Rust core
  * headless ([ConfirmAllWorker], reason `confirm_all:<payload>`: exactly the drafts that notification named).
  */
 object NotifyBridge {
@@ -59,19 +59,19 @@ object NotifyBridge {
             listOf(
                 NotificationChannel(
                     NotificationPlan.CHANNEL_REMINDERS,
-                    context.getString(R.string.channel_reminders),
+                    L10n.string(context, R.string.channel_reminders),
                     NotificationManager.IMPORTANCE_DEFAULT,
-                ).apply { description = context.getString(R.string.channel_reminders_desc) },
+                ).apply { description = L10n.string(context, R.string.channel_reminders_desc) },
                 NotificationChannel(
                     NotificationPlan.CHANNEL_DRAFTS,
-                    context.getString(R.string.channel_drafts),
+                    L10n.string(context, R.string.channel_drafts),
                     NotificationManager.IMPORTANCE_DEFAULT,
-                ).apply { description = context.getString(R.string.channel_drafts_desc) },
+                ).apply { description = L10n.string(context, R.string.channel_drafts_desc) },
                 NotificationChannel(
                     NotificationPlan.CHANNEL_SUMMARY,
-                    context.getString(R.string.channel_summary),
+                    L10n.string(context, R.string.channel_summary),
                     NotificationManager.IMPORTANCE_LOW,
-                ).apply { description = context.getString(R.string.channel_summary_desc) },
+                ).apply { description = L10n.string(context, R.string.channel_summary_desc) },
             ),
         )
     }
@@ -110,7 +110,7 @@ object NotifyBridge {
     /** `notify.show`: now. */
     fun show(context: Context, a: JSONObject): JSONObject {
         val item = LocalNotification.fromJson(a.getJSONObject("item"))
-        if (!post(context, item)) throw BridgeError.denied("Уведомления выключены")
+        if (!post(context, item)) throw BridgeError.denied(L10n.tr("Уведомления выключены", "Notifications are off"))
         return JSONObject()
     }
 
@@ -173,7 +173,7 @@ object NotifyBridge {
             .setDeleteIntent(broadcast(context, ACTION_DISMISS, item))
         if (item.thread.isNotEmpty()) builder.setGroup(item.thread)
         if (item.category == "drafts") {
-            builder.addAction(0, context.getString(R.string.notify_confirm_all), broadcast(context, ACTION_CONFIRM_ALL, item))
+            builder.addAction(0, L10n.string(context, R.string.notify_confirm_all), broadcast(context, ACTION_CONFIRM_ALL, item))
         }
         nm.notify(item.id, 0, builder.build())
         return true
@@ -236,7 +236,7 @@ object NotifyBridge {
         val f = file(context)
         val tmp = File(f.parentFile, "$SCHEDULE_FILE.tmp")
         tmp.writeText(NotificationPlan.toJson(items).toString())
-        if (!tmp.renameTo(f)) throw BridgeError.internal("Не удалось сохранить расписание уведомлений")
+        if (!tmp.renameTo(f)) throw BridgeError.internal(L10n.tr("Не удалось сохранить расписание уведомлений", "Couldn't save the notification schedule"))
     }
 }
 
@@ -276,7 +276,7 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 /**
- * «Подтвердить все»: an expedited one-off run of the Rust core with reason `confirm_all:<payload>`; the payload of
+ * «Записать все»: an expedited one-off run of the Rust core with reason `confirm_all:<payload>`; the payload of
  * the tapped notification (`hvatit://inbox?drafts=12:3,15:1`) names the drafts and the versions it showed, and only
  * those are confirmed. The core posts the result as a notification.
  */
@@ -301,7 +301,7 @@ class ConfirmAllWorker(context: Context, params: WorkerParameters) : Worker(cont
     override fun getForegroundInfo(): ForegroundInfo {
         val n = NotificationCompat.Builder(applicationContext, NotificationPlan.CHANNEL_DRAFTS)
             .setSmallIcon(R.drawable.ic_stat_hvatit)
-            .setContentTitle(applicationContext.getString(R.string.notify_confirming))
+            .setContentTitle(L10n.string(applicationContext, R.string.notify_confirming))
             .setOngoing(true)
             .setSilent(true)
             .build()

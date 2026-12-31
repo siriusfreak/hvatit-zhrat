@@ -8,6 +8,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
 import android.text.TextWatcher;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
@@ -16,6 +17,8 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+
+import ru.siriusfrk.hvatit.NativeBridge;
 
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
 public class GpuiInputActivity extends NativeActivity {
@@ -50,7 +53,9 @@ public class GpuiInputActivity extends NativeActivity {
                 case 4: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
                 case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
             }
-            input.setInputType(type);
+            // Raw: setInputType would put a filter of the class's characters on the widget, and the number one drops
+            // the comma of a Russian keyboard. The number is read by the app, comma or point.
+            input.setRawInputType(type);
             input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             input.requestFocus();
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -86,6 +91,7 @@ public class GpuiInputActivity extends NativeActivity {
 
         InputProxy() {
             super(GpuiInputActivity.this);
+            setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             addTextChangedListener(new TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -173,6 +179,7 @@ public class GpuiInputActivity extends NativeActivity {
                 }
                 @Override public boolean commitText(CharSequence text, int cursor) {
                     if (connectionSession != session) return false;
+                    if ("\n".contentEquals(text)) return pressReturn();
                     depth++;
                     try { return super.commitText(text, cursor); }
                     finally { endEdit(); }
@@ -210,19 +217,29 @@ public class GpuiInputActivity extends NativeActivity {
                         return true;
                     }
                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) pressReturn();
+                        return true;
+                    }
+                    // Number keyboards send keys, not text, and in NativeActivity keys sent to a view go nowhere.
+                    int typed = event.getUnicodeChar();
+                    if (typed != 0 && (typed & KeyCharacterMap.COMBINING_ACCENT) == 0) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                            commitText(new String(Character.toChars(typed)), 1);
+                        }
                         return true;
                     }
                     return super.sendKeyEvent(event);
                 }
                 @Override public boolean performEditorAction(int action) {
                     if (connectionSession != session) return false;
-                    if (action == EditorInfo.IME_ACTION_DONE) {
-                        finishComposingText();
-                        nativeIme(session, 4, "", 0, 0);
-                        return true;
-                    }
-                    return commitText("\n", 1);
+                    return pressReturn();
+                }
+                // Enter for a field of one line, a line break in a text area: the app knows which it is.
+                private boolean pressReturn() {
+                    finishComposingText();
+                    NativeBridge.returnPressed();
+                    nativeIme(session, 4, "", 0, 0);
+                    return true;
                 }
             };
         }

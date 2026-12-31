@@ -137,12 +137,23 @@ impl Store {
         self.remove::<PhotoQueue>()?;
         self.remove::<ScanCursor>()?;
         self.remove::<GroupDrafts>()?;
+        self.remove::<GalleryCleanup>()?;
         self.remove::<NotifiedDrafts>()?;
         self.remove::<HealthSyncState>()?;
         self.remove::<CachedDay>()?;
         self.remove::<CachedDrafts>()?;
         self.remove::<CachedMe>()?;
         self.remove::<SyncLog>()?;
+        // The water containers and the photos of their writes not sent yet (ADR-0005).
+        self.remove::<crate::containers::ContainerState>()?;
+        let _ = fs::remove_dir_all(crate::containers::photo_dir(self));
+        // Reports not sent yet, their screenshots, and the app's recent log (ADR-0006 §3.2): one person's log
+        // never reaches another's report.
+        self.remove::<crate::feedback::Outbox>()?;
+        let _ = fs::remove_dir_all(crate::feedback::shot_dir(self));
+        // Other people's screenshots an administrator opened.
+        crate::feedback::clear_admin_shots(self);
+        crate::diag::clear();
         self.update::<Settings, _>(Settings::forget_person)?;
         Ok(())
     }
@@ -329,6 +340,44 @@ pub struct MealSlot {
     pub enabled: bool,
 }
 
+/// The standard meal names, stored in Russian (the reference) and shown in the current language: a slot keeps
+/// «Обед» in `reminders.json` and reads «Lunch» in English. A name the person typed is shown as typed.
+const MEAL_NAMES: [(&str, &str); 4] = [
+    ("Завтрак", "Breakfast"),
+    ("Обед", "Lunch"),
+    ("Ужин", "Dinner"),
+    ("Перекус", "Snack"),
+];
+
+impl MealSlot {
+    /// The slot's name in the current language: a standard name translated (either language's spelling), the
+    /// person's own as typed, «Приём пищи» / «Meal» when empty.
+    pub fn display_label(&self) -> String {
+        let label = self.label.trim();
+        if label.is_empty() {
+            return t!("Приём пищи", "Meal").to_string();
+        }
+        for (ru, en) in MEAL_NAMES {
+            if label.eq_ignore_ascii_case(en) || label.to_lowercase() == ru.to_lowercase() {
+                return crate::i18n::current().pick(ru, en).to_string();
+            }
+        }
+        label.to_string()
+    }
+
+    /// The label to store for a name shown as `shown`: a standard name goes back to its Russian key.
+    pub fn stored_label(shown: &str) -> String {
+        let shown = shown.trim();
+        MEAL_NAMES
+            .iter()
+            .find(|(ru, en)| {
+                shown.eq_ignore_ascii_case(en) || shown.to_lowercase() == ru.to_lowercase()
+            })
+            .map(|(ru, _)| (*ru).to_string())
+            .unwrap_or_else(|| shown.to_string())
+    }
+}
+
 impl Default for MealSlot {
     fn default() -> Self {
         Self {
@@ -403,6 +452,14 @@ pub struct AutoImport {
     pub since_ms: i64,
 }
 
+/// «Удалять фото записанных приёмов из галереи».
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GalleryCleanupSettings {
+    pub enabled: bool,
+    pub enabled_at_ms: i64,
+}
+
 /// What goes to and comes from Apple Health / Health Connect.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -466,7 +523,7 @@ pub enum Theme {
     Dark,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub reminders: ReminderSettings,
@@ -479,12 +536,40 @@ pub struct Settings {
     /// The diary's zone the person chose (S12 «Часовой пояс», an IANA name); None = the phone's own
     /// (`app.info.timezone`, followed when the person travels).
     pub timezone: Option<String>,
+    /// Settings «Язык / Language» (ADR-0003): the device's language, or one the person chose. App-wide: a
+    /// sign-out keeps it.
+    pub language: crate::i18n::LanguageChoice,
+    /// Settings «Удалять фото записанных приёмов из галереи» (off by default, `crate::photos::cleanup`).
+    pub gallery_cleanup: GalleryCleanupSettings,
+    /// Settings «Встряхнуть, чтобы сообщить» (ADR-0006 §9, on by default). App-wide: a sign-out keeps it.
+    pub shake_to_report: bool,
+    /// The version of the first-run tour this device has seen (`crate::TOUR_VERSION`; 0 = never). App-wide: the
+    /// tour explains this device, not a person's data.
+    pub tour_seen: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            reminders: Default::default(),
+            auto_import: Default::default(),
+            health: Default::default(),
+            theme: Default::default(),
+            server: None,
+            timezone: None,
+            language: Default::default(),
+            gallery_cleanup: Default::default(),
+            shake_to_report: true,
+            tour_seen: 0,
+        }
+    }
 }
 
 impl Settings {
     /// What must not carry over to another account on this device.
     pub fn forget_person(&mut self) {
         self.auto_import = AutoImport::default();
+        self.gallery_cleanup = GalleryCleanupSettings::default();
         self.health = HealthSettings::default();
         self.timezone = None;
     }
@@ -624,6 +709,9 @@ pub struct ManualJob {
     /// pb::DraftOrigin as i32 (camera, gallery, share).
     pub origin: i32,
     pub caption: String,
+    /// Ask the server to join the draft of the same meal (`SubmitPhotoGroupRequest.join_nearby`): the photos have
+    /// a real capture time. A retry sends the same flag with the same client_group_id.
+    pub join: bool,
     pub created_ms: i64,
     pub items: Vec<ManualItem>,
     pub attempts: u32,
@@ -695,6 +783,10 @@ pub struct GroupDraft {
     pub client_group_id: String,
     pub kind: AssetKind,
     pub asset_ids: Vec<String>,
+    /// The scan's `taken_ms` of each asset, parallel to `asset_ids` (0 = not known: a group noted before the field
+    /// existed). The gallery cleanup sends it with `photos.delete` as the asset's fingerprint: an Android MediaStore
+    /// `_ID` can name another photo after a media database rebuild.
+    pub taken_ms: Vec<i64>,
     pub keys: Vec<String>,
     pub first_ms: i64,
     pub last_ms: i64,
@@ -712,6 +804,7 @@ impl Default for GroupDraft {
             client_group_id: String::new(),
             kind: AssetKind::Food,
             asset_ids: Vec::new(),
+            taken_ms: Vec::new(),
             keys: Vec::new(),
             first_ms: 0,
             last_ms: 0,
@@ -746,7 +839,74 @@ impl StateFile for GroupDrafts {
     const NAME: &'static str = "group_drafts";
 }
 
-/// A draft a notification offered to «Подтвердить все», at the version it showed.
+/// A gallery photo of a confirmed meal, waiting for the next batch of `photos.delete`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupItem {
+    pub draft_id: i64,
+    /// The meals the draft became (`Draft.meal_ids`): a photo goes only while every one of them still exists.
+    pub meal_ids: Vec<i64>,
+    /// Local days (`YYYY-MM-DD`) those meals may be on, for the GetDay check before a batch.
+    pub days: Vec<String>,
+    /// When the phone noted the confirmation (the batch order; a photo waits at most [`crate::photos::cleanup`]'s
+    /// `PENDING_KEEP_MS` after it).
+    pub confirmed_ms: i64,
+    /// The scan's `taken_ms` of the asset: its fingerprint for `photos.delete`.
+    pub taken_ms: i64,
+}
+
+/// What became of a photo the cleanup took up: it is never asked about again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupOutcome {
+    /// In Recently Deleted / the trash now.
+    #[default]
+    Deleted,
+    /// The person said no in the system dialog.
+    Refused,
+    /// The library did not have it any more.
+    Missing,
+    /// Its meal was deleted (or moved out of sight) after the confirmation, or the entry cannot be verified (no
+    /// meals, no fingerprint): the photo stays.
+    MealGone,
+    /// The platform kept failing, or failed after its dialog could have been shown; given up.
+    Failed,
+    /// The person kept it for something else (a favourite, edited, in an album): the platform left it alone.
+    Kept,
+    /// It waited longer than the cleanup keeps a photo (no network for the meal check, a device that cannot
+    /// delete): given up.
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupDone {
+    pub outcome: CleanupOutcome,
+    pub at_ms: i64,
+}
+
+/// The gallery cleanup (`gallery_cleanup.json`): photos that may go, what became of those taken up, the counter
+/// of Settings «Удалено N фото».
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GalleryCleanup {
+    /// Asset id → why it may go.
+    pub pending: BTreeMap<String, CleanupItem>,
+    /// Asset id → its outcome: never collected or asked about again.
+    pub handled: BTreeMap<String, CleanupDone>,
+    /// Photos deleted from the gallery so far.
+    pub deleted_total: u64,
+    /// Backoff of a batch that failed (not a refusal).
+    pub retry: Retry,
+    pub last_error: String,
+    pub last_run_ms: i64,
+}
+
+impl StateFile for GalleryCleanup {
+    const NAME: &'static str = "gallery_cleanup";
+}
+
+/// A draft a notification offered to «Записать все», at the version it showed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NamedDraft {
@@ -760,7 +920,7 @@ pub struct NamedDraft {
 pub struct NotifiedDrafts {
     /// Draft id → when it was announced (or seen in the open app): never announced again.
     pub ids: BTreeMap<i64, i64>,
-    /// Draft id → what a shown or scheduled notification named for «Подтвердить все». Used when the action
+    /// Draft id → what a shown or scheduled notification named for «Записать все». Used when the action
     /// arrives without the notification's payload (Android's ConfirmAllWorker): only these versions are
     /// confirmed.
     pub named: BTreeMap<i64, NamedDraft>,
@@ -791,8 +951,14 @@ pub struct HealthSyncState {
     /// `Me.user_id` of the diary the cursor belongs to (0 = not known yet). Linking Telegram moves the same login
     /// onto the Telegram user's diary, whose rows carry older sequence numbers: a change restarts the feed.
     pub feed_user_id: i64,
-    /// Meals eaten before this are not written (a backfill after switching writing on stays bounded).
-    pub backfill_from_ms: i64,
+    /// What the feed writes (`health::HISTORY_V`; 0 = a build that wrote only the last 30 days, whose cursor went past
+    /// the older meals). An older value reads the feed once more from the start.
+    pub history_v: u32,
+    /// The whole diary is being written (writing switched on, a Telegram link, a history upgrade) until a page says
+    /// there is nothing more.
+    pub catch_up: bool,
+    /// Meals and water written since that catch-up began.
+    pub catch_up_written: u32,
     /// sync_id → what was written (skips rewriting the same version after an interrupted page).
     pub written: BTreeMap<String, Written>,
     /// Newest weight / workout sample sent to the server (reads overlap a little: the server is idempotent).
@@ -1078,7 +1244,17 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+        // A screenshot of someone else's report the administrator opened.
+        let theirs = crate::feedback::admin_shot_path(&s, 7, 1280, false);
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, b"jpeg").unwrap();
+        assert_ne!(
+            theirs,
+            crate::feedback::admin_shot_path(&s, 7, 1280, false),
+            "a new name per download"
+        );
         s.wipe_user_data().unwrap();
+        assert!(!crate::feedback::admin_dir(&s).exists());
         let v: Settings = s.load();
         assert_eq!(v.theme, Theme::Dark);
         assert!(!v.auto_import.enabled);

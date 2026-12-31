@@ -19,13 +19,16 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AdminService_ListUsers_FullMethodName           = "/hvatit.v1.AdminService/ListUsers"
-	AdminService_SetAccess_FullMethodName           = "/hvatit.v1.AdminService/SetAccess"
-	AdminService_PublishAnnouncement_FullMethodName = "/hvatit.v1.AdminService/PublishAnnouncement"
-	AdminService_GetSystemStatus_FullMethodName     = "/hvatit.v1.AdminService/GetSystemStatus"
-	AdminService_CreateInvite_FullMethodName        = "/hvatit.v1.AdminService/CreateInvite"
-	AdminService_ListInvites_FullMethodName         = "/hvatit.v1.AdminService/ListInvites"
-	AdminService_RevokeInvite_FullMethodName        = "/hvatit.v1.AdminService/RevokeInvite"
+	AdminService_ListUsers_FullMethodName             = "/hvatit.v1.AdminService/ListUsers"
+	AdminService_SetAccess_FullMethodName             = "/hvatit.v1.AdminService/SetAccess"
+	AdminService_PublishAnnouncement_FullMethodName   = "/hvatit.v1.AdminService/PublishAnnouncement"
+	AdminService_GetSystemStatus_FullMethodName       = "/hvatit.v1.AdminService/GetSystemStatus"
+	AdminService_CreateInvite_FullMethodName          = "/hvatit.v1.AdminService/CreateInvite"
+	AdminService_ListInvites_FullMethodName           = "/hvatit.v1.AdminService/ListInvites"
+	AdminService_RevokeInvite_FullMethodName          = "/hvatit.v1.AdminService/RevokeInvite"
+	AdminService_ListFeedback_FullMethodName          = "/hvatit.v1.AdminService/ListFeedback"
+	AdminService_SetFeedbackStatus_FullMethodName     = "/hvatit.v1.AdminService/SetFeedbackStatus"
+	AdminService_GetFeedbackScreenshot_FullMethodName = "/hvatit.v1.AdminService/GetFeedbackScreenshot"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -46,6 +49,13 @@ type AdminServiceClient interface {
 	CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error)
 	ListInvites(ctx context.Context, in *ListInvitesRequest, opts ...grpc.CallOption) (*ListInvitesResponse, error)
 	RevokeInvite(ctx context.Context, in *RevokeInviteRequest, opts ...grpc.CallOption) (*RevokeInviteResponse, error)
+	// Reports of FeedbackService (ADR-0006), newest first, with their diagnostics. A server without them answers
+	// UNIMPLEMENTED (GetServerInfoResponse.feedback = false): the app hides the admin row.
+	ListFeedback(ctx context.Context, in *ListFeedbackRequest, opts ...grpc.CallOption) (*ListFeedbackResponse, error)
+	// NEW → SEEN → DONE (any order is allowed, also back to NEW). NOT_FOUND for an unknown id.
+	SetFeedbackStatus(ctx context.Context, in *SetFeedbackStatusRequest, opts ...grpc.CallOption) (*SetFeedbackStatusResponse, error)
+	// The report's screenshot as a JPEG scaled to fit max_edge. NOT_FOUND when the report has none.
+	GetFeedbackScreenshot(ctx context.Context, in *GetFeedbackScreenshotRequest, opts ...grpc.CallOption) (*GetFeedbackScreenshotResponse, error)
 }
 
 type adminServiceClient struct {
@@ -126,6 +136,36 @@ func (c *adminServiceClient) RevokeInvite(ctx context.Context, in *RevokeInviteR
 	return out, nil
 }
 
+func (c *adminServiceClient) ListFeedback(ctx context.Context, in *ListFeedbackRequest, opts ...grpc.CallOption) (*ListFeedbackResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFeedbackResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListFeedback_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) SetFeedbackStatus(ctx context.Context, in *SetFeedbackStatusRequest, opts ...grpc.CallOption) (*SetFeedbackStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetFeedbackStatusResponse)
+	err := c.cc.Invoke(ctx, AdminService_SetFeedbackStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) GetFeedbackScreenshot(ctx context.Context, in *GetFeedbackScreenshotRequest, opts ...grpc.CallOption) (*GetFeedbackScreenshotResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetFeedbackScreenshotResponse)
+	err := c.cc.Invoke(ctx, AdminService_GetFeedbackScreenshot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -144,6 +184,13 @@ type AdminServiceServer interface {
 	CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error)
 	ListInvites(context.Context, *ListInvitesRequest) (*ListInvitesResponse, error)
 	RevokeInvite(context.Context, *RevokeInviteRequest) (*RevokeInviteResponse, error)
+	// Reports of FeedbackService (ADR-0006), newest first, with their diagnostics. A server without them answers
+	// UNIMPLEMENTED (GetServerInfoResponse.feedback = false): the app hides the admin row.
+	ListFeedback(context.Context, *ListFeedbackRequest) (*ListFeedbackResponse, error)
+	// NEW → SEEN → DONE (any order is allowed, also back to NEW). NOT_FOUND for an unknown id.
+	SetFeedbackStatus(context.Context, *SetFeedbackStatusRequest) (*SetFeedbackStatusResponse, error)
+	// The report's screenshot as a JPEG scaled to fit max_edge. NOT_FOUND when the report has none.
+	GetFeedbackScreenshot(context.Context, *GetFeedbackScreenshotRequest) (*GetFeedbackScreenshotResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -174,6 +221,15 @@ func (UnimplementedAdminServiceServer) ListInvites(context.Context, *ListInvites
 }
 func (UnimplementedAdminServiceServer) RevokeInvite(context.Context, *RevokeInviteRequest) (*RevokeInviteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevokeInvite not implemented")
+}
+func (UnimplementedAdminServiceServer) ListFeedback(context.Context, *ListFeedbackRequest) (*ListFeedbackResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFeedback not implemented")
+}
+func (UnimplementedAdminServiceServer) SetFeedbackStatus(context.Context, *SetFeedbackStatusRequest) (*SetFeedbackStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetFeedbackStatus not implemented")
+}
+func (UnimplementedAdminServiceServer) GetFeedbackScreenshot(context.Context, *GetFeedbackScreenshotRequest) (*GetFeedbackScreenshotResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetFeedbackScreenshot not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -322,6 +378,60 @@ func _AdminService_RevokeInvite_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ListFeedback_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFeedbackRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListFeedback(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListFeedback_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListFeedback(ctx, req.(*ListFeedbackRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_SetFeedbackStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetFeedbackStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SetFeedbackStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SetFeedbackStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SetFeedbackStatus(ctx, req.(*SetFeedbackStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_GetFeedbackScreenshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFeedbackScreenshotRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetFeedbackScreenshot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetFeedbackScreenshot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetFeedbackScreenshot(ctx, req.(*GetFeedbackScreenshotRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -356,6 +466,18 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeInvite",
 			Handler:    _AdminService_RevokeInvite_Handler,
+		},
+		{
+			MethodName: "ListFeedback",
+			Handler:    _AdminService_ListFeedback_Handler,
+		},
+		{
+			MethodName: "SetFeedbackStatus",
+			Handler:    _AdminService_SetFeedbackStatus_Handler,
+		},
+		{
+			MethodName: "GetFeedbackScreenshot",
+			Handler:    _AdminService_GetFeedbackScreenshot_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

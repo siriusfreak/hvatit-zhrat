@@ -3,18 +3,18 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use futures::channel::oneshot;
 use futures::future::{self, BoxFuture, FutureExt};
 use hz_core::native::NativeChannel;
-use hz_core::platform::{ErrorCode, PlatformError};
+use hz_core::platform::{ErrorCode, KeyboardKind, PlatformError};
 use jni::objects::JValue;
 use jni::{jni_sig, jni_str};
 use serde_json::{Value, json};
 
 use super::jvm;
+use crate::keyboard::{self, HIDE_GRACE};
 
 /// Calls waiting for their answer: token → the sender their future listens on.
 #[derive(Default)]
@@ -110,7 +110,7 @@ impl NativeChannel for AndroidChannel {
     /// made, and a dropped future (a cancelled screen) still lets a fire-and-forget operation run.
     fn call(&self, op: &str, args: Value) -> BoxFuture<'static, Result<Value, PlatformError>> {
         if op == "app.keyboard" {
-            return future::ready(keyboard(&args)).boxed();
+            return future::ready(set_keyboard(&args)).boxed();
         }
         let args = match args {
             Value::Null => "{}".to_string(),
@@ -168,77 +168,32 @@ pub(crate) fn decode(json: &str) -> Result<Value, PlatformError> {
     Err(PlatformError::new(code, message))
 }
 
-/// A hide this soon after a show comes from the field that lost the focus to the one that asked for the keyboard:
-/// gpui runs the focus listeners in the order the fields were made, so moving to an earlier field reports its «Focus»
-/// before the later field's «Blur».
-const HANDOFF: Duration = Duration::from_millis(60);
-/// Any other hide waits this long: a field that takes the focus right after it asks for the keyboard and keeps it up.
-const HIDE_GRACE: Duration = Duration::from_millis(80);
-
-/// What the fields asked of the soft keyboard (`app.keyboard`), so that a focus moving between two of them never
-/// leaves it down. gpui-mobile hides it by itself once no text input has the focus.
-#[derive(Default)]
-pub(crate) struct Keyboard {
-    /// Bumped by every request: a delayed hide goes ahead only if nothing came after it.
-    generation: u64,
-    last_show: Option<Instant>,
-}
-
-impl Keyboard {
-    pub(crate) fn show(&mut self, now: Instant) {
-        self.generation += 1;
-        self.last_show = Some(now);
-    }
-
-    /// The generation a delayed hide must still find, or None when the hide is the end of a focus hand-off.
-    pub(crate) fn hide(&mut self, now: Instant) -> Option<u64> {
-        if self
-            .last_show
-            .is_some_and(|t| now.saturating_duration_since(t) < HANDOFF)
-        {
-            return None;
-        }
-        self.generation += 1;
-        Some(self.generation)
-    }
-
-    pub(crate) fn still(&self, generation: u64) -> bool {
-        self.generation == generation
-    }
-}
-
-static KEYBOARD: Mutex<Keyboard> = Mutex::new(Keyboard {
-    generation: 0,
-    last_show: None,
-});
-
-fn keyboard_state() -> std::sync::MutexGuard<'static, Keyboard> {
-    KEYBOARD.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// `app.keyboard` never goes to Kotlin: gpui-mobile owns the IME proxy of `GpuiInputActivity`. A show is at once (it
 /// comes after gpui-mobile's own default one, so the field's layout wins); a hide waits out [`HIDE_GRACE`] on the
 /// core runtime (gpui-mobile's hide is thread-safe: JNI, its atomics, `ANativeActivity_hideSoftInput`).
-fn keyboard(args: &Value) -> Result<Value, PlatformError> {
+fn set_keyboard(args: &Value) -> Result<Value, PlatformError> {
     use gpui_mobile::KeyboardType;
-    if args.get("show").and_then(Value::as_bool).unwrap_or(true) {
-        let kind = match args.get("kind").and_then(Value::as_str) {
-            Some("number") => KeyboardType::NumberPad,
-            Some("decimal") => KeyboardType::Decimal,
-            Some("email") => KeyboardType::EmailAddress,
-            _ => KeyboardType::Default,
-        };
-        keyboard_state().show(Instant::now());
-        gpui_mobile::show_keyboard_with_type(kind);
-    } else if let Some(generation) = keyboard_state().hide(Instant::now()) {
-        hz_core::rt::spawn(async move {
-            tokio::time::sleep(HIDE_GRACE).await;
-            // Under the lock: a show that comes now waits, and its request reaches the IME after this hide.
-            let k = keyboard_state();
-            if k.still(generation) {
-                gpui_mobile::hide_keyboard();
-            }
-        });
+    match keyboard::request(args) {
+        Some(kind) => {
+            keyboard::state().show(kind);
+            gpui_mobile::show_keyboard_with_type(match kind {
+                KeyboardKind::Default => KeyboardType::Default,
+                KeyboardKind::Number => KeyboardType::NumberPad,
+                KeyboardKind::Decimal => KeyboardType::Decimal,
+                KeyboardKind::Email => KeyboardType::EmailAddress,
+            });
+        }
+        None => {
+            let generation = keyboard::state().hide();
+            hz_core::rt::spawn(async move {
+                tokio::time::sleep(HIDE_GRACE).await;
+                // Under the lock: a show that comes now waits, and its request reaches the IME after this hide.
+                let k = keyboard::state();
+                if k.still(generation) {
+                    gpui_mobile::hide_keyboard();
+                }
+            });
+        }
     }
     Ok(json!({}))
 }
@@ -269,35 +224,6 @@ mod tests {
         drop(rx);
         assert!(!p.complete(t, "{}".into()));
         assert_eq!(p.len(), 0);
-    }
-
-    #[test]
-    fn a_focus_moving_between_fields_keeps_the_keyboard() {
-        let t0 = Instant::now();
-        let ms = |n| t0 + Duration::from_millis(n);
-        // A later field to an earlier one: «Focus» of the new field, then «Blur» of the old one.
-        let mut k = Keyboard::default();
-        k.show(ms(0));
-        assert_eq!(
-            k.hide(ms(1)),
-            None,
-            "the blur of the hand-off hides nothing"
-        );
-        // An earlier field to a later one: «Blur» first, then «Focus»: the delayed hide finds a newer request.
-        let mut k = Keyboard::default();
-        k.show(ms(0));
-        let hide = k.hide(ms(5_000)).expect("a real blur hides");
-        k.show(ms(5_001));
-        assert!(!k.still(hide), "the show after it cancels the hide");
-        // A field left for good: the hide goes ahead.
-        let mut k = Keyboard::default();
-        k.show(ms(0));
-        let hide = k.hide(ms(2_000)).unwrap();
-        assert!(k.still(hide));
-        // A hide with no field ever focused (a navigation) goes ahead too.
-        let mut k = Keyboard::default();
-        let hide = k.hide(ms(0)).unwrap();
-        assert!(k.still(hide));
     }
 
     #[test]

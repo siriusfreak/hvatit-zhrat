@@ -10,9 +10,9 @@
 //! its rows are the readable twin, and the scrubbed day is announced through a live region.
 
 use gpui::{
-    App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, ParentElement as _, PathBuilder,
-    Pixels, Point, Role, ShapedLine, StatefulInteractiveElement as _, Styled as _, TextAlign,
-    TextRun, Window, canvas, div, point, px, size,
+    App, Bounds, Div, Hsla, InteractiveElement as _, ParentElement as _, PathBuilder, Pixels,
+    Point, Role, ShapedLine, StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun,
+    Window, canvas, div, point, px, size,
 };
 
 use super::{row, text};
@@ -78,9 +78,19 @@ pub fn weight_height(l: &Look) -> f32 {
 /// «сб, 26 дек · 1 067 · сегодня»).
 pub fn tooltip_text(d: &DayBar) -> String {
     match d.state {
-        BarState::Empty => format!("{} · без записей", d.label),
-        BarState::Partial => format!("{} · {} · не всё записано", d.label, fmt::int(d.eaten)),
-        BarState::Today => format!("{} · {} · сегодня", d.label, fmt::int(d.eaten)),
+        BarState::Empty => tf!("{} · без записей", "{} · no entries", d.label),
+        BarState::Partial => tf!(
+            "{} · {} · не всё записано",
+            "{} · {} · not all logged",
+            d.label,
+            fmt::int(d.eaten)
+        ),
+        BarState::Today => tf!(
+            "{} · {} · сегодня",
+            "{} · {} · today",
+            d.label,
+            fmt::int(d.eaten)
+        ),
         BarState::Counted if d.eaten > d.target => format!(
             "{} · {} · {}",
             d.label,
@@ -104,7 +114,6 @@ fn shape(window: &mut Window, l: &Look, role: TextRole, color: Hsla, s: &str) ->
     let r = l.resolve(role);
     let mut font = gpui::font(r.family);
     font.weight = r.weight;
-    font.style = r.style;
     font.features = r.features.clone();
     let run = TextRun {
         len: s.len(),
@@ -327,7 +336,7 @@ fn paint_calories(
     ) {
         window.paint_path(path, p.chart_maint);
     }
-    // The gutter: maintenance sits above its line, the norm below it (the two never overlap), 1 000 on it.
+    // The gutter ([`gutter_marks`]).
     for (v, dy, line) in &labels.gutter {
         let at = point(ox + px(w + 6.), y(*v as f32) + px(*dy));
         paint_line(line, at, lh, window, cx);
@@ -409,16 +418,12 @@ pub fn calories_chart(
                         move |_, window, _| {
                             let p = look.p;
                             let role = label_role();
-                            let gutter = [
-                                (chart_c.maintenance, 3. - lh),
-                                (chart_c.norm, -3.),
-                                (1000, -lh / 2.),
-                            ]
-                            .into_iter()
-                            .map(|(v, dy)| {
-                                (v, dy, shape(window, &look, role, p.ink3, &fmt::int(v)))
-                            })
-                            .collect();
+                            let gutter = gutter_marks(chart_c.maintenance, chart_c.norm, lh)
+                                .into_iter()
+                                .map(|(v, dy)| {
+                                    (v, dy, shape(window, &look, role, p.ink3, &fmt::int(v)))
+                                })
+                                .collect();
                             let ticks = chart_c
                                 .ticks
                                 .iter()
@@ -572,43 +577,6 @@ pub fn weight_chart(l: &Look, chart: &WeightChart, a11y: String) -> gpui::Statef
         )
 }
 
-/// The table twin of the calories chart: «пт, 25 дек · перебор 600 · 2 700».
-pub fn calories_table(l: &Look, days: &[DayBar]) -> Div {
-    let p = l.p;
-    let rows = days.iter().rev().enumerate().map(|(i, d)| {
-        let (word, light) = d.verdict();
-        let (_, _, ink) = super::meters::light_colours(l, light);
-        row()
-            .id(ElementId::Name(format!("table-{i}").into()))
-            .min_h(px(44.))
-            .px(px(16.))
-            .gap(px(8.))
-            .when_first(i, p.line)
-            .child(text(l, crate::design::BODY, p.ink, d.label.clone()).flex_1())
-            .child(text(l, CAPTION, ink, word))
-            .child(
-                text(l, crate::design::LABEL, p.ink, fmt::int(d.eaten))
-                    .min_w(px(48.))
-                    .text_right(),
-            )
-    });
-    super::surface::group(l).children(rows)
-}
-
-trait FirstRow {
-    fn when_first(self, i: usize, line: gpui::Hsla) -> Self;
-}
-
-impl<E: gpui::Styled> FirstRow for E {
-    fn when_first(self, i: usize, line: gpui::Hsla) -> Self {
-        if i == 0 {
-            self
-        } else {
-            self.border_t_1().border_color(line)
-        }
-    }
-}
-
 /// A 16 × 10 swatch of a dashed line (`dash`) for the legend.
 fn line_swatch(color: gpui::Hsla, dash: &'static [f32]) -> Div {
     div().w(px(16.)).h(px(10.)).child(
@@ -645,25 +613,39 @@ pub fn calories_legend(l: &Look) -> Div {
         .gap_y(px(10.))
         .child(item(
             div().size(px(10.)).rounded(px(2.)).bg(p.chart_bar),
-            "съедено",
+            t!("съедено", "eaten"),
         ))
         .child(item(
             div().size(px(10.)).rounded(px(2.)).bg(p.chart_over),
-            "сверх нормы",
+            t!("сверх нормы", "over target"),
         ))
         .child(item(
             line_swatch(p.chart_target, &[5., 3.]),
-            "норма с банком",
+            t!("норма с банком", "target with bank"),
         ))
-        .child(item(line_swatch(p.chart_maint, &[1.5, 3.5]), "расход"))
+        .child(item(
+            line_swatch(p.chart_maint, &[1.5, 3.5]),
+            t!("расход", "burn"),
+        ))
         .child(item(
             div()
                 .size(px(10.))
                 .rounded(px(2.))
                 .border(px(1.5))
                 .border_color(p.ink3),
-            "не всё / сегодня",
+            t!("не всё / сегодня", "incomplete / today"),
         ))
+}
+
+/// The numbers right of the bars and their shift from their line: the higher of maintenance and the norm above its
+/// line, the lower one below it, so that the two never overlap; one number when they are equal; 1 000 on its line.
+fn gutter_marks(maintenance: i64, norm: i64, lh: f32) -> Vec<(i64, f32)> {
+    let mut marks = vec![(maintenance.max(norm), 3. - lh)];
+    if maintenance != norm {
+        marks.push((maintenance.min(norm), -3.));
+    }
+    marks.push((1000, -lh / 2.));
+    marks
 }
 
 #[cfg(test)]
@@ -738,7 +720,6 @@ mod tests {
             p: crate::design::light(),
             text_scale: 1.,
             reduce_motion: true,
-            small_caps: true,
         };
         assert_eq!(gutter(&l), 40.);
         assert_eq!(
@@ -751,5 +732,19 @@ mod tests {
         l.text_scale = 1.3;
         assert_eq!(gutter(&l), 52.);
         assert!(calories_height(&l) > 176.);
+    }
+
+    #[test]
+    fn equal_norm_and_maintenance_are_one_number() {
+        assert_eq!(
+            super::gutter_marks(2464, 2464, 16.),
+            [(2464, -13.), (1000, -8.)]
+        );
+        assert_eq!(
+            super::gutter_marks(2471, 2100, 16.),
+            [(2471, -13.), (2100, -3.), (1000, -8.)]
+        );
+        // Gaining weight: the norm is over the maintenance.
+        assert_eq!(super::gutter_marks(2471, 2700, 16.)[0], (2700, -13.));
     }
 }

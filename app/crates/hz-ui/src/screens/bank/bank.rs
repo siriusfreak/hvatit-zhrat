@@ -23,13 +23,13 @@ use crate::{
         button::icon_button,
         chips::{TagKind, option_chip, tag},
         chrome::header,
-        col,
+        col, dateline,
         meters::bank_day,
-        overline, row,
+        row,
         surface::{card, empty_state, group, load_error, plate_art},
         text,
     },
-    design::{ASIDE, BODY, BODY_M, CAPTION, H3, LABEL, Look, NUM_HERO, look},
+    design::{BODY, BODY_M, CAPTION, H3, LABEL, Look, NUM_HERO, look},
     fmt,
     icons::{Ic, icon},
     marks,
@@ -98,23 +98,24 @@ fn link(
         .into_any_element()
 }
 
-/// The debt card: «в банке» + «долг», «−528 ккал», the story.
+/// What the bank holds, open on the page: «в банке» + «долг», «−528 ккал», the story.
 fn debt_card(l: &Look, bank: &Bank) -> Div {
     let p = l.p;
     let total = bank.total();
     let (kind, word) = if total < 0 {
-        (TagKind::Warn, "долг")
+        (TagKind::Warn, t!("долг", "debt"))
     } else {
-        (TagKind::Good, "запас")
+        (TagKind::Good, t!("запас", "reserve"))
     };
-    card(l)
-        .px(px(16.))
-        .py(px(14.))
-        .gap(px(6.))
+    col()
+        .px(px(4.))
+        .pt(px(2.))
+        .pb(px(8.))
+        .gap(px(4.))
         .child(
             row()
                 .justify_between()
-                .child(overline(l, "в банке"))
+                .child(dateline(l, t!("в банке", "in the bank")))
                 .child(tag(l, kind, Some(Ic::PiggyBank), word)),
         )
         .child(
@@ -122,12 +123,12 @@ fn debt_card(l: &Look, bank: &Bank) -> Div {
                 .items_end()
                 .gap(px(6.))
                 .child(text(l, NUM_HERO, p.ink, fmt::signed(total)))
-                .child(text(l, H3, p.ink2, "ккал").pb(px(4.5))),
+                .child(text(l, H3, p.ink2, fmt::units::kcal()).pb(px(4.5))),
         )
         .children(
             bank.story
                 .as_ref()
-                .map(|s| text(l, ASIDE, p.ink2, s.clone())),
+                .map(|s| text(l, BODY, p.ink2, s.clone())),
         )
 }
 
@@ -211,7 +212,12 @@ fn schedule(l: &Look, bank: &Bank, today: Date) -> Div {
                     )
                     .flex_1(),
                 )
-                .child(text(l, CAPTION, p.ink3, "обычная норма"))
+                .child(text(
+                    l,
+                    CAPTION,
+                    p.ink3,
+                    t!("обычная норма", "usual target"),
+                ))
                 .child(text(l, BODY_M, p.ink, fmt::int(bank.norm))),
         );
     }
@@ -226,23 +232,29 @@ fn respread(
     chosen: Option<u32>,
 ) -> Vec<AnyElement> {
     let opts = bank.spread_options();
-    let chips = row().gap(px(6.)).children(opts.iter().map(|o| {
-        let (title, sub) = o.labels();
-        let s = store.clone();
-        let days = o.days;
-        let name = format!("bank-spread-{days}");
-        option_chip(
-            l,
-            ElementId::Name(name.clone().into()),
-            &title,
-            &sub,
-            Some(days) == chosen,
-            move |_, _, cx| s.update(cx, |b, cx| b.choose_spread(days, cx)),
-        )
-        .px(px(4.))
-        .relative()
-        .child(marks::mark(name))
-    }));
+    // Four in a row; two by two with large text.
+    let large = l.large_text();
+    let chips = row()
+        .gap(px(6.))
+        .when(large, |d| d.flex_wrap())
+        .children(opts.iter().map(|o| {
+            let (title, sub) = o.labels();
+            let s = store.clone();
+            let days = o.days;
+            let name = format!("bank-spread-{days}");
+            option_chip(
+                l,
+                ElementId::Name(name.clone().into()),
+                &title,
+                &sub,
+                Some(days) == chosen,
+                move |_, _, cx| s.update(cx, |b, cx| b.choose_spread(days, cx)),
+            )
+            .px(px(4.))
+            .when(large, |d| d.min_w(gpui::relative(0.45)))
+            .relative()
+            .child(marks::mark(name))
+        }));
     let choice = chosen.and_then(|d| opts.iter().find(|o| o.days == d).copied());
     let action = choice.map(|c| {
         let s = store.clone();
@@ -256,8 +268,16 @@ fn respread(
     let mut out = vec![
         section(
             l,
-            "Разложить заново",
-            Some(text(l, CAPTION, l.p.ink3, "поровну с сегодня").into_any_element()),
+            t!("Разложить заново", "Spread again"),
+            Some(
+                text(
+                    l,
+                    CAPTION,
+                    l.p.ink3,
+                    t!("поровну с сегодня", "evenly from today"),
+                )
+                .into_any_element(),
+            ),
         )
         .into_any_element(),
         chips.into_any_element(),
@@ -318,7 +338,7 @@ fn credits(
                 ElementId::Name(format!("bank-credit-{id}-more").into()),
                 Ic::Ellipsis,
                 false,
-                "Ещё",
+                t!("Ещё", "More"),
                 move |_, _, cx| {
                     screen.update(cx, |s, cx| {
                         s.open_credit = if s.open_credit == Some(id) {
@@ -365,7 +385,7 @@ fn credits(
                     BtnKind::DangerText,
                     BtnSize::S,
                 )
-                .label("Не засчитывать")
+                .label(t!("Не засчитывать", "Don't count"))
                 .mark(format!("bank-credit-{id}-uncount"))
                 .on_click(move |_, _, cx| {
                     screen.update(cx, |sc, cx| {
@@ -400,8 +420,9 @@ fn empty(l: &Look, bank: &Bank) -> Div {
                 l,
                 BODY,
                 p.ink2,
-                format!(
+                tf!(
                     "Банк пуст — норма обычная: {}.",
+                    "The bank is empty — your usual target: {}.",
                     fmt::kcal(bank.norm as f64)
                 ),
             )
@@ -424,7 +445,7 @@ impl Render for BankScreen {
                 "bank-help",
                 Ic::CircleQuestionMark,
                 false,
-                "Как работает банк",
+                Sheet::BankHelp.title(),
                 move |_, _, cx| nav.update(cx, |n, cx| n.open_sheet(Sheet::BankHelp, cx)),
             )
             .relative()
@@ -452,14 +473,17 @@ impl Render for BankScreen {
                             &l,
                             Ic::PiggyBank,
                             112.,
-                            "Нормы пока нет",
-                            "Банк переносит перебор и недобор от дневной нормы — сначала посчитаем её.",
+                            t!("Нормы пока нет", "No target yet"),
+                            t!(
+                                "Банк переносит перебор и недобор от дневной нормы — сначала посчитаем её.",
+                                "The bank carries what's over or under your daily target — let's work that out first."
+                            ),
                             None,
                         ))
                         .child(
                             div().flex().justify_center().child(
                                 Btn::new("bank-targets", BtnKind::Tint, BtnSize::M)
-                                    .label("Задать норму")
+                                    .label(t!("Задать норму", "Set a target"))
                                     .mark("bank-targets")
                                     .on_click(move |_, _, cx| {
                                         nav.update(cx, |n, cx| {
@@ -521,14 +545,19 @@ impl Render for BankScreen {
                     body = body
                         .child(section(
                             &l,
-                            "Или погасить движением",
-                            Some(link(&l, "bank-log", "Записать", open_sheet.clone())),
+                            t!("Или погасить движением", "Or work it off"),
+                            Some(link(
+                                &l,
+                                "bank-log",
+                                t!("Записать", "Log"),
+                                open_sheet.clone(),
+                            )),
                         ))
                         .children(equivalents(&l, b));
                 } else {
                     body = body.child(
                         Btn::new("bank-log", BtnKind::Secondary, BtnSize::M)
-                            .label("Записать тренировку")
+                            .label(Sheet::Workout.title())
                             .icon(Ic::Plus)
                             .block()
                             .mark("bank-log")
@@ -542,9 +571,9 @@ impl Render for BankScreen {
                         .child(section(
                             &l,
                             if all_health {
-                                "Засчитано из Здоровья"
+                                t!("Засчитано из Здоровья", "Counted from Health")
                             } else {
-                                "Засчитано"
+                                t!("Засчитано", "Counted")
                             },
                             None,
                         ))
@@ -555,7 +584,12 @@ impl Render for BankScreen {
         col()
             .size_full()
             .bg(p.bg)
-            .child(header(&l, "Банк", None, Some(help.into_any_element())))
+            .child(header(
+                &l,
+                Route::Bank.title(),
+                None,
+                Some(help.into_any_element()),
+            ))
             .child(
                 div()
                     .id("bank-scroll")
@@ -583,8 +617,12 @@ impl Render for BankHelpSheet {
             &l,
             BODY,
             l.p.ink2,
-            "Перебор снижает норму следующих дней, недобор — поднимает (не больше 25\u{00A0}% нормы). \
-             Тренировки из Здоровья гасят долг сами. Норму движение не поднимает.",
+            t!(
+                "Перебор снижает норму следующих дней, недобор — поднимает (не больше 25\u{00A0}% нормы). \
+                 Тренировки из Здоровья гасят долг сами. Норму движение не поднимает.",
+                "Going over lowers the next days' target, staying under raises it (by no more than 25% of the \
+                 target). Workouts from Health pay off the debt on their own. Activity doesn't raise the target."
+            ),
         )
         .pb(px(8.))
     }

@@ -4,7 +4,10 @@
 // - The caller is identified by `authorization: Bearer <Keycloak access token>` (client `hvatit`).
 //   Only AuthService works without a token. User-scoped requests never carry a user id: the server
 //   resolves the token's `sub` to the internal user and answers NOT_FOUND for objects of other users.
-// - Errors are gRPC status codes with a Russian, user-presentable message. The machine-readable reason
+// - Every call may carry `hz-locale: ru|en` (metadata): the language of the person (ADR-0003). Without it
+//   the server uses the account's stored language (Me.locale), else Russian.
+// - Errors are gRPC status codes with a user-presentable message in that language; the server marks such
+//   messages with the trailing metadata key `hz-lang` (the language it wrote in). The machine-readable reason
 //   is in the trailing metadata key `hz-reason` (see the Reason enum below, value names without the
 //   `REASON_` prefix, e.g. `hz-reason: PENDING_APPROVAL`).
 // - Instants are google.protobuf.Timestamp. Calendar days are LocalDate in the user's time zone
@@ -55,6 +58,7 @@ const (
 	Reason_REASON_ALREADY_LINKED      Reason = 11 // this account or that Telegram user is linked elsewhere
 	Reason_REASON_NEEDS_CONFIRM       Reason = 12 // repeat with confirm = true (e.g. merging app data into Telegram data)
 	Reason_REASON_ALREADY_DONE        Reason = 13 // an idempotent operation was already applied (carry-over of a day)
+	Reason_REASON_NOTHING_TO_UNDO     Reason = 14 // UndoDraftPatch: the draft changed since the instant edit (or there was none)
 )
 
 // Enum value maps for Reason.
@@ -74,6 +78,7 @@ var (
 		11: "REASON_ALREADY_LINKED",
 		12: "REASON_NEEDS_CONFIRM",
 		13: "REASON_ALREADY_DONE",
+		14: "REASON_NOTHING_TO_UNDO",
 	}
 	Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED":         0,
@@ -90,6 +95,7 @@ var (
 		"REASON_ALREADY_LINKED":      11,
 		"REASON_NEEDS_CONFIRM":       12,
 		"REASON_ALREADY_DONE":        13,
+		"REASON_NOTHING_TO_UNDO":     14,
 	}
 )
 
@@ -638,11 +644,15 @@ func (x *Macros) GetFiberG() float64 {
 
 // One component of a meal: «овсянка, 80 г, 296 ккал».
 type MealItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Grams         float64                `protobuf:"fixed64,2,opt,name=grams,proto3" json:"grams,omitempty"`
-	Macros        *Macros                `protobuf:"bytes,3,opt,name=macros,proto3" json:"macros,omitempty"`
-	Source        ItemSource             `protobuf:"varint,4,opt,name=source,proto3,enum=hvatit.v1.ItemSource" json:"source,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Grams  float64                `protobuf:"fixed64,2,opt,name=grams,proto3" json:"grams,omitempty"`
+	Macros *Macros                `protobuf:"bytes,3,opt,name=macros,proto3" json:"macros,omitempty"`
+	Source ItemSource             `protobuf:"varint,4,opt,name=source,proto3,enum=hvatit.v1.ItemSource" json:"source,omitempty"`
+	// Stable id of the item inside a draft's proposal ("i1", "i2", …; ADR-0004): DraftPatch ops name items by it.
+	// Kept when the item is edited, never reused within the draft. "" from servers before ADR-0004; ignored in writes
+	// of saved meals (DiaryService.UpdateMeal).
+	Key           string `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -703,6 +713,13 @@ func (x *MealItem) GetSource() ItemSource {
 		return x.Source
 	}
 	return ItemSource_ITEM_SOURCE_UNSPECIFIED
+}
+
+func (x *MealItem) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
 }
 
 // A photo stored by the server. `key` is opaque to the app: pass it to CaptureService.GetPhoto.
@@ -788,8 +805,11 @@ type Meal struct {
 	WaterMl     int32                  `protobuf:"varint,9,opt,name=water_ml,json=waterMl,proto3" json:"water_ml,omitempty"` // hydration that came with this meal (tea, soup), part of the day's water
 	MealType    MealType               `protobuf:"varint,10,opt,name=meal_type,json=mealType,proto3,enum=hvatit.v1.MealType" json:"meal_type,omitempty"`
 	// Bumped on every insert/update (one sequence for meals and water): the Health sync version.
-	ChangeSeq     int64                  `protobuf:"varint,11,opt,name=change_seq,json=changeSeq,proto3" json:"change_seq,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	ChangeSeq int64                  `protobuf:"varint,11,opt,name=change_seq,json=changeSeq,proto3" json:"change_seq,omitempty"`
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// A draft's proposal only (ADR-0004): the number N of the next new item key «i<N>», past every key this
+	// proposal ever had, so a removed item's key is never reused. 0 = one past the largest key there is.
+	NextItemKey   int32 `protobuf:"varint,13,opt,name=next_item_key,json=nextItemKey,proto3" json:"next_item_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -908,15 +928,26 @@ func (x *Meal) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Meal) GetNextItemKey() int32 {
+	if x != nil {
+		return x.NextItemKey
+	}
+	return 0
+}
+
 // One water record (water_entries).
 type WaterEntry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	DrunkAt       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=drunk_at,json=drunkAt,proto3" json:"drunk_at,omitempty"`
-	Ml            int32                  `protobuf:"varint,3,opt,name=ml,proto3" json:"ml,omitempty"`
-	MealId        int64                  `protobuf:"varint,4,opt,name=meal_id,json=mealId,proto3" json:"meal_id,omitempty"` // 0 = logged directly, else came with that meal and is deleted with it
-	Source        DataSource             `protobuf:"varint,5,opt,name=source,proto3,enum=hvatit.v1.DataSource" json:"source,omitempty"`
-	ChangeSeq     int64                  `protobuf:"varint,6,opt,name=change_seq,json=changeSeq,proto3" json:"change_seq,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	DrunkAt   *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=drunk_at,json=drunkAt,proto3" json:"drunk_at,omitempty"`
+	Ml        int32                  `protobuf:"varint,3,opt,name=ml,proto3" json:"ml,omitempty"`
+	MealId    int64                  `protobuf:"varint,4,opt,name=meal_id,json=mealId,proto3" json:"meal_id,omitempty"` // 0 = logged directly, else came with that meal and is deleted with it
+	Source    DataSource             `protobuf:"varint,5,opt,name=source,proto3,enum=hvatit.v1.DataSource" json:"source,omitempty"`
+	ChangeSeq int64                  `protobuf:"varint,6,opt,name=change_seq,json=changeSeq,proto3" json:"change_seq,omitempty"`
+	// Drunk from one of the person's containers (ADR-0005); 0 = none (a glass by the ml buttons, an import).
+	ContainerId   int64   `protobuf:"varint,7,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	ContainerName string  `protobuf:"bytes,8,opt,name=container_name,json=containerName,proto3" json:"container_name,omitempty"` // its current name, also when it was deleted since; "" without a container
+	Fraction      float64 `protobuf:"fixed64,9,opt,name=fraction,proto3" json:"fraction,omitempty"`                              // the share of it (1 = full, 0.5 = half); 0 = not known
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -993,6 +1024,96 @@ func (x *WaterEntry) GetChangeSeq() int64 {
 	return 0
 }
 
+func (x *WaterEntry) GetContainerId() int64 {
+	if x != nil {
+		return x.ContainerId
+	}
+	return 0
+}
+
+func (x *WaterEntry) GetContainerName() string {
+	if x != nil {
+		return x.ContainerName
+	}
+	return ""
+}
+
+func (x *WaterEntry) GetFraction() float64 {
+	if x != nil {
+		return x.Fraction
+	}
+	return 0
+}
+
+// A rectangle within a photo as shares of its upright width and height (0..1): x, y = top-left corner.
+type NormRect struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	X             float32                `protobuf:"fixed32,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y             float32                `protobuf:"fixed32,2,opt,name=y,proto3" json:"y,omitempty"`
+	W             float32                `protobuf:"fixed32,3,opt,name=w,proto3" json:"w,omitempty"`
+	H             float32                `protobuf:"fixed32,4,opt,name=h,proto3" json:"h,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NormRect) Reset() {
+	*x = NormRect{}
+	mi := &file_hvatit_v1_common_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NormRect) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NormRect) ProtoMessage() {}
+
+func (x *NormRect) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_common_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NormRect.ProtoReflect.Descriptor instead.
+func (*NormRect) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_common_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *NormRect) GetX() float32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *NormRect) GetY() float32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *NormRect) GetW() float32 {
+	if x != nil {
+		return x.W
+	}
+	return 0
+}
+
+func (x *NormRect) GetH() float32 {
+	if x != nil {
+		return x.H
+	}
+	return 0
+}
+
 // A store receipt: a purchase log, never calories. The agent consults it to identify products.
 type Receipt struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1012,7 +1133,7 @@ type Receipt struct {
 
 func (x *Receipt) Reset() {
 	*x = Receipt{}
-	mi := &file_hvatit_v1_common_proto_msgTypes[6]
+	mi := &file_hvatit_v1_common_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1024,7 +1145,7 @@ func (x *Receipt) String() string {
 func (*Receipt) ProtoMessage() {}
 
 func (x *Receipt) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_common_proto_msgTypes[6]
+	mi := &file_hvatit_v1_common_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1037,7 +1158,7 @@ func (x *Receipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Receipt.ProtoReflect.Descriptor instead.
 func (*Receipt) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_common_proto_rawDescGZIP(), []int{6}
+	return file_hvatit_v1_common_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Receipt) GetId() int64 {
@@ -1132,7 +1253,7 @@ type ReceiptItem struct {
 
 func (x *ReceiptItem) Reset() {
 	*x = ReceiptItem{}
-	mi := &file_hvatit_v1_common_proto_msgTypes[7]
+	mi := &file_hvatit_v1_common_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1144,7 +1265,7 @@ func (x *ReceiptItem) String() string {
 func (*ReceiptItem) ProtoMessage() {}
 
 func (x *ReceiptItem) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_common_proto_msgTypes[7]
+	mi := &file_hvatit_v1_common_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1157,7 +1278,7 @@ func (x *ReceiptItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiptItem.ProtoReflect.Descriptor instead.
 func (*ReceiptItem) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_common_proto_rawDescGZIP(), []int{7}
+	return file_hvatit_v1_common_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ReceiptItem) GetLineNo() int32 {
@@ -1265,17 +1386,18 @@ const file_hvatit_v1_common_proto_rawDesc = "" +
 	"\tprotein_g\x18\x02 \x01(\x01R\bproteinG\x12\x13\n" +
 	"\x05fat_g\x18\x03 \x01(\x01R\x04fatG\x12\x17\n" +
 	"\acarbs_g\x18\x04 \x01(\x01R\x06carbsG\x12\x17\n" +
-	"\afiber_g\x18\x05 \x01(\x01R\x06fiberG\"\x8e\x01\n" +
+	"\afiber_g\x18\x05 \x01(\x01R\x06fiberG\"\xa0\x01\n" +
 	"\bMealItem\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05grams\x18\x02 \x01(\x01R\x05grams\x12)\n" +
 	"\x06macros\x18\x03 \x01(\v2\x11.hvatit.v1.MacrosR\x06macros\x12-\n" +
-	"\x06source\x18\x04 \x01(\x0e2\x15.hvatit.v1.ItemSourceR\x06source\"~\n" +
+	"\x06source\x18\x04 \x01(\x0e2\x15.hvatit.v1.ItemSourceR\x06source\x12\x10\n" +
+	"\x03key\x18\x05 \x01(\tR\x03key\"~\n" +
 	"\x05Photo\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05width\x18\x02 \x01(\x05R\x05width\x12\x16\n" +
 	"\x06height\x18\x03 \x01(\x05R\x06height\x125\n" +
-	"\btaken_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\atakenAt\"\xfc\x03\n" +
+	"\btaken_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\atakenAt\"\xa0\x04\n" +
 	"\x04Meal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x125\n" +
 	"\beaten_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aeatenAt\x12 \n" +
@@ -1293,7 +1415,8 @@ const file_hvatit_v1_common_proto_rawDesc = "" +
 	"\n" +
 	"change_seq\x18\v \x01(\x03R\tchangeSeq\x129\n" +
 	"\n" +
-	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xca\x01\n" +
+	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\"\n" +
+	"\rnext_item_key\x18\r \x01(\x05R\vnextItemKey\"\xb0\x02\n" +
 	"\n" +
 	"WaterEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x125\n" +
@@ -1302,7 +1425,15 @@ const file_hvatit_v1_common_proto_rawDesc = "" +
 	"\ameal_id\x18\x04 \x01(\x03R\x06mealId\x12-\n" +
 	"\x06source\x18\x05 \x01(\x0e2\x15.hvatit.v1.DataSourceR\x06source\x12\x1d\n" +
 	"\n" +
-	"change_seq\x18\x06 \x01(\x03R\tchangeSeq\"\xf4\x02\n" +
+	"change_seq\x18\x06 \x01(\x03R\tchangeSeq\x12!\n" +
+	"\fcontainer_id\x18\a \x01(\x03R\vcontainerId\x12%\n" +
+	"\x0econtainer_name\x18\b \x01(\tR\rcontainerName\x12\x1a\n" +
+	"\bfraction\x18\t \x01(\x01R\bfraction\"B\n" +
+	"\bNormRect\x12\f\n" +
+	"\x01x\x18\x01 \x01(\x02R\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\x02R\x01y\x12\f\n" +
+	"\x01w\x18\x03 \x01(\x02R\x01w\x12\f\n" +
+	"\x01h\x18\x04 \x01(\x02R\x01h\"\xf4\x02\n" +
 	"\aReceipt\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12=\n" +
 	"\fpurchased_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vpurchasedAt\x12\x14\n" +
@@ -1330,7 +1461,7 @@ const file_hvatit_v1_common_proto_rawDesc = "" +
 	"\bper_100g\x18\v \x01(\v2\x11.hvatit.v1.MacrosR\aper100g\x12#\n" +
 	"\renrich_source\x18\f \x01(\tR\fenrichSource\x12\x1d\n" +
 	"\n" +
-	"source_url\x18\r \x01(\tR\tsourceUrl*\xea\x02\n" +
+	"source_url\x18\r \x01(\tR\tsourceUrl*\x86\x03\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17REASON_PENDING_APPROVAL\x10\x01\x12\x12\n" +
@@ -1346,7 +1477,8 @@ const file_hvatit_v1_common_proto_rawDesc = "" +
 	"\x12\x19\n" +
 	"\x15REASON_ALREADY_LINKED\x10\v\x12\x18\n" +
 	"\x14REASON_NEEDS_CONFIRM\x10\f\x12\x17\n" +
-	"\x13REASON_ALREADY_DONE\x10\r*`\n" +
+	"\x13REASON_ALREADY_DONE\x10\r\x12\x1a\n" +
+	"\x16REASON_NOTHING_TO_UNDO\x10\x0e*`\n" +
 	"\x05Light\x12\x15\n" +
 	"\x11LIGHT_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -1406,7 +1538,7 @@ func file_hvatit_v1_common_proto_rawDescGZIP() []byte {
 }
 
 var file_hvatit_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_hvatit_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_hvatit_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_hvatit_v1_common_proto_goTypes = []any{
 	(Reason)(0),                   // 0: hvatit.v1.Reason
 	(Light)(0),                    // 1: hvatit.v1.Light
@@ -1422,28 +1554,29 @@ var file_hvatit_v1_common_proto_goTypes = []any{
 	(*Photo)(nil),                 // 11: hvatit.v1.Photo
 	(*Meal)(nil),                  // 12: hvatit.v1.Meal
 	(*WaterEntry)(nil),            // 13: hvatit.v1.WaterEntry
-	(*Receipt)(nil),               // 14: hvatit.v1.Receipt
-	(*ReceiptItem)(nil),           // 15: hvatit.v1.ReceiptItem
-	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
+	(*NormRect)(nil),              // 14: hvatit.v1.NormRect
+	(*Receipt)(nil),               // 15: hvatit.v1.Receipt
+	(*ReceiptItem)(nil),           // 16: hvatit.v1.ReceiptItem
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
 }
 var file_hvatit_v1_common_proto_depIdxs = []int32{
 	9,  // 0: hvatit.v1.MealItem.macros:type_name -> hvatit.v1.Macros
 	4,  // 1: hvatit.v1.MealItem.source:type_name -> hvatit.v1.ItemSource
-	16, // 2: hvatit.v1.Photo.taken_at:type_name -> google.protobuf.Timestamp
-	16, // 3: hvatit.v1.Meal.eaten_at:type_name -> google.protobuf.Timestamp
+	17, // 2: hvatit.v1.Photo.taken_at:type_name -> google.protobuf.Timestamp
+	17, // 3: hvatit.v1.Meal.eaten_at:type_name -> google.protobuf.Timestamp
 	9,  // 4: hvatit.v1.Meal.totals:type_name -> hvatit.v1.Macros
 	10, // 5: hvatit.v1.Meal.items:type_name -> hvatit.v1.MealItem
 	2,  // 6: hvatit.v1.Meal.confidence:type_name -> hvatit.v1.Confidence
 	3,  // 7: hvatit.v1.Meal.source:type_name -> hvatit.v1.MealSource
 	11, // 8: hvatit.v1.Meal.photos:type_name -> hvatit.v1.Photo
 	5,  // 9: hvatit.v1.Meal.meal_type:type_name -> hvatit.v1.MealType
-	16, // 10: hvatit.v1.Meal.updated_at:type_name -> google.protobuf.Timestamp
-	16, // 11: hvatit.v1.WaterEntry.drunk_at:type_name -> google.protobuf.Timestamp
+	17, // 10: hvatit.v1.Meal.updated_at:type_name -> google.protobuf.Timestamp
+	17, // 11: hvatit.v1.WaterEntry.drunk_at:type_name -> google.protobuf.Timestamp
 	6,  // 12: hvatit.v1.WaterEntry.source:type_name -> hvatit.v1.DataSource
-	16, // 13: hvatit.v1.Receipt.purchased_at:type_name -> google.protobuf.Timestamp
+	17, // 13: hvatit.v1.Receipt.purchased_at:type_name -> google.protobuf.Timestamp
 	7,  // 14: hvatit.v1.Receipt.source:type_name -> hvatit.v1.ReceiptSource
 	11, // 15: hvatit.v1.Receipt.photos:type_name -> hvatit.v1.Photo
-	15, // 16: hvatit.v1.Receipt.items:type_name -> hvatit.v1.ReceiptItem
+	16, // 16: hvatit.v1.Receipt.items:type_name -> hvatit.v1.ReceiptItem
 	9,  // 17: hvatit.v1.ReceiptItem.per_100g:type_name -> hvatit.v1.Macros
 	18, // [18:18] is the sub-list for method output_type
 	18, // [18:18] is the sub-list for method input_type
@@ -1463,7 +1596,7 @@ func file_hvatit_v1_common_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hvatit_v1_common_proto_rawDesc), len(file_hvatit_v1_common_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   8,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

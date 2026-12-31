@@ -7,6 +7,7 @@
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>ru</string>
+		<string>en</string>
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Хватит жрать</string>
@@ -106,6 +107,6 @@
 	<key>NSHealthShareUsageDescription</key>
 	<string>Чтобы брать из «Здоровья» вес, тренировки, шаги и активную энергию: тренировки гасят калорийный долг, вес обновляет цели.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>Чтобы записывать в «Здоровье» подтверждённые приёмы пищи (калории, белки, жиры, углеводы, клетчатку) и выпитую воду.</string>
+	<string>Чтобы добавлять в «Здоровье» записанные приёмы пищи (калории, белки, жиры, углеводы, клетчатку) и выпитую воду.</string>
 </dict>
 </plist>

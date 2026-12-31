@@ -1,7 +1,7 @@
 //! S01 · Вход — `/login` (DESIGN.md §10, ADR-0002).
 //!
-//! A full-bleed tablecloth with dishes (390 × 400; charcoal gingham in the dark theme) under the status bar; a
-//! `bg` sheet overlaps it from 356 below the status bar with top radius 28 and SH3: «Хватит жрать», the app's
+//! A full-bleed tablecloth with dishes (390 × 400; navy checks in the dark theme) under the status bar; a
+//! `bg` sheet overlaps it from 356 below the status bar (higher on a short phone or with large text) with top radius 28 and SH3: «Хватит жрать», the app's
 //! promise in its voice, two promise rows, the main button and how the login works there. The main button follows
 //! the server: «Войти» (the server's login page in the browser; busy while it is open), «Войти по приглашению»
 //! (a server in local mode: the invite entry), «Выбрать сервер» (a build without its own server, before one is
@@ -10,17 +10,21 @@
 
 use gpui::{
     Context, Entity, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render,
-    Styled as _, StyledImage as _, Subscription, Window, div, img, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use hz_core::server::AuthMode;
 
 use crate::{
     components::{
-        Btn, BtnKind, BtnSize, col, row,
+        Btn, BtnKind, BtnSize,
+        chrome::{FADE, fade},
+        col, row,
         surface::{BannerKind, banner},
         text,
     },
-    design::{ASIDE, BODY, CAPTION, DISPLAY, Look, R_SHEET, look, sh3},
+    design::{BODY, CAPTION, DISPLAY, Look, R_SHEET, RIM, look},
+    i18n,
     icons::{Ic, icon},
     platform::insets,
     screens::entry::server::{ServerView, server_row},
@@ -28,9 +32,16 @@ use crate::{
     stores::Session,
 };
 
-/// The art is 390 × 400; the sheet starts 356 below the status bar.
-const ART_H: f32 = 400.;
+/// The sheet starts this far below the status bar where there is room, never above [`SHEET_TOP_MIN`]: the art gives its
+/// height to the words and the button.
 const SHEET_TOP: f32 = 356.;
+const SHEET_TOP_MIN: f32 = 96.;
+/// What the sheet holds, at text scale 1.
+const SHEET_H: f32 = 424.;
+
+fn sheet_top(height: f32, text_scale: f32) -> f32 {
+    (height - SHEET_H * text_scale.max(1.)).clamp(SHEET_TOP_MIN, SHEET_TOP)
+}
 
 pub struct LoginScreen {
     env: Env,
@@ -75,7 +86,6 @@ impl LoginScreen {
 fn promise(l: &Look, ic: Ic, s: &str) -> gpui::Div {
     let p = l.p;
     row()
-        .items_start()
         .gap(px(14.))
         .child(
             div()
@@ -88,7 +98,7 @@ fn promise(l: &Look, ic: Ic, s: &str) -> gpui::Div {
                 .justify_center()
                 .child(icon(ic, 20., p.accent_ink)),
         )
-        .child(text(l, BODY, p.ink, s.to_string()).flex_1().pt(px(2.)))
+        .child(text(l, BODY, p.ink, s.to_string()).flex_1())
 }
 
 /// How the login works on this server, under the button; the server's own name, when it has one, is here (the row
@@ -96,27 +106,46 @@ fn promise(l: &Look, ic: Ic, s: &str) -> gpui::Div {
 pub fn login_note(server: &ServerView) -> String {
     let whose = server
         .own_name()
-        .map(|n| format!("сервера «{n}»"))
-        .unwrap_or_else(|| "этого сервера".into());
+        .map(|n| tf!("сервера «{n}»", "“{n}”"))
+        .unwrap_or_else(|| t!("этого сервера", "this server").into());
     match (server.chosen(), server.mode) {
-        (false, _) => "Дневник живёт на сервере «Хватит жрать». Адрес даёт тот, кто его развернул, — или пришлёт \
-                       ссылку-приглашение."
-            .into(),
-        (true, AuthMode::Local) => {
-            format!("Код приглашения даёт администратор {whose}. Код одноразовый.")
+        (false, _) => {
+            let name = i18n::app_name();
+            tf!(
+                "Дневник живёт на сервере «Хватит жрать». Адрес даёт тот, кто его развернул, — или пришлёт \
+                 ссылку-приглашение.",
+                "Your diary lives on a {name} server. Whoever runs it gives you the address, or sends an invite \
+                 link."
+            )
         }
-        (true, AuthMode::Off) => "Сервер для разработки: войдёшь без пароля.".into(),
-        (true, AuthMode::Oidc) if server.official => "Откроется страница входа в браузере — Google, Яндекс или \
-                                                      пароль — и вернёт сюда. Доступ по приглашению."
-            .into(),
+        (true, AuthMode::Local) => {
+            tf!(
+                "Код приглашения даёт администратор {whose}. Код одноразовый.",
+                "The admin of {whose} gives you an invite code. It works once."
+            )
+        }
+        (true, AuthMode::Off) => t!(
+            "Сервер для разработки: войдёшь без пароля.",
+            "A development server: you sign in without a password."
+        )
+        .into(),
+        (true, AuthMode::Oidc) if server.official => t!(
+            "Откроется страница входа в браузере — Google, Яндекс или пароль — и вернёт сюда. Доступ по \
+             приглашению.",
+            "A sign-in page opens in the browser (Google, Yandex or a password) and brings you back. Invite only."
+        )
+        .into(),
         (true, AuthMode::Oidc) => {
-            format!("Откроется страница входа {whose} в браузере и вернёт сюда.")
+            tf!(
+                "Откроется страница входа {whose} в браузере и вернёт сюда.",
+                "The sign-in page of {whose} opens in the browser and brings you back."
+            )
         }
     }
 }
 
 impl Render for LoginScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let p = l.p;
         let ins = insets(cx);
@@ -132,7 +161,7 @@ impl Render for LoginScreen {
         let main = if !server.chosen() {
             let nav = self.env.nav.clone();
             Btn::new("login", BtnKind::Primary, BtnSize::L)
-                .label("Выбрать сервер")
+                .label(t!("Выбрать сервер", "Choose a server"))
                 .icon(Ic::Globe)
                 .block()
                 .mark("login")
@@ -140,7 +169,7 @@ impl Render for LoginScreen {
         } else if server.mode == AuthMode::Local {
             let nav = self.env.nav.clone();
             Btn::new("login", BtnKind::Primary, BtnSize::L)
-                .label("Войти по приглашению")
+                .label(t!("Войти по приглашению", "Sign in with an invite"))
                 .icon(Ic::KeyRound)
                 .block()
                 .mark("login")
@@ -148,30 +177,34 @@ impl Render for LoginScreen {
         } else {
             let session = self.session.clone();
             Btn::new("login", BtnKind::Primary, BtnSize::L)
-                .label("Войти")
+                .label(t!("Войти", "Sign in"))
                 .icon(Ic::LogIn)
                 .block()
                 .busy(busy)
                 .mark("login")
                 .on_click(move |_, _, cx| session.update(cx, |s, cx| s.sign_in(cx)))
         };
-        let sheet = col()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .bg(p.bg)
-            .rounded_tl(px(R_SHEET))
-            .rounded_tr(px(R_SHEET))
-            .shadow(sh3(&p))
+        let top = sheet_top(
+            f32::from(window.viewport_size().height) - ins.top - ins.bottom,
+            l.text_scale,
+        );
+        let words = col()
             .pt(px(28.))
             .px(px(20.))
-            .child(text(&l, DISPLAY, p.ink, "Хватит жрать"))
+            .pb(px(FADE))
+            .child(text(&l, DISPLAY, p.ink, i18n::WORDMARK))
+            .when_some(i18n::wordmark_gloss(), |d, g| {
+                d.child(text(&l, CAPTION, p.ink3, g).mt(px(2.)))
+            })
             .child(
                 text(
                     &l,
-                    ASIDE,
+                    BODY,
                     p.ink2,
-                    "Фотографируй еду как обычно —\nдневник заполнится сам.",
+                    t!(
+                        "Фотографируй еду как обычно —\nдневник заполнится сам.",
+                        "Snap your food as usual —\nthe diary fills itself in."
+                    ),
                 )
                 .mt(px(6.)),
             )
@@ -179,18 +212,56 @@ impl Render for LoginScreen {
                 col()
                     .gap(px(12.))
                     .mt(px(20.))
-                    .child(promise(&l, Ic::Images, "Сам находит еду в галерее"))
+                    .child(promise(
+                        &l,
+                        Ic::Images,
+                        t!(
+                            "Сам находит еду в галерее",
+                            "Finds the food in your gallery"
+                        ),
+                    ))
                     .child(promise(
                         &l,
                         Ic::CheckCheck,
-                        "Ты только подтверждаешь черновики",
+                        t!(
+                            "Ты только проверяешь черновики",
+                            "You just check the drafts"
+                        ),
                     )),
+            )
+            .when(l.large_text(), |d| {
+                d.child(text(&l, CAPTION, p.ink3, login_note(&server)).mt(px(20.)))
+            });
+        // The button and what it does are always in sight; the words scroll over them.
+        let sheet = col()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .bg(p.bg)
+            .rounded_tl(px(R_SHEET))
+            .rounded_tr(px(R_SHEET))
+            .border_t(px(RIM))
+            .border_color(p.rim)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("login-words")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .child(words),
+                    )
+                    .child(fade(p.bg)),
             )
             .child(
                 col()
-                    .mt_auto()
+                    .flex_none()
                     .gap(px(8.))
-                    .pt(px(12.))
+                    .px(px(20.))
+                    .pt(px(8.))
                     .pb(px(10. + ins.bottom))
                     .when_some(error, |d, e| {
                         d.child(
@@ -210,11 +281,13 @@ impl Render for LoginScreen {
                     .when(server.chosen(), |d| {
                         d.child(server_row(&l, &server, &self.env))
                     })
-                    .child(
-                        text(&l, CAPTION, p.ink3, login_note(&server))
-                            .px(px(12.))
-                            .text_center(),
-                    ),
+                    .when(!l.large_text(), |d| {
+                        d.child(
+                            text(&l, CAPTION, p.ink3, login_note(&server))
+                                .px(px(12.))
+                                .text_center(),
+                        )
+                    }),
             );
         div()
             .id("login-screen")
@@ -229,10 +302,24 @@ impl Render for LoginScreen {
                     .top_0()
                     .left_0()
                     .w_full()
-                    .h(px(ART_H))
+                    // It goes on under the sheet's rounded corners whatever the status bar takes.
+                    .h(px(ins.top + top + R_SHEET + 16.))
                     .object_fit(ObjectFit::Cover),
             )
-            .child(div().flex_none().h(px(ins.top + SHEET_TOP)))
+            .child(div().flex_none().h(px(ins.top + top)))
             .child(sheet)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_art_gives_way_to_the_words() {
+        assert_eq!(sheet_top(844. - 47. - 34., 1.), 339.);
+        assert_eq!(sheet_top(956. - 62. - 34., 1.), SHEET_TOP);
+        assert_eq!(sheet_top(667. - 20., 1.), 223.);
+        assert_eq!(sheet_top(568., 1.3), SHEET_TOP_MIN);
     }
 }

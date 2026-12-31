@@ -14,7 +14,7 @@
 //!
 //! Every step, and every call inside one, is bounded by the deadline: a step is not started with less than 2 s
 //! left and is cut 1 s before the deadline; whatever is left stays queued for the next run.
-//! [`handle_notification`] runs «Подтвердить все» from a notification: exactly the drafts it named, at the
+//! [`handle_notification`] runs «Записать все» from a notification: exactly the drafts it named, at the
 //! versions it showed (DESIGN.md §11).
 use std::{
     collections::{HashMap, HashSet},
@@ -49,7 +49,10 @@ const STEP_END: Duration = Duration::from_secs(1);
 const SCHEDULE_TIMEOUT: Duration = Duration::from_secs(2);
 const DRAFTS_LIMIT: i32 = 50;
 const NOTIFIED_KEEP_MS: i64 = 7 * DAY_MS;
-pub const FOUND_TITLE: &str = "Нашлось на фото";
+/// The title of a ready-drafts notification: «Нашлось на фото» / «Found in your photos».
+pub fn found_title() -> &'static str {
+    t!("Нашлось на фото", "Found in your photos")
+}
 
 /// When the run must be over. The native side passes `deadline_ms` as Unix epoch milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,7 +136,7 @@ impl Report {
     }
 }
 
-/// What «Подтвердить все» did.
+/// What «Записать все» did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActionReport {
     pub confirmed: usize,
@@ -427,7 +430,7 @@ fn is_waiting(d: &pb::Draft) -> bool {
     )
 }
 
-/// What «Подтвердить все» takes (DESIGN.md §9.12): READY drafts, those with a question too (confirming keeps
+/// What «Записать все» takes (DESIGN.md §9.12): READY drafts, those with a question too (confirming keeps
 /// its default answer), never a LOW-confidence guess; NEEDS_ANSWER, in-flight, failed, receipts and not-food
 /// never.
 pub fn confirmable(d: &pb::Draft) -> bool {
@@ -540,7 +543,7 @@ async fn check_drafts(
         }
         n.ids
             .retain(|id, at| open_ids.contains(id) || now - *at < NOTIFIED_KEEP_MS);
-        // A draft gone from a complete list was confirmed or rejected: «Подтвердить все» has nothing to do with it.
+        // A draft gone from a complete list was confirmed or rejected: «Записать все» has nothing to do with it.
         n.named.retain(|id, d| {
             open_ids.contains(id) || (!complete && now - d.at_ms < NOTIFIED_KEEP_MS)
         });
@@ -565,8 +568,8 @@ async fn check_drafts(
 }
 
 /// «Нашлось на фото» (DESIGN.md §11): one notification for the drafts that became ready since the last look
-/// (category `drafts`: the action «Подтвердить все»). The payload names the confirmable ones with their versions;
-/// the text names the default answers «Подтвердить все» keeps. `ios`: actions show only after a long press, so
+/// (category `drafts`: the action «Записать все»). The payload names the confirmable ones with their versions;
+/// the text names the default answers «Записать все» keeps. `ios`: actions show only after a long press, so
 /// the body ends with a hint.
 pub fn drafts_notification(fresh: &[&pb::Draft], now_ms: i64, ios: bool) -> LocalNotification {
     let mut fresh: Vec<&pb::Draft> = fresh.to_vec();
@@ -578,15 +581,15 @@ pub fn drafts_notification(fresh: &[&pb::Draft], now_ms: i64, ios: bool) -> Loca
     if ios && !named.is_empty() {
         body.push(' ');
         body.push_str(match named.len() {
-            1 => "Удержи, чтобы подтвердить.",
-            2 => "Удержи, чтобы подтвердить оба.",
-            _ => "Удержи, чтобы подтвердить все.",
+            1 => t!("Удержи, чтобы записать.", "Hold to log."),
+            2 => t!("Удержи, чтобы записать оба.", "Hold to log both."),
+            _ => t!("Удержи, чтобы записать все.", "Hold to log all."),
         });
     }
     LocalNotification {
         id: format!("drafts-ready-{max_id}"),
         at_ms: now_ms,
-        title: FOUND_TITLE.into(),
+        title: found_title().into(),
         body,
         category: NotifyCategory::Drafts,
         payload: inbox_link(&refs),
@@ -606,10 +609,10 @@ fn eaten_ms(d: &pb::Draft) -> i64 {
 fn meal_word(d: &pb::Draft) -> Option<&'static str> {
     let t = d.proposal.as_ref().map(|m| m.meal_type).unwrap_or(0);
     match pb::MealType::try_from(t).unwrap_or(pb::MealType::Unspecified) {
-        pb::MealType::Breakfast => Some("завтрак"),
-        pb::MealType::Lunch => Some("обед"),
-        pb::MealType::Dinner => Some("ужин"),
-        pb::MealType::Snack => Some("перекус"),
+        pb::MealType::Breakfast => Some(t!("завтрак", "breakfast")),
+        pb::MealType::Lunch => Some(t!("обед", "lunch")),
+        pb::MealType::Dinner => Some(t!("ужин", "dinner")),
+        pb::MealType::Snack => Some(t!("перекус", "snack")),
         pb::MealType::Unspecified => None,
     }
 }
@@ -651,7 +654,7 @@ fn dish(d: &pb::Draft) -> String {
         .filter(|n| !n.is_empty());
     let name = first.unwrap_or_else(|| description(d));
     if name.is_empty() {
-        format::capitalize(meal_word(d).unwrap_or("приём пищи"))
+        format::capitalize(meal_word(d).unwrap_or(t!("приём пищи", "meal")))
     } else {
         format::capitalize(&name)
     }
@@ -682,7 +685,7 @@ fn assumed(d: &pb::Draft) -> Option<String> {
 
 /// «Ужин: гречка с курицей, ≈ 612 ккал.»
 fn meal_line(d: &pb::Draft) -> String {
-    let label = format::capitalize(meal_word(d).unwrap_or("приём пищи"));
+    let label = format::capitalize(meal_word(d).unwrap_or(t!("приём пищи", "meal")));
     let desc = lower_first(&description(d));
     let kcal = proposal_kcal(d);
     match (desc.is_empty(), kcal > 0.0) {
@@ -705,7 +708,7 @@ fn meal_words(drafts: &[&pb::Draft]) -> Option<String> {
     let joined = match words.as_slice() {
         [] => return None,
         [one] => (*one).to_string(),
-        [rest @ .., last] => format!("{} и {last}", rest.join(", ")),
+        [rest @ .., last] => tf!("{} и {last}", "{} and {last}", rest.join(", ")),
     };
     Some(format::capitalize(&joined))
 }
@@ -722,11 +725,16 @@ fn found_text(fresh: &[&pb::Draft], named: &[&pb::Draft]) -> String {
                     .map(|q| q.text.trim())
                     .filter(|t| !t.is_empty())
                 {
-                    Some(q) => format!("Есть вопрос: {}", lower_first(q)),
-                    None => format!("{} Тут я не уверен — глянь сам.", meal_line(d)),
+                    Some(q) => tf!("Есть вопрос: {}", "Quick question: {}", lower_first(q)),
+                    None => tf!(
+                        "{} Тут я не уверен — глянь сам.",
+                        "{} Not sure about this one — take a look.",
+                        meal_line(d)
+                    ),
                 },
-                _ => format!(
-                    "{} {} твоего взгляда — загляни во входящие.",
+                _ => tf!(
+                    "{} {} твоего взгляда — загляни в «Нашлось».",
+                    "{} {} your eye — open Found.",
                     format::capitalize(&format::count(fresh.len() as i64, words::DRAFTS)),
                     waits(fresh.len() as i64)
                 ),
@@ -735,11 +743,16 @@ fn found_text(fresh: &[&pb::Draft], named: &[&pb::Draft]) -> String {
         [d] => {
             let mut line = meal_line(d);
             match assumed(d) {
-                Some(opt) if !opt.is_empty() => line.push_str(&format!(" Посчитал «{opt}».")),
-                Some(_) => line.push_str(" Посчитал по фото, без ответа."),
+                Some(opt) if !opt.is_empty() => {
+                    line.push_str(&tf!(" Посчитал «{opt}».", " Counted it as “{opt}”."))
+                }
+                Some(_) => line.push_str(t!(
+                    " Посчитал по фото, без ответа.",
+                    " Counted from the photo, no answer."
+                )),
                 None => {}
             }
-            line.push_str(" Подтвердишь?");
+            line.push_str(t!(" Записать?", " Log it?"));
             line
         }
         several => {
@@ -757,42 +770,50 @@ fn found_text(fresh: &[&pb::Draft], named: &[&pb::Draft]) -> String {
                     approx_kcal(total)
                 ),
             };
-            // The defaults «Подтвердить все» keeps are named (two at most: the lock screen has two lines).
+            // The defaults «Записать все» keeps are named (two at most: the lock screen has two lines).
             for d in several.iter().filter(|d| assumed(d).is_some()).take(2) {
                 match assumed(d) {
-                    Some(opt) if !opt.is_empty() => {
-                        line.push_str(&format!(" {} посчитал «{opt}».", dish(d)))
-                    }
-                    _ => line.push_str(&format!(" {} посчитал по фото, без ответа.", dish(d))),
+                    Some(opt) if !opt.is_empty() => line.push_str(&tf!(
+                        " {} посчитал «{opt}».",
+                        " {}: counted as “{opt}”.",
+                        dish(d)
+                    )),
+                    _ => line.push_str(&tf!(
+                        " {} посчитал по фото, без ответа.",
+                        " {}: counted from the photo, no answer.",
+                        dish(d)
+                    )),
                 }
             }
             line
         }
     };
     if others > 0 {
-        out.push_str(&format!(
+        out.push_str(&tf!(
             " Ещё {} — глянь сам.",
+            " Plus {} — take a look.",
             format::count(others, words::DRAFTS)
         ));
     }
     out
 }
 
-/// «ждёт» / «ждут».
+/// «ждёт» / «ждут»; English «needs» / «need» (its sentences say «3 drafts need your eye»).
 fn waits(n: i64) -> &'static str {
     if format::plural_of(n) == format::Plural::One {
-        "ждёт"
+        t!("ждёт", "needs")
     } else {
-        "ждут"
+        t!("ждут", "need")
     }
 }
 
-/// «Подтвердить все» of a notification: the drafts `payload` names (None: the notifications this device showed),
+/// «Записать все» of a notification: the drafts `payload` names (None: the notifications this device showed),
 /// each only at the version named and only while it is still confirmable.
 pub(crate) async fn confirm_named(core: &Core, payload: Option<&str>) -> ActionReport {
     let mut rep = ActionReport::default();
     if !prepare_session(core).await {
-        rep.errors.push("Нужно войти заново".into());
+        rep.errors
+            .push(t!("Нужно войти заново", "Please sign in again").into());
         return rep;
     }
     let named: Vec<pb::DraftRef> = match payload.filter(|p| !p.trim().is_empty()) {
@@ -849,9 +870,10 @@ pub(crate) async fn confirm_named(core: &Core, payload: Option<&str>) -> ActionR
         if waiting > 0 && notifications_allowed(&core.platform).await {
             let n = waiting as i64;
             let note = show(
-                "Тут лучше глазами".into(),
-                format!(
-                    "{} {} во входящих — вслепую такое не подтверждаю.",
+                t!("Тут лучше глазами", "Better with your own eyes").into(),
+                tf!(
+                    "{} {} в «Нашлось» — вслепую такое не записываю.",
+                    "{} {} a look in Found — I won't log those blind.",
                     format::capitalize(&format::count(n, words::DRAFTS)),
                     waits(n)
                 ),
@@ -875,7 +897,11 @@ pub(crate) async fn confirm_named(core: &Core, payload: Option<&str>) -> ActionR
                 let _ = core
                     .platform
                     .notifier
-                    .show(show("Не получилось записать".into(), e.message, LINK_INBOX))
+                    .show(show(
+                        t!("Не получилось записать", "Couldn't save that").into(),
+                        e.message,
+                        LINK_INBOX,
+                    ))
                     .await;
             }
             return rep;
@@ -898,15 +924,17 @@ pub(crate) async fn confirm_named(core: &Core, payload: Option<&str>) -> ActionR
             .map(|r| r.error.clone()),
     );
     if notifications_allowed(&core.platform).await {
-        let title = format!(
+        let title = tf!(
             "Записал {} в дневник",
+            "Saved {} to your diary",
             format::count(rep.confirmed as i64, words::MEALS)
         );
         let (body, link) = if rep.left > 0 {
             let n = rep.left as i64;
             (
-                format!(
-                    "Ещё {} {} проверки во входящих — вслепую такое не подтверждаю.",
+                tf!(
+                    "Ещё {} {} проверки в «Нашлось» — вслепую такое не записываю.",
+                    "{} still {} checking in Found — I won't log those blind.",
                     format::count(n, words::DRAFTS),
                     waits(n)
                 ),
@@ -914,7 +942,11 @@ pub(crate) async fn confirm_named(core: &Core, payload: Option<&str>) -> ActionR
             )
         } else {
             (
-                "Всё в дневнике. Хватит жрать — до следующего раза!".to_string(),
+                t!(
+                    "Всё в дневнике. Хватит жрать — до следующего раза!",
+                    "All in the diary. See you next meal!"
+                )
+                .to_string(),
                 LINK_TODAY,
             )
         };

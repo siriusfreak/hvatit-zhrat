@@ -1,0 +1,146 @@
+[
+  {
+    "in": "sync: GET https://food.example.org/hvatit.v1.DiaryService/GetDay authorization: Bearer abc.def-ghi",
+    "out": "sync: GET https://food.example.org/hvatit.v1.DiaryService/GetDay authorization: <token>"
+  },
+  {
+    "in": "token refresh failed: eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl",
+    "out": "token refresh failed: <token>"
+  },
+  {
+    "in": "oidc: callback ru.siriusfrk.hvatit:/oauth2/callback?code=abc123&state=xyz",
+    "out": "oidc: callback ru.siriusfrk.hvatit:/oauth2/callback?<redacted>"
+  },
+  {
+    "in": "login: {\"access_token\":\"secret-value\",\"expires_in\":300}",
+    "out": "login: {\"access_token\":\"<redacted>\",\"expires_in\":300}"
+  },
+  {
+    "in": "refresh_token=AbC123; session: 9f8e",
+    "out": "refresh_token=<redacted>; session=<redacted>"
+  },
+  {
+    "in": "grpc: Status { code: Unavailable, message: \"transport error\" }",
+    "out": "grpc: Status { code: Unavailable, message: «…» (15) }"
+  },
+  {
+    "in": "link: \"code\": \"K7QM-3XPV\" accepted",
+    "out": "link: \"code\": \"<redacted>\" accepted"
+  },
+  {
+    "in": "import code K7QM-3XPV-9DNA redeemed",
+    "out": "import code <code> redeemed"
+  },
+  {
+    "in": "years 2025-2026 and 1234-5678 stay",
+    "out": "years 2025-2026 and 1234-5678 stay"
+  },
+  {
+    "in": "user sasha.ivanov@example.org signed in",
+    "out": "user <email> signed in"
+  },
+  {
+    "in": "proxy https://user:pass@relay.example.org:8443/x",
+    "out": "proxy https://<redacted>@relay.example.org:8443/x"
+  },
+  {
+    "in": "upload /var/mobile/Containers/Data/Application/AB12/tmp/IMG_0042.HEIC failed: timeout",
+    "out": "upload <file> failed: timeout"
+  },
+  {
+    "in": "photo meals/-412/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.jpg stored",
+    "out": "photo <file> stored"
+  },
+  {
+    "in": "key material 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 seen",
+    "out": "key material <blob 64> seen"
+  },
+  {
+    "in": "hz_ui::screens::settings_admin_feedback_list_view_render_rows drawn",
+    "out": "hz_ui::screens::settings_admin_feedback_list_view_render_rows drawn"
+  },
+  {
+    "in": "draft 42: proposal \"Гречка с курицей и овощами\" ready",
+    "out": "draft 42: proposal «…» (26) ready"
+  },
+  {
+    "in": "caption «Завтрак у бабушки на даче» parsed",
+    "out": "caption «…» (25) parsed"
+  },
+  {
+    "in": "can't parse 'pasta carbonara with bacon' here",
+    "out": "can't parse «…» (26) here"
+  },
+  {
+    "in": "short \"ok\" and «чай» stay",
+    "out": "short \"ok\" and «чай» stay"
+  },
+  {
+    "in": "route /inbox/draft/123?tab=photos#top opened",
+    "out": "route /inbox/draft/123?<redacted> opened"
+  },
+  {
+    "in": "",
+    "out": null
+  },
+  {
+    "in": "Bearer abc eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+    "out": null
+  },
+  {
+    "in": "tab\there\nnewline",
+    "out": "tab here newline"
+  },
+  {
+    "in": "auth: token=abc123 session_token=xyz9 sent",
+    "out": "auth: token=<redacted> session_token=<redacted> sent"
+  },
+  {
+    "in": "sync: session_id=3f2a1b4c-9d8e-4f00-a1b2-c3d4e5f60718 restored",
+    "out": "sync: session_id=<redacted> restored"
+  },
+  {
+    "in": "oidc: offline_token=abc123 stored for later",
+    "out": "oidc: offline_token=<redacted> stored for later"
+  },
+  {
+    "in": "auth: {\"refreshToken\":\"abc\",\"expiresIn\":300}",
+    "out": "auth: {\"refreshToken\":\"<redacted>\",\"expiresIn\":300}"
+  },
+  {
+    "in": "oauth: clientSecret: s3cr3t, sessionId: 42 retrying",
+    "out": "oauth: clientSecret=<redacted>, sessionId=<redacted> retrying"
+  },
+  {
+    "in": "login: passwd=hunter2 refused by the server",
+    "out": "login: passwd=<redacted> refused by the server"
+  },
+  {
+    "in": "request cookie: sid=abc123; path=/ sent",
+    "out": "request cookie: <token>; path=/ sent"
+  },
+  {
+    "in": "tts: x-api-key: k_live_42 refused by gateway",
+    "out": "tts: x-api-key=<redacted> refused by gateway"
+  },
+  {
+    "in": "tts: key sk-audio-AbC123xyz refused",
+    "out": "tts: key <token> refused"
+  },
+  {
+    "in": "grpc: Status { code: Unavailable, message: \"dns error\" }",
+    "out": "grpc: Status { code: Unavailable, message: \"dns error\" }"
+  },
+  {
+    "in": "llm: tokens: 1532, max_tokens=4096 used",
+    "out": "llm: tokens: 1532, max_tokens=4096 used"
+  },
+  {
+    "in": "ui: monkey: 5 hotkey: 7 keyboard: on",
+    "out": "ui: monkey: 5 hotkey: 7 keyboard: on"
+  },
+  {
+    "in": "сервер: «Не удалось найти черновик» для 42, ключ=5",
+    "out": "сервер: «…» (25) для 42, ключ=5"
+  }
+]

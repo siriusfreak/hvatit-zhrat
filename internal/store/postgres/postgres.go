@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -267,6 +268,40 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if _, err := conn.Exec(ctx, q); err != nil {
 			return fmt.Errorf("exec ddl: %w\nstmt: %s", err, q)
 		}
+	}
+	for _, table := range []string{"meal_entries", "water_entries"} {
+		if err := numberUnsynced(ctx, conn, table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncNumberBatch is how many rows one statement of numberUnsynced touches (a variable for the tests).
+var syncNumberBatch = 1000
+
+// numberUnsynced gives every row of table without a sequence number (change_seq 0: from before the Health feed,
+// or written with its trigger off) one, oldest id first, so the app's change feed carries the whole diary. The
+// trigger hz_bump_seq assigns it on the UPDATE (the explicit nextval keeps the loop finite should the trigger ever be
+// off). Each batch is its own short transaction, so a large table never
+// holds its locks for long; a second start finds nothing (the partial index answers that without a scan).
+func numberUnsynced(ctx context.Context, conn *pgxpool.Conn, table string) error {
+	q := fmt.Sprintf(`UPDATE %[1]s SET change_seq = nextval('hz_sync_seq') WHERE change_seq = 0 AND id IN (
+		SELECT id FROM %[1]s WHERE change_seq = 0 ORDER BY id LIMIT $1)`, table)
+	total := int64(0)
+	for {
+		tag, err := conn.Exec(ctx, q, syncNumberBatch)
+		if err != nil {
+			return fmt.Errorf("sync numbers of %s: %w", table, err)
+		}
+		n := tag.RowsAffected()
+		total += n
+		if n == 0 {
+			break
+		}
+	}
+	if total > 0 {
+		slog.Info("store: sync numbers given to rows from before the Health feed", "table", table, "rows", total)
 	}
 	return nil
 }

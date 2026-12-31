@@ -5,21 +5,32 @@
 //! - [`model`]: the view-models the screens render from; [`stores`]: the entities holding them and the
 //!   [`stores::Backend`] seam; [`live`]: that seam over `hz_core` (the app for real); [`mock`]: the design's mock
 //!   data and a backend that plays the server (the gallery, the tests, `hvatit --mock`);
+//! - [`motion`]: springs, the odometer, water, photos that fly;
 //! - [`shell`]: navigation, tab bar, dock, sheets, toasts, the route guard; [`screens`]: S01–S40;
-//! - [`platform`]: the shell's services as globals (the OS bridge, [`Insets`]); [`photo`]: the photo cache.
+//! - [`keyboard`]: the soft keyboard, the focused field in view over it;
+//! - [`platform`]: the shell's services as globals (the OS bridge, [`Insets`]); [`photo`]: the photo cache;
+//! - [`i18n`]: the interface's language (Russian, the reference, and English; docs/app/ADR-0003-i18n.md). Every
+//!   text is `t!("…", "…")` / `tf!("…", "…", args)` (hz-core's macros, in scope in every module).
 //!
 //! The shells call [`init`] once, [`build_root`] for the window (the live app: the core starts behind S40) and
 //! pass [`Assets`] to `Application::with_assets`; [`build_mock_root`] / [`build_root_with`] show the mock.
+
+// `t!` / `tf!` of hz-core in every module (ADR-0003).
+#[macro_use]
+extern crate hz_core;
 
 pub mod assets;
 pub mod components;
 pub mod design;
 pub mod fmt;
+pub mod i18n;
 pub mod icons;
+pub mod keyboard;
 pub mod live;
 pub mod marks;
 pub mod mock;
 pub mod model;
+pub mod motion;
 pub mod photo;
 pub mod platform;
 pub mod screens;

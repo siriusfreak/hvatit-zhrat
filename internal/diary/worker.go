@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/agent"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/photos"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
@@ -25,10 +27,12 @@ var (
 	errClaimLost   = errors.New("draft claim lost")
 )
 
+var lineStorageWait = i18n.T("Хранилище фото недоступно — подожду и попробую снова…",
+	"Photo storage is unavailable — I'll wait and try again…")
+
 const (
-	lineStorageWait = "Хранилище фото недоступно — подожду и попробую снова…"
-	storagePause    = 30 * time.Second
-	writeTimeout    = 10 * time.Second
+	storagePause = 30 * time.Second
+	writeTimeout = 10 * time.Second
 )
 
 // worker claims queued drafts and runs them one at a time until ctx ends.
@@ -36,7 +40,7 @@ func (s *Service) worker(ctx context.Context, n int) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		token := fmt.Sprintf("%s/%d/%s", s.host, n, randToken())
-		d, ok, err := s.store.DraftClaim(ctx, token, lineStarting)
+		d, ok, err := s.store.DraftClaim(ctx, token, lineStarting.RU)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -82,13 +86,25 @@ type turnPlan struct {
 	pending   []int           // the inputs this run covers
 	sent      map[string]bool // photo keys attached to this run
 	edit      *domain.MealEntry
-	humanText bool // the person said something (so they may have named a time)
+	humanText bool      // the person said something (so they may have named a time)
+	lang      i18n.Lang // the person's language (the names of a water-only proposal)
+}
+
+// userLang is the app's language of a person as stored (Russian when unknown or unreadable).
+func (s *Service) userLang(ctx context.Context, userID int64) i18n.Lang {
+	l, err := s.store.UserLocale(ctx, userID)
+	if err != nil {
+		s.log.WarnContext(ctx, "diary: user locale", "user", userID, "err", err)
+	}
+	return i18n.Of(l)
 }
 
 // runTurn is one turn of a claimed draft: plan, agent, result back into the
 // row. It returns how long the worker should pause (photo storage down).
 func (s *Service) runTurn(ctx context.Context, d postgres.Draft, token string) time.Duration {
 	start := time.Now()
+	// The person's language (users.locale): the agent writes its proposal, question and status lines in it.
+	ctx = i18n.WithLang(ctx, s.userLang(ctx, d.UserID))
 	tctx, cancel := context.WithTimeout(ctx, s.opts.TurnTimeout)
 	defer cancel()
 	prog := newProgress(time.Second, func(line string) { s.setStatusLine(d, token, line) })
@@ -99,7 +115,7 @@ func (s *Service) runTurn(ctx context.Context, d postgres.Draft, token string) t
 	switch {
 	case errors.Is(err, errStorageDown):
 		prog.stop()
-		s.release(ctx, d, token, lineStorageWait)
+		s.release(ctx, d, token, lineStorageWait.RU)
 		s.log.Warn("drafts: photo storage down, draft back in the queue", "draft", d.ID, "user", d.UserID)
 		return storagePause
 	case err == nil:
@@ -118,7 +134,7 @@ func (s *Service) runTurn(ctx context.Context, d postgres.Draft, token string) t
 	prog.stop()
 	if ctx.Err() != nil {
 		// Shutting down: not the draft's fault, the next start picks it up.
-		s.release(ctx, d, token, lineQueued)
+		s.release(ctx, d, token, lineQueued.RU)
 		return 0
 	}
 	if err == nil && tctx.Err() != nil {
@@ -133,7 +149,7 @@ func (s *Service) runTurn(ctx context.Context, d postgres.Draft, token string) t
 		s.log.Warn("drafts: turn failed", "draft", d.ID, "user", d.UserID, "err", err)
 	}
 	out := s.outcome(d, plan, res, err)
-	final, ferr := s.finish(ctx, d, token, plan, out)
+	final, receiptDraft, ferr := s.finish(ctx, d, token, plan, out)
 	status := out.status
 	switch {
 	case errors.Is(ferr, errClaimLost):
@@ -151,7 +167,12 @@ func (s *Service) runTurn(ctx context.Context, d postgres.Draft, token string) t
 			s.kick()
 		}
 		if out.newReceipt {
-			s.enrichLater(d.UserID, d.ID, out.receiptID)
+			if receiptDraft > 0 {
+				s.changed(d.UserID, receiptDraft)
+				s.enrichLater(d.UserID, receiptDraft, out.receiptID)
+			} else {
+				s.enrichLater(d.UserID, d.ID, out.receiptID)
+			}
 		}
 	}
 	s.log.Info("draft turn", "draft", d.ID, "user", d.UserID, "origin", d.Origin, "status", status,
@@ -169,7 +190,7 @@ func (s *Service) runTurn(ctx context.Context, d postgres.Draft, token string) t
 // AI unless the owner still has access and still consents: both can be
 // withdrawn while the draft waits in the queue.
 func (s *Service) plan(ctx context.Context, d postgres.Draft, progress func(string)) (turnPlan, error) {
-	p := turnPlan{pending: pendingInputs(d.Inputs), sent: map[string]bool{}}
+	p := turnPlan{pending: pendingInputs(d.Inputs), sent: map[string]bool{}, lang: i18n.From(ctx)}
 	owner, err := s.store.DraftOwnerOf(ctx, d.UserID)
 	if err != nil {
 		return p, err
@@ -184,7 +205,7 @@ func (s *Service) plan(ctx context.Context, d postgres.Draft, progress func(stri
 		// Re-queued with everything done (a reclaimed run that had finished):
 		// run the last input again.
 		for i := len(d.Inputs) - 1; i >= 0; i-- {
-			if d.Inputs[i].Kind != inputReject {
+			if rerunnable(d.Inputs[i].Kind) {
 				p.pending = []int{i}
 				break
 			}
@@ -192,12 +213,13 @@ func (s *Service) plan(ctx context.Context, d postgres.Draft, progress func(stri
 	}
 	unattended := d.Origin == OriginAuto
 	for _, i := range p.pending {
-		if d.Inputs[i].Kind != inputPhotos {
+		if d.Inputs[i].Kind != inputPhotos || d.Inputs[i].Join != "" {
 			unattended = false
 		}
 	}
 	for _, in := range d.Inputs {
-		if in.Kind != inputReject && strings.TrimSpace(in.Text) != "" {
+		// The server's own notes (an instant edit, photos split off) are not the person naming a time.
+		if in.Kind != inputReject && in.Kind != inputPatch && in.Kind != inputDetach && strings.TrimSpace(in.Text) != "" {
 			p.humanText = true
 		}
 	}
@@ -277,7 +299,24 @@ func (s *Service) plan(ctx context.Context, d postgres.Draft, progress func(stri
 		e := *d.Entry
 		draft = &e
 	}
+	// The person's water containers (ADR-0005): water drafts and water beside a meal name them by id.
+	containers, _, err := s.store.Containers(ctx, d.UserID, false)
+	if err != nil {
+		return p, err
+	}
+	if containers == nil {
+		containers = []postgres.Container{}
+	}
+	userID := d.UserID
 	p.in = agent.ProcessInput{
+		Containers: containers,
+		ContainerPhoto: func(ctx context.Context, key string, crop postgres.Rect) (domain.ImageBlob, error) {
+			img, err := s.photos.GetPart(ctx, userID, key, 512, photos.Crop{X: crop.X, Y: crop.Y, W: crop.W, H: crop.H})
+			if err != nil {
+				return domain.ImageBlob{}, err
+			}
+			return domain.ImageBlob{MimeType: img.Mime, Data: img.Data}, nil
+		},
 		UserID:         d.UserID,
 		Caption:        composeCaption(d, p.pending),
 		Images:         images,
@@ -324,6 +363,9 @@ func composeCaption(d postgres.Draft, pending []int) string {
 
 func turnText(in postgres.DraftInput, d postgres.Draft) string {
 	text := strings.TrimSpace(in.Text)
+	if in.Join != "" {
+		return joinText(in, d)
+	}
 	if in.Kind != inputRefine || text == "" {
 		return text
 	}
@@ -332,6 +374,43 @@ func turnText(in postgres.DraftInput, d postgres.Draft) string {
 		tool = "update_meal_entry"
 	}
 	return "Уточнение от пользователя: «" + text + "». Пересчитай этот же приём пищи с учётом поправки и снова вызови " + tool + "."
+}
+
+// joinReceiptNote is what the AI does with a receipt or a scale among photos that joined by time: the
+// receipt is saved as always and then split off into a draft of its own (receiptJoin), a scale is a weight.
+const joinReceiptNote = " Если присоединённое фото — кассовый чек или заказ из магазина, это не еда: сохрани чек как обычно и оставь предложение как было (чек уйдёт в отдельный черновик)." +
+	" Если это экран весов — возьми вес для подходящей позиции этого приёма."
+
+// joinText tells the AI that photos the person took, picked or shared joined this draft by their time
+// (ADR-0004 §5.3), with the person's own words if they wrote any.
+func joinText(in postgres.DraftInput, d postgres.Draft) string {
+	var at time.Time
+	for i, k := range d.ImageKeys {
+		if i < len(d.PhotoTimes) && !d.PhotoTimes[i].IsZero() && slices.Contains(in.ImageKeys, k) {
+			if at.IsZero() || d.PhotoTimes[i].Before(at) {
+				at = d.PhotoTimes[i]
+			}
+		}
+	}
+	when := ""
+	if !at.IsZero() {
+		loc, _ := zone(d.Timezone, "")
+		when = " (снято в " + at.In(loc).Format("15:04") + ")"
+	}
+	var b strings.Builder
+	if (d.Origin == OriginEdit || d.EditMealID > 0) && len(d.Joins) > 0 && d.Joins[0].ClientGroupID == in.Join && d.ClientGroupID == in.Join {
+		b.WriteString("Человек добавил фото к этому записанному приёму" + when + ". Уточни запись по новым фото: добавка или другой ракурс того же — правь, ничего не удаляй без причины.")
+		b.WriteString(joinReceiptNote)
+	} else {
+		b.WriteString("Человек сам добавил к этому приёму ещё фото" + when + " — приложение присоединило их по времени. " +
+			"Это может быть тот же приём с другого ракурса, добавка, напиток или вторая порция: учти в том же черновике, не считая дважды то, что уже есть. " +
+			"Если это явно другая еда в другое время — оставь предложение как было и одной фразой скажи, что фото, похоже, от другого приёма." +
+			joinReceiptNote)
+	}
+	if t := strings.TrimSpace(in.Text); t != "" {
+		b.WriteString("\nПодпись человека к этим фото: «" + t + "»")
+	}
+	return b.String()
 }
 
 // zone is the draft's time zone: the one it was submitted in, else the
@@ -362,12 +441,14 @@ type turnOutcome struct {
 	entry       *domain.MealEntry
 	split       int
 	refinements []string
-	question    *postgres.DraftQuestion // the draft's question after the run
-	asked       *postgres.DraftQuestion // the question this run asked, if any
-	receiptID   int64
-	newReceipt  bool
-	agentText   string
-	visionNotes string
+	// refinementPatches are the checked corrections of the refinements (ADR-0004), parallel to them, or nil.
+	refinementPatches []domain.Patch
+	question          *postgres.DraftQuestion // the draft's question after the run
+	asked             *postgres.DraftQuestion // the question this run asked, if any
+	receiptID         int64
+	newReceipt        bool
+	agentText         string
+	visionNotes       string
 }
 
 // outcome maps the agent's result to a draft status (ADR "Черновик: один
@@ -391,9 +472,9 @@ func (s *Service) outcome(d postgres.Draft, plan turnPlan, res agent.ProcessResu
 		case errors.Is(err, errTurnTimeout), errors.Is(err, context.DeadlineExceeded):
 			msg = msgTimeout
 		}
-		return turnOutcome{status: postgres.DraftFailed, errMsg: msg}
+		return turnOutcome{status: postgres.DraftFailed, errMsg: msg.RU}
 	}
-	out := turnOutcome{visionNotes: strings.TrimSpace(res.VisionNotes), asked: questionOf(res.Question)}
+	out := turnOutcome{visionNotes: strings.TrimSpace(res.VisionNotes), asked: questionOf(res.Question, res.Proposed != nil)}
 	if res.Receipt != nil && res.Receipt.ID > 0 {
 		out.receiptID, out.newReceipt = res.Receipt.ID, true
 	}
@@ -403,6 +484,14 @@ func (s *Service) outcome(d postgres.Draft, plan turnPlan, res agent.ProcessResu
 		out.refinements = append([]string(nil), res.Refinements...)
 		if plan.edit == nil {
 			out.split = clampSplit(res.SplitDays)
+			// The chips' corrections, checked against this very proposal (ADR-0004 §2.2). An edit of a saved
+			// meal gets none.
+			out.refinementPatches = checkChipPatches(s.log, d.ID, e, out.refinements, res.RefinementPatches, "r", -1)
+			if q := out.question; q != nil {
+				q.OptionPatches = checkChipPatches(s.log, d.ID, e, q.Options, q.OptionPatches, "q", 0)
+			}
+		} else if out.question != nil {
+			out.question.OptionPatches = nil
 		}
 		out.agentText = plainText(res.Response)
 		return out
@@ -410,6 +499,7 @@ func (s *Service) outcome(d postgres.Draft, plan turnPlan, res agent.ProcessResu
 
 	out.keep = true
 	out.entry, out.split, out.refinements, out.question = d.Entry, d.SplitDays, d.Refinements, d.Question
+	out.refinementPatches = d.RefinementPatches
 	if out.asked != nil {
 		out.question = out.asked
 	}
@@ -428,7 +518,7 @@ func (s *Service) outcome(d postgres.Draft, plan turnPlan, res agent.ProcessResu
 	default:
 		out.status = postgres.DraftNotFood
 		if out.agentText == "" {
-			out.agentText = msgNotFoodDefault
+			out.agentText = msgNotFoodDefault.RU
 		}
 	}
 	return out
@@ -450,19 +540,25 @@ func (s *Service) normalize(d postgres.Draft, plan turnPlan, e domain.MealEntry)
 			e.Source = domain.SourcePhoto
 		}
 	}
-	if e.Confidence == "" {
+	// The agent's own value passes as it is (the bot has always stored it so);
+	// only a missing or unknown one becomes the middle of the scale.
+	if e.Confidence = domain.ParseConfidence(string(e.Confidence)); e.Confidence == "" {
 		e.Confidence = domain.ConfidenceMedium
 	}
 	if plan.edit != nil {
 		e.ID = plan.edit.ID
 		e.WaterML = plan.edit.WaterML
+		e.Water = nil // an edit of a saved meal keeps the water it brought
 		e.ChangeSeq = plan.edit.ChangeSeq
 		if e.EatenAt.IsZero() {
 			e.EatenAt = plan.edit.EatenAt
 		}
+		domain.EnsureItemKeys(&e)
 		return e
 	}
 	e.ID, e.ChangeSeq = 0, 0
+	normalizeWater(&e, plan.lang)
+	domain.EnsureItemKeys(&e)
 	if def := plan.in.DefaultEatenAt; !def.IsZero() && (!plan.humanText || e.EatenAt.IsZero()) {
 		e.EatenAt = def
 	}
@@ -472,13 +568,51 @@ func (s *Service) normalize(d postgres.Draft, plan turnPlan, e domain.MealEntry)
 	return e
 }
 
+// confidentProposal is the rule of «Подтверждать уверенные сами»: a proposal of high confidence with no
+// question open. Water from photos the app found by itself never is (ADR-0005 §3.2: a bottle in a photo is
+// not yet a bottle drunk).
+func confidentProposal(d *postgres.Draft) bool {
+	if d.Entry == nil || d.Entry.Confidence != domain.ConfidenceHigh || d.Question != nil {
+		return false
+	}
+	return d.Entry.Water == nil || d.Origin != OriginAuto
+}
+
+// normalizeWater keeps the water of a proposal consistent (ADR-0005 §4.1): Water.Name only with a container;
+// a water-only proposal is exactly one zero-kcal item «Вода · <container>» of WaterML grams, titled
+// «Вода · <container> · N мл»; without water it is not water-only.
+func normalizeWater(e *domain.MealEntry, lang i18n.Lang) {
+	if e.Water == nil {
+		return
+	}
+	w := *e.Water
+	if w.ContainerID == 0 {
+		w.Name, w.Fraction = "", 0
+	}
+	e.Water = &w
+	if !w.WaterOnly {
+		return
+	}
+	e.WaterML = min(max(e.WaterML, domain.MinPourML), domain.MaxPatchWaterML)
+	key := ""
+	if len(e.Items) > 0 {
+		key = e.Items[0].Key
+	}
+	e.Items = []domain.MealItem{{Name: agent.WaterItemName(lang, w.Name), Grams: float64(e.WaterML), Source: domain.ItemSourceModel, Key: key}}
+	e.Description = agent.WaterDescription(lang, w.Name, e.WaterML)
+	e.SumTotals()
+}
+
 // finish writes the outcome back, if this worker still holds the claim
 // (a rejection or a stale reclaim may have taken the draft meanwhile).
-func (s *Service) finish(ctx context.Context, d postgres.Draft, token string, plan turnPlan, out turnOutcome) (postgres.Draft, error) {
+// receiptDraft is the draft a receipt that had joined by hand was split off
+// into (0: none, see receiptJoin).
+func (s *Service) finish(ctx context.Context, d postgres.Draft, token string, plan turnPlan, out turnOutcome) (final postgres.Draft, receiptDraft int64, err error) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
 	now := s.now()
-	return s.mutate(wctx, d.UserID, d.ID, func(_ *postgres.DraftTx, cur *postgres.Draft) error {
+	final, err = s.mutate(wctx, d.UserID, d.ID, func(tx *postgres.DraftTx, cur *postgres.Draft) error {
+		receiptDraft = 0
 		if cur.Status != postgres.DraftProcessing || cur.Worker != token {
 			return errClaimLost
 		}
@@ -513,11 +647,33 @@ func (s *Service) finish(ctx context.Context, d postgres.Draft, token string, pl
 			}
 		} else {
 			cur.Entry, cur.SplitDays, cur.Refinements = out.entry, out.split, out.refinements
+			cur.RefinementPatches = out.refinementPatches
 		}
 		cur.Question = out.question
-		cur.Confident = out.status == postgres.DraftReady && cur.Entry != nil &&
-			cur.Entry.Confidence == domain.ConfidenceHigh && cur.Question == nil
-		if out.receiptID > 0 {
+		cur.Confident = out.status == postgres.DraftReady && confidentProposal(cur)
+		split := false
+		if joinID := receiptJoin(*cur, plan, out); joinID != "" {
+			// A receipt taken or shared by hand joined this meal by its time and the run saved it: it goes
+			// into a RECEIPT draft of its own, this draft stays what it was without it.
+			nd, existing, reject, _, err := detachTx(tx, cur, detachSpec{joinID: joinID, receiptID: out.receiptID, agentText: out.agentText}, now)
+			switch {
+			case err == nil:
+				split = true
+				if !existing {
+					receiptDraft = nd.ID
+				}
+				if reject {
+					return nil // an edit of a saved meal made only by that receipt
+				}
+				cur.Inputs = append(cur.Inputs, postgres.DraftInput{Kind: inputDetach, At: now, Done: true,
+					Text: "Присоединённое фото оказалось чеком: чек сохранён и вынесен в отдельный черновик, этот приём — без него."})
+			case KindOf(err) != KindInvalid:
+				return err
+			default:
+				s.log.Info("drafts: a receipt that joined stays in the draft", "draft", cur.ID, "join", joinID, "err", err)
+			}
+		}
+		if out.receiptID > 0 && !split {
 			cur.ReceiptID = out.receiptID
 		}
 		cur.AgentText, cur.Error, cur.Attempts = out.agentText, "", 0
@@ -525,15 +681,43 @@ func (s *Service) finish(ctx context.Context, d postgres.Draft, token string, pl
 			cur.Thread = append(cur.Thread, postgres.DraftTurn{Role: "assistant", Text: t, At: now})
 		}
 		cur.Status = out.status
+		if split && out.status == postgres.DraftReceipt && cur.ReceiptID == 0 {
+			// It had neither a proposal nor a question before the receipt joined.
+			cur.Status, cur.AgentText = postgres.DraftNotFood, msgNotFoodDefault.RU
+		}
 		if out.status == postgres.DraftReady {
 			cur.ReadyAt = now
 		}
 		// Photos (or words) that arrived during this run: once more with them.
 		if len(pendingInputs(cur.Inputs)) > 0 {
-			cur.Status, cur.StatusLine = postgres.DraftQueued, lineMorePhotos
+			cur.Status, cur.StatusLine = postgres.DraftQueued, lineMorePhotos.RU
 		}
 		return nil
 	})
+	return final, receiptDraft, err
+}
+
+// receiptJoin is the join whose photos turned out to be a receipt: the run saved a new receipt, and the only
+// photos it read for the first time were those of one join (photos added by hand, ADR-0004 §5), so the
+// receipt is theirs. "" otherwise (a receipt among the draft's own photos stays the draft's, as it always did).
+func receiptJoin(cur postgres.Draft, plan turnPlan, out turnOutcome) string {
+	if !out.newReceipt || out.status == postgres.DraftFailed {
+		return ""
+	}
+	join := ""
+	for _, i := range plan.pending {
+		if i >= len(cur.Inputs) || len(cur.Inputs[i].ImageKeys) == 0 || cur.Inputs[i].Kind == inputEdit {
+			continue // the photos of a saved meal (an EDIT draft) are food it already has
+		}
+		if cur.Inputs[i].Join == "" || (join != "" && join != cur.Inputs[i].Join) {
+			return ""
+		}
+		join = cur.Inputs[i].Join
+	}
+	if join == "" || !hasJoin(cur, join) {
+		return ""
+	}
+	return join
 }
 
 // release puts a claimed draft back in the queue without counting the run.
@@ -626,17 +810,27 @@ func allSent(keys []string, sent map[string]bool) bool {
 	return true
 }
 
-func questionOf(q *agent.Question) *postgres.DraftQuestion {
+// questionOf is the agent's question as the draft keeps it; with a proposal it keeps the options'
+// corrections too (still unchecked: outcome checks them against the proposal), aligned with the options.
+func questionOf(q *agent.Question, withProposal bool) *postgres.DraftQuestion {
 	if q == nil || strings.TrimSpace(q.Text) == "" {
 		return nil
 	}
 	opts := make([]string, 0, len(q.Options))
-	for _, o := range q.Options {
+	var patches []domain.Patch
+	for i, o := range q.Options {
 		if o = strings.TrimSpace(o); o != "" && len(opts) < 4 {
 			opts = append(opts, o)
+			if withProposal && len(q.OptionPatches) > 0 {
+				var p domain.Patch
+				if i < len(q.OptionPatches) {
+					p = q.OptionPatches[i]
+				}
+				patches = append(patches, p)
+			}
 		}
 	}
-	return &postgres.DraftQuestion{Text: strings.TrimSpace(q.Text), Options: opts}
+	return &postgres.DraftQuestion{Text: strings.TrimSpace(q.Text), Options: opts, OptionPatches: patches}
 }
 
 func clampSplit(n int) int {

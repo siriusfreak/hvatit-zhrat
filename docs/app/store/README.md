@@ -6,6 +6,7 @@
 | [listing-en.md](listing-en.md) | то же по-английски | вторая локализация |
 | [app-privacy.md](app-privacy.md) | ответы «Конфиденциальность приложения» и сверка с `PrivacyInfo.xcprivacy` | App Store Connect |
 | [data-safety.md](data-safety.md) | ответы «Безопасность данных» и связанные декларации | Play Console |
+| [play-auto.md](play-auto.md) | сборка с автопоиском: декларация о фото, тексты, ответы, порядок и откат | Play Console |
 | [review-notes.md](review-notes.md) | заметки для App Review и «Доступ к приложению» | App Store Connect, Play Console |
 | [screenshots.md](screenshots.md) | какие экраны снимать, размеры, как снимать | обе карточки |
 | `whatsnew/whatsnew-<язык>` | примечания к релизу Google Play (до 500 символов) | их загружает `release-android.yml` |

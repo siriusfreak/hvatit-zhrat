@@ -10,6 +10,9 @@ var appSchema = []string{
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_consent_provider TEXT`,
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_confirm_hours INT NOT NULL DEFAULT 0`,
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS weight_from_health BOOLEAN NOT NULL DEFAULT FALSE`,
+	// The app's language of the person, for what the server writes outside a call (draft status lines, the
+	// worker's errors): 'ru' | 'en' (AccountService.UpdateMe, ADR-0003); '' = never set, Russian.
+	`ALTER TABLE users ADD COLUMN IF NOT EXISTS locale TEXT NOT NULL DEFAULT ''`,
 	// App-only users (no Telegram): tg_user_id = -nextval('app_user_seq'). Telegram ids are positive.
 	`CREATE SEQUENCE IF NOT EXISTS app_user_seq`,
 
@@ -98,6 +101,23 @@ var appSchema = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_drafts_user_status ON meal_drafts (tg_user_id, status, created_at DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_drafts_queue ON meal_drafts (status, created_at) WHERE status IN ('queued', 'processing')`,
+	// Instant edits and photos joined by hand (docs/app/ADR-0004-instant-edits.md): the corrections of the
+	// refinement chips (parallel to refinements; the answer options' are inside question), the snapshot one
+	// UndoDraftPatch restores, the app's id of the last instant edit (a repeat returns the same result), the
+	// groups of photos that joined the draft.
+	`ALTER TABLE meal_drafts ADD COLUMN IF NOT EXISTS refinement_patches JSONB NOT NULL DEFAULT '[]'::jsonb`,
+	`ALTER TABLE meal_drafts ADD COLUMN IF NOT EXISTS undo JSONB`,
+	`ALTER TABLE meal_drafts ADD COLUMN IF NOT EXISTS last_op_id TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE meal_drafts ADD COLUMN IF NOT EXISTS joins JSONB NOT NULL DEFAULT '[]'::jsonb`,
+	// A group of photos that joined another draft: a repeat of its SubmitPhotoGroup finds that draft.
+	`CREATE TABLE IF NOT EXISTS meal_draft_groups (
+		tg_user_id      BIGINT NOT NULL REFERENCES users(tg_user_id) ON DELETE CASCADE,
+		client_group_id TEXT NOT NULL,
+		draft_id        BIGINT NOT NULL REFERENCES meal_drafts(id) ON DELETE CASCADE,
+		joined_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (tg_user_id, client_group_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_draft_groups_draft ON meal_draft_groups (draft_id)`,
 
 	// Health sync feed: one sequence for meals and water, bumped by triggers on every write (bot and app
 	// alike), tombstones for deletes. The app mirrors changes into Apple Health / Health Connect with
@@ -140,9 +160,10 @@ var appSchema = []string{
 	`CREATE TRIGGER hz_water_seq BEFORE INSERT OR UPDATE ON water_entries FOR EACH ROW EXECUTE FUNCTION hz_bump_seq()`,
 	`DROP TRIGGER IF EXISTS hz_water_tomb ON water_entries`,
 	`CREATE TRIGGER hz_water_tomb AFTER DELETE ON water_entries FOR EACH ROW EXECUTE FUNCTION hz_tombstone('water')`,
-	// Rows from before the feed existed get a sequence number once (the triggers assign it on this UPDATE).
-	`UPDATE meal_entries SET change_seq = 0 WHERE change_seq = 0`,
-	`UPDATE water_entries SET change_seq = 0 WHERE change_seq = 0`,
+	// Rows from before the feed existed (change_seq 0) get a sequence number in batches after these statements
+	// (numberUnsynced); these indexes find them without reading the tables, and stay empty.
+	`CREATE INDEX IF NOT EXISTS idx_meal_seq_unset ON meal_entries (id) WHERE change_seq = 0`,
+	`CREATE INDEX IF NOT EXISTS idx_water_seq_unset ON water_entries (id) WHERE change_seq = 0`,
 
 	`ALTER TABLE activity_entries ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual'`,
 	`ALTER TABLE activity_entries ADD COLUMN IF NOT EXISTS external_id TEXT`,
@@ -231,4 +252,69 @@ var appSchema = []string{
 		revoked_at      TIMESTAMPTZ
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (tg_user_id, created_at DESC)`,
+
+	// The person's own water containers (docs/app/ADR-0005-water-containers.md): «Зелёная бутылка, 750 мл» with a
+	// reference photo (an uploads key) and the features the AI recognises it by. Soft delete: water already logged
+	// keeps the name. change_seq comes from a sequence of its own (the Health feed's hz_sync_seq never sees it).
+	`CREATE SEQUENCE IF NOT EXISTS hz_container_seq`,
+	`CREATE TABLE IF NOT EXISTS water_containers (
+		id                  BIGSERIAL PRIMARY KEY,
+		tg_user_id          BIGINT NOT NULL REFERENCES users(tg_user_id) ON DELETE CASCADE,
+		client_container_id TEXT NOT NULL,
+		name                TEXT NOT NULL,
+		volume_ml           INT NOT NULL CHECK (volume_ml BETWEEN 30 AND 5000),
+		kind                TEXT NOT NULL DEFAULT 'other',
+		photo_key           TEXT,
+		crop                JSONB,
+		features            TEXT NOT NULL DEFAULT '',
+		sort                INT NOT NULL DEFAULT 0,
+		is_default          BOOLEAN NOT NULL DEFAULT FALSE,
+		change_seq          BIGINT NOT NULL DEFAULT 0,
+		created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		deleted_at          TIMESTAMPTZ,
+		UNIQUE (tg_user_id, client_container_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_containers_user ON water_containers (tg_user_id, sort, id) WHERE deleted_at IS NULL`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS ux_container_default ON water_containers (tg_user_id) WHERE is_default AND deleted_at IS NULL`,
+	`CREATE OR REPLACE FUNCTION hz_container_bump() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		NEW.change_seq := nextval('hz_container_seq');
+		NEW.updated_at := NOW();
+		RETURN NEW;
+	END $$`,
+	`DROP TRIGGER IF EXISTS hz_container_seq ON water_containers`,
+	`CREATE TRIGGER hz_container_seq BEFORE INSERT OR UPDATE ON water_containers FOR EACH ROW EXECUTE FUNCTION hz_container_bump()`,
+	// Water drunk from a container: the link (the entry shows the container's current name) and the share of it.
+	`ALTER TABLE water_entries ADD COLUMN IF NOT EXISTS container_id BIGINT REFERENCES water_containers(id) ON DELETE SET NULL`,
+	`ALTER TABLE water_entries ADD COLUMN IF NOT EXISTS fraction NUMERIC(5,3)`,
+	// The water entries a confirmed draft wrote (a water-only draft, or a meal's water from a container). The
+	// proposal's water itself is inside entry (domain.MealEntry.Water), so instant edits and their undo carry it.
+	`ALTER TABLE meal_drafts ADD COLUMN IF NOT EXISTS water_ids JSONB NOT NULL DEFAULT '[]'::jsonb`,
+
+	// People's reports about the app (docs/app/ADR-0006-feedback-and-tour.md §1): «Сообщить о проблеме» and
+	// shake-to-report. The screenshot is an uploads row of the author (hint 'feedback'), so it goes with the
+	// account like every photo. status_by has no foreign key: an administrator may delete their own account.
+	`CREATE TABLE IF NOT EXISTS feedback (
+		id                 BIGSERIAL PRIMARY KEY,
+		tg_user_id         BIGINT NOT NULL REFERENCES users(tg_user_id) ON DELETE CASCADE,
+		client_feedback_id TEXT NOT NULL,
+		kind               TEXT NOT NULL DEFAULT 'other',
+		source             TEXT NOT NULL DEFAULT '',
+		text               TEXT NOT NULL,
+		diagnostics        JSONB,
+		screenshot_key     TEXT,
+		screenshot_w       INT NOT NULL DEFAULT 0,
+		screenshot_h       INT NOT NULL DEFAULT 0,
+		status             TEXT NOT NULL DEFAULT 'new',
+		status_at          TIMESTAMPTZ,
+		status_by          BIGINT,
+		created_at         TIMESTAMPTZ,
+		received_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE (tg_user_id, client_feedback_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_feedback_list ON feedback (id DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_feedback_new ON feedback (id) WHERE status = 'new'`,
+	`CREATE INDEX IF NOT EXISTS idx_feedback_user_day ON feedback (tg_user_id, received_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_feedback_screenshot ON feedback (screenshot_key) WHERE screenshot_key IS NOT NULL`,
 }

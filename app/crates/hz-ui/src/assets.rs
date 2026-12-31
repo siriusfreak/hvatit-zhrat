@@ -6,7 +6,9 @@
 //! - `icons/<name>@<width>.svg`: the same drawing with another stroke width (`Ic::Check.stroke(2.4)`);
 //! - `art/login-light.svg`, `art/login-dark.svg`: the tablecloth of S01 (rasterised by gpui at 2× its intrinsic
 //!   size, which is 1,5× the layout size: crisp at 3×); `art/splash-mark.svg`: the plate mark of the splash
-//!   (`app/icon/splash-mark.svg`); `art/status-glyphs.svg`: the status bar the desktop gallery simulates.
+//!   (`app/icon/splash-mark.svg`); `art/status-glyphs.svg`: the status bar the desktop gallery simulates;
+//! - `art/tour-<card>-light.svg` / `-dark.svg`: the tour's pictures (ADR-0006 §8.3), drawn by
+//!   `app/icon/tour_art.py` from the dishes of S01 and the colours of the tokens.
 //!
 //! Unknown paths answer `Ok(None)`: for gpui that is "no such asset".
 
@@ -34,6 +36,70 @@ const ART: &[(&str, &[u8])] = &[
     (
         "art/status-glyphs.svg",
         include_bytes!("../assets/art/status-glyphs.svg"),
+    ),
+    (
+        "art/tour-day-dark.svg",
+        include_bytes!("../assets/art/tour-day-dark.svg"),
+    ),
+    (
+        "art/tour-day-light.svg",
+        include_bytes!("../assets/art/tour-day-light.svg"),
+    ),
+    (
+        "art/tour-fixes-dark.svg",
+        include_bytes!("../assets/art/tour-fixes-dark.svg"),
+    ),
+    (
+        "art/tour-fixes-light.svg",
+        include_bytes!("../assets/art/tour-fixes-light.svg"),
+    ),
+    (
+        "art/tour-mail-dark.svg",
+        include_bytes!("../assets/art/tour-mail-dark.svg"),
+    ),
+    (
+        "art/tour-mail-light.svg",
+        include_bytes!("../assets/art/tour-mail-light.svg"),
+    ),
+    (
+        "art/tour-photos-dark.svg",
+        include_bytes!("../assets/art/tour-photos-dark.svg"),
+    ),
+    (
+        "art/tour-photos-light.svg",
+        include_bytes!("../assets/art/tour-photos-light.svg"),
+    ),
+    (
+        "art/tour-shake-dark.svg",
+        include_bytes!("../assets/art/tour-shake-dark.svg"),
+    ),
+    (
+        "art/tour-shake-light.svg",
+        include_bytes!("../assets/art/tour-shake-light.svg"),
+    ),
+    (
+        "art/tour-sheet-dark.svg",
+        include_bytes!("../assets/art/tour-sheet-dark.svg"),
+    ),
+    (
+        "art/tour-sheet-light.svg",
+        include_bytes!("../assets/art/tour-sheet-light.svg"),
+    ),
+    (
+        "art/tour-water-dark.svg",
+        include_bytes!("../assets/art/tour-water-dark.svg"),
+    ),
+    (
+        "art/tour-water-light.svg",
+        include_bytes!("../assets/art/tour-water-light.svg"),
+    ),
+    (
+        "art/tour-water-plain-dark.svg",
+        include_bytes!("../assets/art/tour-water-plain-dark.svg"),
+    ),
+    (
+        "art/tour-water-plain-light.svg",
+        include_bytes!("../assets/art/tour-water-plain-light.svg"),
     ),
 ];
 

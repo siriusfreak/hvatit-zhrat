@@ -18,7 +18,7 @@ AGP extracts it into `app/build/outputs/native-debug-symbols/` (upload it with t
 
 | Flavor | Photos | Extra |
 |---|---|---|
-| `auto` | `READ_MEDIA_IMAGES`, MediaStore scan (`DCIM/`, `Pictures/Camera/`), ML Kit labels on 512 px thumbnails, a content-URI job on new pictures | sideload / limited distribution |
+| `auto` | `READ_MEDIA_IMAGES`, MediaStore scan (`DCIM/`, `Pictures/Camera/`), ML Kit labels on 512 px thumbnails, a content-URI job on new pictures | Google Play once the photo permission is approved (`docs/app/store/play-auto.md`), sideload |
 | `play` | none: Photo Picker, `ACTION_IMAGE_CAPTURE`, share target; `photos.status` is `restricted` | Google Play |
 
 Release signing: `HZ_UPLOAD_KEYSTORE`, `HZ_UPLOAD_KEYSTORE_PASSWORD`, `HZ_UPLOAD_KEY_ALIAS`, `HZ_UPLOAD_KEY_PASSWORD`;
@@ -77,7 +77,11 @@ device: `cargo ndk-test -t arm64-v8a -P 26 -p hz-mobile --lib --profile android-
   window, gpui-mobile's Android window reports no `Window::insets()`, and hz-ui's screens keep their content inside
   them (the keyboard moves the bottom one). Never ask gpui-mobile's platform for its window from a gpui task: it runs
   them under its platform lock (a deadlock, a black screen).
-- Back reaches gpui as the `escape` key and never leaves the app; `app.move_to_back` sends it to the background.
+- Back reaches gpui as the `escape` key: hz-ui closes what is on top (DESIGN.md §2), and on «Сегодня» asks for
+  `app.move_to_back`. The keyboard's Return comes as the same key of gpui-mobile, so `GpuiInputActivity` announces it
+  first (`NativeBridge.nativeReturn`).
+- The keyboards for numbers send keys, not text, and their widget filter drops the comma: `GpuiInputActivity` sets the
+  raw input type and turns the keys into text.
 - Health Connect on Android 14+ asks through `requestPermissions` (the contract's intent is androidx's
   `RequestMultiplePermissions`); the rationale screen and the `VIEW_PERMISSION_USAGE` alias show `/privacy`.
 - MediaProvider answers a query that filters on `OWNER_PACKAGE_NAME` with the app's own files only: the scan selects

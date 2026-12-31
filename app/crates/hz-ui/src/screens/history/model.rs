@@ -80,21 +80,21 @@ impl DaySummary {
     pub fn verdict(&self, today: Date) -> (String, Option<Light>) {
         match self.state(today) {
             DayState::Future => (String::new(), None),
-            DayState::Today => ("сегодня".into(), None),
-            DayState::Empty => ("без записей".into(), None),
-            DayState::Partial => ("не всё записано".into(), None),
-            DayState::NoTarget => ("нормы нет".into(), None),
-            DayState::Within => ("в норме".into(), Some(Light::Good)),
-            DayState::OverLittle => (
-                format!("перебор {}", fmt::int(self.eaten - self.target)),
-                Some(Light::Warn),
-            ),
-            DayState::Over => (
-                format!("перебор {}", fmt::int(self.eaten - self.target)),
-                Some(Light::Bad),
-            ),
+            DayState::Today => (t!("сегодня", "today").into(), None),
+            DayState::Empty => (t!("без записей", "no entries").into(), None),
+            DayState::Partial => (t!("не всё записано", "not all logged").into(), None),
+            DayState::NoTarget => (t!("нормы нет", "no target").into(), None),
+            DayState::Within => (t!("в норме", "within target").into(), Some(Light::Good)),
+            DayState::OverLittle => (over_by(self.eaten - self.target), Some(Light::Warn)),
+            DayState::Over => (over_by(self.eaten - self.target), Some(Light::Bad)),
         }
     }
+}
+
+/// «перебор 600» / «over by 600» (as the chart rows say it).
+pub fn over_by(kcal: i64) -> String {
+    let n = fmt::int(kcal);
+    tf!("перебор {n}", "{n} over")
 }
 
 /// «пт, 25 дек».
@@ -118,7 +118,7 @@ pub fn long_label(d: Date, today: Date) -> String {
 /// «сегодня» for today, otherwise «вс, 27 дек» (the bank's rows).
 pub fn bank_label(d: Date, today: Date) -> String {
     if d == today {
-        "сегодня".into()
+        t!("сегодня", "today").into()
     } else {
         short_label(d)
     }
@@ -127,18 +127,18 @@ pub fn bank_label(d: Date, today: Date) -> String {
 /// The day as a sentence names it: «сегодня», «завтра», «в пн», «во вт», a date further away.
 pub fn day_word(d: Date, today: Date) -> String {
     if d == today {
-        return "сегодня".into();
+        return t!("сегодня", "today").into();
     }
     if today.tomorrow().ok() == Some(d) {
-        return "завтра".into();
+        return t!("завтра", "tomorrow").into();
     }
     if today.yesterday().ok() == Some(d) {
-        return "вчера".into();
+        return t!("вчера", "yesterday").into();
     }
     let ahead = (d - today).get_days();
     if (2..7).contains(&ahead) {
         let wd = d.weekday();
-        let prep = if wd == Weekday::Tuesday { "во" } else { "в" };
+        let prep = t!(if wd == Weekday::Tuesday { "во" } else { "в" }, "on");
         return format!("{prep} {}", fmt::weekday_short(wd));
     }
     fmt::date_short(d)
@@ -150,14 +150,28 @@ pub fn range_label(from: Date, to: Date, today: Date) -> String {
         return fmt::date_long(from, today.year());
     }
     if from.year() == to.year() && from.month() == to.month() {
-        let tail = fmt::date_long(to, today.year());
-        format!("{}–{tail}", from.day())
+        match crate::i18n::current() {
+            crate::i18n::Locale::Ru => {
+                let tail = fmt::date_long(to, today.year());
+                format!("{}–{tail}", from.day())
+            }
+            // «December 19–25», «December 19–25, 2025».
+            crate::i18n::Locale::En => {
+                let head = fmt::date_long(from, to.year());
+                let year = if to.year() == today.year() {
+                    String::new()
+                } else {
+                    format!(", {}", to.year())
+                };
+                format!("{head}–{}{year}", to.day())
+            }
+        }
     } else {
-        format!(
-            "{} — {}",
+        let (a, b) = (
             fmt::date_long(from, today.year()),
-            fmt::date_long(to, today.year())
-        )
+            fmt::date_long(to, today.year()),
+        );
+        tf!("{a} — {b}", "{a} – {b}")
     }
 }
 
@@ -176,13 +190,29 @@ const MONTHS: [&str; 12] = [
     "Декабрь",
 ];
 
-/// «Декабрь 2026» (a year is never grouped).
+/// «Декабрь 2026» / «December 2026» (a year is never grouped).
 pub fn month_title(year: i16, month: i8) -> String {
-    format!("{} {year}", MONTHS[(month.clamp(1, 12) - 1) as usize])
+    let name = match crate::i18n::current() {
+        crate::i18n::Locale::Ru => MONTHS[(month.clamp(1, 12) - 1) as usize],
+        // English months have one form: the one dates use.
+        crate::i18n::Locale::En => fmt::month_genitive(month),
+    };
+    format!("{name} {year}")
 }
 
-/// The weekday heads of the calendar, Monday first.
-pub const WEEKDAYS: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
+/// The weekday heads of the calendar, Monday first: «пн» … «вс» / «Mon» … «Sun».
+pub fn weekdays() -> [&'static str; 7] {
+    [
+        Weekday::Monday,
+        Weekday::Tuesday,
+        Weekday::Wednesday,
+        Weekday::Thursday,
+        Weekday::Friday,
+        Weekday::Saturday,
+        Weekday::Sunday,
+    ]
+    .map(fmt::weekday_short)
+}
 
 /// The cells of a month, weeks starting on Monday: `None` before the 1st.
 pub fn month_cells(year: i16, month: i8) -> Vec<Option<Date>> {
@@ -275,7 +305,8 @@ impl WeekSummary {
 
     /// «неделя · 19–25 декабря».
     pub fn overline(&self, today: Date) -> String {
-        format!("неделя · {}", range_label(self.from, self.to, today))
+        let range = range_label(self.from, self.to, today);
+        tf!("неделя · {range}", "week · {range}")
     }
 
     /// «В норме 5 из 6 дней · 1 день без записей · вода 2,3 л в день · движение 3 раза».
@@ -283,21 +314,20 @@ impl WeekSummary {
         let mut parts = vec![];
         if self.counted > 0 {
             // After «из» the count takes the genitive: «из 1 дня», «из 6 дней», «из 21 дня».
-            let of = if fmt::plural_of(self.counted as i64) == fmt::Plural::One {
-                "дня"
-            } else {
-                "дней"
-            };
-            parts.push(format!(
-                "В норме {} из {}{NBSP}{of}",
-                self.within, self.counted
+            let one = fmt::plural_of(self.counted as i64) == fmt::Plural::One;
+            let of = t!(
+                if one { "дня" } else { "дней" },
+                if one { "day" } else { "days" }
+            );
+            let (within, counted) = (self.within, self.counted);
+            parts.push(tf!(
+                "В норме {within} из {counted}{NBSP}{of}",
+                "{within} of {counted}{NBSP}{of} within target"
             ));
         }
         if self.empty > 0 {
-            parts.push(format!(
-                "{} без записей",
-                fmt::count(self.empty as i64, fmt::words::DAYS)
-            ));
+            let days = fmt::count(self.empty as i64, fmt::words::DAYS);
+            parts.push(tf!("{days} без записей", "{days} with no entries"));
         }
         if self.partial > 0 {
             parts.push(format!(
@@ -305,22 +335,32 @@ impl WeekSummary {
                 self.partial,
                 fmt::plural(
                     self.partial as i64,
-                    fmt::forms("неполный", "неполных", "неполных")
+                    fmt::forms(
+                        ["неполный", "неполных", "неполных"],
+                        ["partial day", "partial days"]
+                    )
                 )
             ));
         }
         if let Some(w) = self.water_avg_ml {
-            parts.push(format!("вода {} в день", water_amount(w)));
+            let w = water_amount(w);
+            parts.push(tf!("вода {w} в день", "water {w} a day"));
         }
         if self.workouts > 0 {
-            parts.push(format!(
-                "движение {}",
-                fmt::count(self.workouts as i64, fmt::forms("раз", "раза", "раз"))
-            ));
+            let n = self.workouts as i64;
+            parts.push(match crate::i18n::current() {
+                crate::i18n::Locale::Ru => {
+                    let times =
+                        fmt::count(n, fmt::forms(["раз", "раза", "раз"], ["time", "times"]));
+                    format!("движение {times}")
+                }
+                // «3 workouts»: English has no «movement 3 times».
+                crate::i18n::Locale::En => fmt::count(n, fmt::words::WORKOUTS),
+            });
         }
         let mut s = parts.join(" · ");
         if s.is_empty() {
-            s = "За эту неделю записей нет.".into();
+            s = t!("За эту неделю записей нет.", "No entries this week.").into();
         }
         s
     }
@@ -331,7 +371,11 @@ pub fn water_amount(ml: i64) -> String {
     if ml < 1000 {
         fmt::ml(ml)
     } else {
-        format!("{}{NBSP}л", fmt::decimal(ml as f64 / 1000., 1))
+        format!(
+            "{}{NBSP}{}",
+            fmt::decimal(ml as f64 / 1000., 1),
+            fmt::units::l()
+        )
     }
 }
 
@@ -349,25 +393,24 @@ impl CarryNote {
         let n = self.days.len() as i64;
         let per = self.days.iter().map(|d| d.1.abs()).max().unwrap_or(0);
         let what = if self.surplus {
-            "Перебор"
+            t!("Перебор", "Surplus")
         } else {
-            "Недобор"
+            t!("Недобор", "Shortfall")
         };
         let sign = if self.surplus { fmt::MINUS } else { '+' };
         let words: Vec<String> = self.days.iter().map(|d| day_word(d.0, today)).collect();
         let list = match words.len() {
             0 => String::new(),
             1 => words[0].clone(),
-            _ => format!(
-                "{} и {}",
-                words[..words.len() - 1].join(", "),
-                words[words.len() - 1]
-            ),
+            _ => {
+                let (head, last) = (words[..words.len() - 1].join(", "), &words[words.len() - 1]);
+                tf!("{head} и {last}", "{head} and {last}")
+            }
         };
-        format!(
-            "{what} разложен на {} по {sign}{} — {list}.",
-            fmt::count(n, fmt::words::DAYS),
-            fmt::int(per)
+        let (days, per) = (fmt::count(n, fmt::words::DAYS), fmt::int(per));
+        tf!(
+            "{what} разложен на {days} по {sign}{per} — {list}.",
+            "{what} spread over {days} at {sign}{per} a day — {list}."
         )
     }
 }
@@ -403,7 +446,8 @@ impl PastDay {
 
     /// «из 2 100 ккал».
     pub fn of_line(&self) -> String {
-        format!("из {}", fmt::kcal(self.plate.effective as f64))
+        let target = fmt::kcal(self.plate.effective as f64);
+        tf!("из {target}", "of {target}")
     }
 }
 
@@ -530,5 +574,57 @@ mod tests {
             n.text(today),
             "Перебор разложен на 3\u{00A0}дня по \u{2212}200 — сегодня, завтра и в пн."
         );
+    }
+
+    #[test]
+    fn the_history_reads_in_english() {
+        use crate::i18n::{Locale, with_locale};
+        with_locale(Locale::En, || {
+            let today = date(2026, 12, 26);
+            assert_eq!(day(25, 2700, 2100, 4).verdict(today).0, "600 over");
+            assert_eq!(day(24, 1960, 2100, 3).verdict(today).0, "within target");
+            assert_eq!(short_label(date(2026, 12, 25)), "Fri, Dec\u{00A0}25");
+            assert_eq!(day_word(date(2026, 12, 28), today), "on Mon");
+            assert_eq!(
+                range_label(date(2026, 12, 19), date(2026, 12, 25), today),
+                "December\u{00A0}19–25"
+            );
+            assert_eq!(
+                range_label(date(2025, 12, 19), date(2025, 12, 25), today),
+                "December\u{00A0}19–25, 2025"
+            );
+            assert_eq!(
+                range_label(date(2026, 11, 27), today, today),
+                "November\u{00A0}27 – December\u{00A0}26"
+            );
+            assert_eq!(month_title(2026, 12), "December 2026");
+            assert_eq!(weekdays()[0], "Mon");
+            let mut days = vec![
+                day(19, 0, 2100, 0),
+                day(20, 1890, 2100, 3),
+                day(21, 2070, 2100, 4),
+            ];
+            days[1].water_ml = 2300;
+            days[2].water_ml = 2300;
+            days[1].workouts = 1;
+            let s = WeekSummary::of(&days, date(2026, 12, 19), date(2026, 12, 25), today);
+            assert_eq!(s.overline(today), "week · December\u{00A0}19–25");
+            assert_eq!(
+                s.line(),
+                "2 of 2\u{00A0}days within target · 1\u{00A0}day with no entries · water 2.3\u{00A0}L a day · 1\u{00A0}workout"
+            );
+            let n = CarryNote {
+                surplus: true,
+                days: vec![
+                    (date(2026, 12, 26), -200),
+                    (date(2026, 12, 27), -200),
+                    (date(2026, 12, 28), -200),
+                ],
+            };
+            assert_eq!(
+                n.text(today),
+                "Surplus spread over 3\u{00A0}days at \u{2212}200 a day — today, tomorrow and on Mon."
+            );
+        });
     }
 }

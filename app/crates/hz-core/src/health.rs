@@ -13,10 +13,12 @@
 //! Sync ids name the server for a server other than the build's own (`hvatit:<key>:meal:<id>`, [`SyncIds`]): meal
 //! ids of two servers must never overwrite, or delete, each other's records in the health store.
 //!
-//! What is switched off in the settings, or refused by the OS, is skipped. Switching writing on (again) starts a
-//! bounded backfill: the feed is read from the start, but only meals of the last 30 days are written. Linking
-//! Telegram (the same login, now the Telegram user's diary) restarts the feed the same way, keeping the earlier
-//! bound when writing has been on for longer.
+//! What is switched off in the settings, or refused by the OS, is skipped. Switching writing on (again) reads the
+//! feed from the start and writes the whole diary, however old (a catch-up: [`HealthSyncState::catch_up`], paced,
+//! resumable page by page, its count in [`HealthReport`]). Linking Telegram (the same login, now the Telegram user's
+//! diary, months of it) restarts the feed the same way. Builds before history v1 wrote only the last 30 days and
+//! moved the cursor past the rest: such a phone reads the feed once more from the start ([`HISTORY_V`]); what it
+//! wrote then is skipped by version, the rest is an upsert by sync id, never a second record.
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -100,7 +102,14 @@ const MAX_PAGES: usize = 20;
 const WRITE_CHUNK: usize = 50;
 const WEIGHTS_PER_CALL: usize = 500;
 const WORKOUTS_PER_CALL: usize = 200;
-const BACKFILL_MS: i64 = 30 * DAY_MS;
+/// What the feed writes: 1 = every meal and water of any age (0 = builds that wrote only the last 30 days).
+pub const HISTORY_V: u32 = 1;
+/// A pause between two writes of a catch-up: thousands of records go in small calls, not one burst (Health
+/// Connect rate-limits apps; a refusal ends the run and the next one resumes at that chunk).
+#[cfg(not(test))]
+const CATCH_UP_PAUSE: Duration = Duration::from_millis(100);
+#[cfg(test)]
+const CATCH_UP_PAUSE: Duration = Duration::from_millis(1);
 const READ_OVERLAP_MS: i64 = 3 * DAY_MS;
 const FIRST_READ_MS: i64 = 30 * DAY_MS;
 const WRITTEN_KEEP_MS: i64 = 400 * DAY_MS;
@@ -120,6 +129,11 @@ pub struct HealthReport {
     pub workouts_sent: u32,
     pub days_sent: u32,
     pub after_seq: i64,
+    /// The whole diary is still being written (switching writing on, a Telegram link, history v1): more pages are
+    /// left after this run. A foreground sync runs again while this holds.
+    pub catching_up: bool,
+    /// Meals and water written since that catch-up began (over all runs).
+    pub catch_up_written: u32,
     /// Nothing switched on, or no health store on this device.
     pub skipped: bool,
     /// Why the run ended early (deadline, a locked device, no network); the rest goes next time.
@@ -169,7 +183,7 @@ pub fn health_meal_in(ids: &SyncIds, m: &pb::Meal) -> Option<HealthMeal> {
             .join(", ");
     }
     if name.is_empty() {
-        name = "Приём пищи".into();
+        name = t!("Приём пищи", "Meal").into();
     }
     let meal_type = match pb::MealType::try_from(m.meal_type).unwrap_or(pb::MealType::Unspecified) {
         pb::MealType::Breakfast => "breakfast",
@@ -220,15 +234,27 @@ enum Step<T> {
     Deadline,
 }
 
-/// The backfill bound after a Telegram link: the bound the person already has when writing has been on for longer
-/// than 30 days, else the last 30 days (as when writing is switched on).
-fn relink_backfill_from(current: i64, now: i64) -> i64 {
-    let fresh = now - BACKFILL_MS;
-    if current > 0 {
-        current.min(fresh)
-    } else {
-        fresh
+/// The feed from the start, the whole diary to write.
+fn restart_feed(st: &mut HealthSyncState) {
+    st.after_seq = 0;
+    st.catch_up = true;
+    st.catch_up_written = 0;
+    st.history_v = HISTORY_V;
+}
+
+/// A phone of a build before [`HISTORY_V`] skipped what was older than 30 days and its cursor went past it: the
+/// feed once more from the start. A fresh state (cursor at 0) and one that does not write only take the version.
+fn upgrade_history(st: &mut HealthSyncState, writing: bool) {
+    if st.history_v >= HISTORY_V {
+        return;
     }
+    if writing && st.after_seq > 0 {
+        log::info!(
+            "health: history v{HISTORY_V}: reading the feed from the start for meals older than 30 days"
+        );
+        restart_feed(st);
+    }
+    st.history_v = HISTORY_V;
 }
 
 impl HealthSync {
@@ -261,7 +287,7 @@ impl HealthSync {
     }
 
     /// Saves the toggles and asks the OS for what they switch on (the system sheet on first use). Turning
-    /// writing on (again) re-reads the feed with a 30-day backfill.
+    /// writing on (again) re-reads the feed and writes the whole diary.
     pub async fn apply_settings(
         &self,
         settings: HealthSettings,
@@ -281,7 +307,6 @@ impl HealthSync {
             store
                 .update::<Settings, _>(|v| v.health = settings.clone())
                 .map_err(internal)?;
-            let now = now_ms();
             store
                 .update::<HealthSyncState, _>(|st| {
                     st.denied.retain(|d| {
@@ -291,8 +316,7 @@ impl HealthSync {
                     let newly_writing = (settings.write_meals && !before.write_meals)
                         || (settings.write_water && !before.write_water);
                     if newly_writing {
-                        st.after_seq = 0;
-                        st.backfill_from_ms = now - BACKFILL_MS;
+                        restart_feed(st);
                     }
                 })
                 .map_err(internal)?;
@@ -319,7 +343,13 @@ impl HealthSync {
             Ok(st) if st.available => {}
             Ok(_) => {
                 rep.skipped = true;
-                rep.stopped = Some("Здоровье на этом устройстве недоступно".into());
+                rep.stopped = Some(
+                    t!(
+                        "Здоровье на этом устройстве недоступно",
+                        "Health isn't available on this device"
+                    )
+                    .into(),
+                );
                 return rep;
             }
             Err(e) => {
@@ -330,6 +360,7 @@ impl HealthSync {
         }
         let mut st = self.inner.store.load::<HealthSyncState>();
         self.follow_account(&mut st);
+        upgrade_history(&mut st, settings.write_meals || settings.write_water);
         if settings.write_meals || settings.write_water {
             self.push(&settings, &mut st, deadline, &mut rep).await;
         }
@@ -352,6 +383,9 @@ impl HealthSync {
             .or_else(|| rep.stopped.clone())
             .unwrap_or_default();
         rep.after_seq = st.after_seq;
+        // Writing switched off mid-way: nothing more to catch up in this state (switching it on restarts the feed).
+        rep.catching_up = st.catch_up && (settings.write_meals || settings.write_water);
+        rep.catch_up_written = st.catch_up_written;
         self.save(&st);
         rep
     }
@@ -375,8 +409,7 @@ impl HealthSync {
                 "health: the diary changed (user {} → {user_id}), reading the feed from the start",
                 st.feed_user_id
             );
-            st.after_seq = 0;
-            st.backfill_from_ms = relink_backfill_from(st.backfill_from_ms, now_ms());
+            restart_feed(st);
         }
         st.feed_user_id = user_id;
     }
@@ -443,7 +476,6 @@ impl HealthSync {
                     if c.deleted {
                         meal_dels.push(sid);
                     } else if let Some(m) = c.meal.as_ref().and_then(|m| health_meal_in(&ids, m))
-                        && m.at_ms >= st.backfill_from_ms
                         && st
                             .written
                             .get(&m.sync_id)
@@ -461,7 +493,6 @@ impl HealthSync {
                     if c.deleted {
                         water_dels.push(sid);
                     } else if let Some(w) = c.entry.as_ref().and_then(|w| health_water_in(&ids, w))
-                        && w.at_ms >= st.backfill_from_ms
                         && st
                             .written
                             .get(&w.sync_id)
@@ -474,6 +505,9 @@ impl HealthSync {
             // Meals.
             let mut meals_ok = true;
             for chunk in meals.chunks(WRITE_CHUNK) {
+                if !self.pace(st, deadline, rep).await {
+                    return;
+                }
                 match Self::timed(deadline, h.write_meals(chunk.to_vec())).await {
                     Step::Deadline => {
                         rep.stopped = Some("deadline".into());
@@ -482,6 +516,9 @@ impl HealthSync {
                     }
                     Step::Done(Ok(n)) => {
                         rep.meals_written += n;
+                        if st.catch_up {
+                            st.catch_up_written += n;
+                        }
                         for m in chunk {
                             st.written.insert(
                                 m.sync_id.clone(),
@@ -526,6 +563,9 @@ impl HealthSync {
             // Water.
             let mut water_ok = true;
             for chunk in water.chunks(WRITE_CHUNK) {
+                if !self.pace(st, deadline, rep).await {
+                    return;
+                }
                 match Self::timed(deadline, h.write_water(chunk.to_vec())).await {
                     Step::Deadline => {
                         rep.stopped = Some("deadline".into());
@@ -534,6 +574,9 @@ impl HealthSync {
                     }
                     Step::Done(Ok(n)) => {
                         rep.water_written += n;
+                        if st.catch_up {
+                            st.catch_up_written += n;
+                        }
                         for w in chunk {
                             st.written.insert(
                                 w.sync_id.clone(),
@@ -577,9 +620,37 @@ impl HealthSync {
             }
             // The page is done (a refused kind is skipped for good: switching it on again re-reads the feed).
             st.after_seq = st.after_seq.max(page.next_seq);
-            self.save(st);
             if !page.has_more {
+                if st.catch_up {
+                    log::info!(
+                        "health: the whole diary is in the health store ({} records)",
+                        st.catch_up_written
+                    );
+                }
+                st.catch_up = false;
+                self.save(st);
                 return;
+            }
+            self.save(st);
+        }
+    }
+
+    /// The pause before a write of a catch-up (none otherwise). False when the deadline came (the state is saved).
+    async fn pace(
+        &self,
+        st: &HealthSyncState,
+        deadline: Option<Instant>,
+        rep: &mut HealthReport,
+    ) -> bool {
+        if !st.catch_up {
+            return true;
+        }
+        match Self::timed(deadline, tokio::time::sleep(CATCH_UP_PAUSE)).await {
+            Step::Done(()) => true,
+            Step::Deadline => {
+                rep.stopped = Some("deadline".into());
+                self.save(st);
+                false
             }
         }
     }

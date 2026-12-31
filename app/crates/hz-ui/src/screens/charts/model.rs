@@ -5,7 +5,7 @@
 use jiff::civil::Date;
 
 use crate::{
-    fmt::{self, NBSP},
+    fmt,
     model::{
         Light,
         charts::{BarState, CaloriesChart, DayBar, WeightChart},
@@ -35,11 +35,11 @@ impl Period {
     /// «Неделя · Месяц · 3 мес · Полгода · Год».
     pub fn label(self) -> &'static str {
         match self {
-            Period::Week => "Неделя",
-            Period::Month => "Месяц",
-            Period::Quarter => "3 мес",
-            Period::HalfYear => "Полгода",
-            Period::Year => "Год",
+            Period::Week => t!("Неделя", "Week"),
+            Period::Month => t!("Месяц", "Month"),
+            Period::Quarter => t!("3 мес", "3 mo"),
+            Period::HalfYear => t!("Полгода", "6 mo"),
+            Period::Year => t!("Год", "Year"),
         }
     }
 
@@ -51,11 +51,11 @@ impl Period {
     /// «за месяц» (the chart's accessible name).
     pub fn spoken(self) -> &'static str {
         match self {
-            Period::Week => "за неделю",
-            Period::Month => "за месяц",
-            Period::Quarter => "за 3 месяца",
-            Period::HalfYear => "за полгода",
-            Period::Year => "за год",
+            Period::Week => t!("за неделю", "for the week"),
+            Period::Month => t!("за месяц", "for the month"),
+            Period::Quarter => t!("за 3 месяца", "for 3 months"),
+            Period::HalfYear => t!("за полгода", "for 6 months"),
+            Period::Year => t!("за год", "for the year"),
         }
     }
 }
@@ -110,16 +110,16 @@ impl Report {
     pub fn overline(&self, today: Date) -> String {
         // A range over the new year is told with short months, so the overline stays on one line.
         let range = if self.from.year() != self.to.year() {
-            format!(
-                "{} {} — {}",
+            let (from, year, to) = (
                 fmt::date_short(self.from),
                 self.from.year(),
-                fmt::date_short(self.to)
-            )
+                fmt::date_short(self.to),
+            );
+            tf!("{from} {year} — {to}", "{from}, {year} – {to}")
         } else {
             range_label(self.from, self.to, today)
         };
-        format!("{range} · по расчёту")
+        tf!("{range} · по расчёту", "{range} · estimated")
     }
 
     /// «−1,4 кг», «+0,3 кг».
@@ -153,23 +153,27 @@ impl Report {
 
     /// «В среднем 2 061 ккал в день при расходе 2 471: дефицит 10 666 ккал за 26 дней.»
     pub fn average_line(&self) -> String {
-        let mut s = format!(
-            "В среднем {} в день при расходе {}",
-            fmt::kcal(self.avg as f64),
-            fmt::int(self.maintenance)
+        let (avg, maint) = (fmt::kcal(self.avg as f64), fmt::int(self.maintenance));
+        let mut s = tf!(
+            "В среднем {avg} в день при расходе {maint}",
+            "On average {avg} a day against a burn of {maint}"
         );
         if self.burn > 0 {
-            s.push_str(&format!(", движение +{}", fmt::int(self.burn)));
+            let burn = fmt::int(self.burn);
+            s.push_str(&tf!(", движение +{burn}", ", activity +{burn}"));
         }
         let word = if self.balance > 0 {
-            "профицит"
+            t!("профицит", "surplus")
         } else {
-            "дефицит"
+            t!("дефицит", "deficit")
         };
-        s.push_str(&format!(
-            ": {word} {} за {}.",
+        let (bal, days) = (
             fmt::kcal(self.balance.abs() as f64),
-            fmt::count(self.counted as i64, fmt::words::DAYS)
+            fmt::count(self.counted as i64, fmt::words::DAYS),
+        );
+        s.push_str(&tf!(
+            ": {word} {bal} за {days}.",
+            ": a {word} of {bal} over {days}."
         ));
         s
     }
@@ -178,10 +182,8 @@ impl Report {
     pub fn not_counted_line(&self) -> Option<String> {
         let mut parts = vec![];
         if self.missing > 0 {
-            parts.push(format!(
-                "{} без записей",
-                fmt::count(self.missing as i64, fmt::words::DAYS)
-            ));
+            let days = fmt::count(self.missing as i64, fmt::words::DAYS);
+            parts.push(tf!("{days} без записей", "{days} with no entries"));
         }
         if self.partial > 0 {
             parts.push(format!(
@@ -189,7 +191,10 @@ impl Report {
                 fmt::int(self.partial as i64),
                 fmt::plural(
                     self.partial as i64,
-                    fmt::forms("неполный", "неполных", "неполных")
+                    fmt::forms(
+                        ["неполный", "неполных", "неполных"],
+                        ["partial day", "partial days"]
+                    )
                 )
             ));
         }
@@ -197,11 +202,15 @@ impl Report {
             return None;
         }
         let tail = if self.partial > 0 {
-            " (меньше половины нормы)."
+            t!(" (меньше половины нормы).", " (under half the target).")
         } else {
             "."
         };
-        Some(format!("Не в счёте: {}{tail}", parts.join(" и ")))
+        let parts = parts.join(t!(" и ", " and "));
+        Some(tf!(
+            "Не в счёте: {parts}{tail}",
+            "Not counted: {parts}{tail}"
+        ))
     }
 
     /// «Сегодня по расчёту» «84,2 кг» · «на весах» «84,1 кг».
@@ -212,16 +221,18 @@ impl Report {
 
     /// The caveat under the weight chart.
     pub fn caveat(&self) -> String {
-        format!(
-            "Это расчёт, а не весы: расход живого человека бывает на 10{NBSP}% выше или ниже — итог сдвинется на {}.",
-            fmt::kg(self.kg_spread)
+        let (ten, kg) = (fmt::percent(10.), fmt::kg(self.kg_spread));
+        tf!(
+            "Это расчёт, а не весы: расход живого человека бывает на {ten} выше или ниже — итог сдвинется на {kg}.",
+            "This is an estimate, not a scale reading: a real person's burn can be {ten} higher or lower — the result would shift by {kg}."
         )
     }
 
     /// «Калории за месяц, 26 дней в счёте, в среднем 2 061».
     pub fn a11y(&self) -> String {
-        format!(
+        tf!(
             "Калории {}, {} в счёте, в среднем {}",
+            "Calories {}, {} counted, {} on average",
             self.period.spoken(),
             fmt::count(self.counted as i64, fmt::words::DAYS),
             fmt::int(self.avg)
@@ -249,17 +260,17 @@ impl Report {
     /// «По дням» / «По неделям».
     pub fn rows_title(&self) -> &'static str {
         if self.period.weekly() {
-            "По неделям"
+            t!("По неделям", "By week")
         } else {
-            "По дням"
+            t!("По дням", "By day")
         }
     }
 
     pub fn chart_title(&self) -> &'static str {
         if self.period.weekly() {
-            "Калории по неделям"
+            t!("Калории по неделям", "Calories by week")
         } else {
-            "Калории по дням"
+            t!("Калории по дням", "Calories by day")
         }
     }
 }
@@ -411,5 +422,51 @@ mod tests {
             assert!(r.calories.ticks.len() <= 5, "{p:?}");
             assert!(r.weight.is_some(), "{p:?}");
         }
+    }
+
+    #[test]
+    fn the_month_reads_in_english() {
+        use crate::i18n::{Locale, with_locale};
+        with_locale(Locale::En, || {
+            let r = super::super::mock::month();
+            let today = crate::mock::TODAY;
+            assert_eq!(
+                r.overline(today),
+                "November\u{00A0}27 – December\u{00A0}26 · estimated"
+            );
+            assert_eq!(r.kg_text(), "\u{2212}1.4\u{00A0}kg");
+            assert_eq!(
+                r.average_line(),
+                "On average 2,061\u{00A0}kcal a day against a burn of 2,471: a deficit of 10,666\u{00A0}kcal over 26\u{00A0}days."
+            );
+            assert_eq!(
+                r.not_counted_line().as_deref(),
+                Some(
+                    "Not counted: 2\u{00A0}days with no entries and 1 partial day (under half the target)."
+                )
+            );
+            assert_eq!(
+                r.caveat(),
+                "This is an estimate, not a scale reading: a real person's burn can be 10% higher or lower — the result would shift by 0.8\u{00A0}kg."
+            );
+            assert_eq!(
+                r.a11y(),
+                "Calories for the month, 26\u{00A0}days counted, 2,061 on average"
+            );
+            assert_eq!(
+                (r.rows_title(), r.chart_title()),
+                ("By day", "Calories by day")
+            );
+            assert_eq!(
+                Period::ALL.map(Period::label),
+                ["Week", "Month", "3 mo", "6 mo", "Year"]
+            );
+            let rows = r.rows();
+            assert_eq!(rows[0].label, "Fri, Dec\u{00A0}25");
+            assert_eq!(row_verdict(rows[0]).0, "600 over");
+            let q = super::super::mock::report(Period::Quarter);
+            assert_eq!(q.calories.ticks.last().map(|t| t.1.as_str()), Some("today"));
+            assert!(q.calories.days.last().unwrap().label.starts_with("Dec"));
+        });
     }
 }

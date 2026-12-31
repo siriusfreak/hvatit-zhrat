@@ -18,7 +18,7 @@ person would, with a screenshot of every step in --shots and every check in <sho
     none), checking that the first step offers no «Назад» and that the keyboard follows the key field;
  3. waits for the photo loop: the scan, the uploads (only food), the group, the AI draft in «Нашлось»;
  4. corrects the draft by text in S16 (the keyboard is up while typing, down after «‹ Нашлось»), waits for the AI;
- 5. confirms it («Подтвердить все» when every open draft is this run's, its own «Подтвердить» otherwise), finds the
+ 5. confirms it («Записать все» when every open draft is this run's, its own «Записать» otherwise), finds the
     meal on «Сегодня» and in Apple Health (read back from HealthKit), and the reminder plan iOS holds;
  6. sends a meal as text from the «+» sheet (the keyboard goes down with the sheet) and confirms its draft;
  7. opens the AI consent screen from Settings.
@@ -293,10 +293,10 @@ class Run:
         cards = sorted(int(k[6:]) for k in marks if k.startswith("draft-") and k[6:].isdigit())
         if cards == [draft] and "confirm-all" in marks:
             self.d.tap("confirm-all")
-            how = "«Подтвердить все»"
+            how = "«Записать все»"
         else:
             self.d.tap(f"draft-{draft}-confirm")
-            how = f"its own «Подтвердить» (other open drafts: {[c for c in cards if c != draft]})"
+            how = f"its own «Записать» (other open drafts: {[c for c in cards if c != draft]})"
         time.sleep(0.8)
         self.shot("confirm-undo-window")
         deadline = time.time() + 30

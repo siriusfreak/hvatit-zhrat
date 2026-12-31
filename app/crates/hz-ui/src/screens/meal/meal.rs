@@ -15,8 +15,9 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Render, Role, ScrollDelta, ScrollEvent,
-    ScrollSource, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    TouchPhase, Window, div, img, linear_color_stop, linear_gradient, px,
+    ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, TouchPhase, Window, div, img, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{
@@ -27,15 +28,16 @@ use crate::{
     components::{
         Action, OnClick,
         chips::confidence,
-        col,
+        chrome::fade_more,
+        col, dateline,
         draft::{DraftAction, OnDraft, draft_card},
         field::{Composer, ComposerEvent, ComposerMode},
-        overline, row, spinner,
+        nowrap, row, spinner,
         surface::{group, skeleton_card},
         text,
         thread::footnote,
     },
-    design::{ASIDE_S, CAPTION, H2, Look, NUM_L, TAB, look, sh2},
+    design::{BODY, CAPTION, H2, Look, NUM_L, RIM, TAB, look, sh2},
     fmt::{self, NBSP},
     icons::{Ic, icon, icon_w},
     marks,
@@ -58,6 +60,8 @@ pub const HERO_H: f32 = 300.;
 pub const SHEET_TOP: f32 = 232.;
 /// A horizontal swipe this long changes the photo.
 const PHOTO_SWIPE: f32 = 56.;
+/// The composer's band without the home area.
+const BAND: f32 = 66.;
 /// The ETA of a recount before the draft (and its own estimate) is known: the spec's default.
 const ETA_DEFAULT_S: u32 = 40;
 
@@ -71,13 +75,18 @@ pub struct MealScreen {
     /// The header owns the pan going on, through its momentum after the finger lifted.
     pan_owned: bool,
     menu: bool,
+    scroll: ScrollHandle,
+    /// The correction under the meal as last drawn: one that appears or is counted scrolls into view.
+    edit_seen: u8,
     _subs: Vec<Subscription>,
 }
 
 impl MealScreen {
     pub fn new(env: Env, id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let composer =
-            cx.new(|cx| Composer::new("Поправить словами…", window, cx).with_mark("S21-composer"));
+        let composer = cx.new(|cx| {
+            Composer::new(t!("Поправить словами…", "Fix it in words…"), window, cx)
+                .with_mark("S21-composer")
+        });
         let subs = vec![
             // The screen is gone: a recording of its composer ends with it.
             cx.on_release(move |this: &mut Self, cx| {
@@ -106,26 +115,32 @@ impl MealScreen {
                 }
                 cx.notify();
             }),
-            cx.subscribe(&composer, move |this, _, ev: &ComposerEvent, cx| {
-                let id = this.id;
-                match ev {
-                    ComposerEvent::SendText(t) => {
-                        let t = t.clone();
-                        this.env
+            cx.subscribe_in(
+                &composer,
+                window,
+                move |this, _, ev: &ComposerEvent, window, cx| {
+                    let id = this.id;
+                    match ev {
+                        ComposerEvent::SendText(t) => {
+                            let t = t.clone();
+                            // What comes of it is under the keyboard: it goes away.
+                            window.blur(cx);
+                            this.env
+                                .stores
+                                .meals
+                                .update(cx, |m, cx| m.edit_with_text(id, t, cx));
+                        }
+                        ComposerEvent::StartVoice => this
+                            .env
                             .stores
-                            .meals
-                            .update(cx, |m, cx| m.edit_with_text(id, t, cx));
+                            .capture
+                            .update(cx, |c, cx| c.open_voice(VoiceFor::EditMeal { id }, cx)),
+                        ComposerEvent::SendVoice => {
+                            this.env.stores.capture.update(cx, |c, cx| c.send_voice(cx))
+                        }
                     }
-                    ComposerEvent::StartVoice => this
-                        .env
-                        .stores
-                        .capture
-                        .update(cx, |c, cx| c.open_voice(VoiceFor::EditMeal { id }, cx)),
-                    ComposerEvent::SendVoice => {
-                        this.env.stores.capture.update(cx, |c, cx| c.send_voice(cx))
-                    }
-                }
-            }),
+                },
+            ),
         ];
         env.stores.meals.update(cx, |m, cx| m.request(id, cx));
         Self {
@@ -136,6 +151,8 @@ impl MealScreen {
             pan: None,
             pan_owned: false,
             menu: false,
+            scroll: ScrollHandle::new(),
+            edit_seen: 0,
             _subs: subs,
         }
     }
@@ -211,7 +228,7 @@ impl MealScreen {
         let mut items = vec![MenuItem::new(
             "time",
             Ic::Clock,
-            "Изменить время",
+            t!("Изменить время", "Change time"),
             sheet(Sheet::When {
                 target: SheetTarget::Meal(id),
             }),
@@ -221,7 +238,7 @@ impl MealScreen {
             items.push(MenuItem::new(
                 "split",
                 Ic::Calendar,
-                "Разбить на дни",
+                t!("Разбить на дни", "Split across days"),
                 sheet(Sheet::Split {
                     target: SheetTarget::Meal(id),
                 }),
@@ -229,7 +246,7 @@ impl MealScreen {
         }
         items.push(MenuItem::danger(
             "delete",
-            "Удалить приём",
+            t!("Удалить приём", "Delete meal"),
             Rc::new(move |_, cx| {
                 let today = env.stores.today.clone();
                 env.stores
@@ -261,12 +278,12 @@ impl MealScreen {
             crate::components::surface::card(l)
                 .p(px(12.))
                 .gap(px(6.))
-                .child(row().gap(px(6.)).child(ic).child(text(
-                    l,
-                    ASIDE_S,
-                    p.ink2,
-                    title.to_string(),
-                )))
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(ic)
+                        .child(text(l, BODY, p.ink2, title.to_string())),
+                )
                 .child(text(l, CAPTION, p.ink3, caption))
                 .into_any_element()
         };
@@ -288,12 +305,11 @@ impl MealScreen {
                 let after = d.proposal.as_ref().map_or(before, |pr| pr.kcal);
                 Some(line(
                     icon_w(Ic::Check, 16., 2.4, p.good_ink).into_any_element(),
-                    "Сохраняю правку…",
-                    format!(
-                        "было {}, станет {}",
-                        fmt::int(before),
-                        fmt::kcal(after as f64)
-                    ),
+                    t!("Сохраняю правку…", "Saving the edit…"),
+                    {
+                        let (before, after) = (fmt::int(before), fmt::kcal(after as f64));
+                        tf!("было {before}, станет {after}", "was {before}, now {after}")
+                    },
                 ))
             }
             (Some(d), None)
@@ -323,8 +339,14 @@ impl MealScreen {
                 };
                 Some(line(
                     spinner(l, "S21-edit-spin", 16., p.accent_ink),
-                    "Пересчитываю правку…",
-                    format!("ИИ считает · ≈{NBSP}{}{NBSP}с", fmt::int(eta as i64)),
+                    t!("Пересчитываю правку…", "Recounting with your edit…"),
+                    {
+                        let (eta, s) = (fmt::int(eta as i64), fmt::units::s());
+                        tf!(
+                            "ИИ считает · ≈{NBSP}{eta}{NBSP}{s}",
+                            "AI is counting · ≈{NBSP}{eta}{NBSP}{s}"
+                        )
+                    },
                 ))
             }
         }
@@ -437,18 +459,19 @@ impl MealScreen {
             .px(px(16.))
             .pb(px(bottom))
             .gap(px(10.))
-            .child(overline(l, &m.dateline(today)))
+            .child(dateline(l, &m.dateline(today)))
             .child(
                 row()
                     .mt(px(-6.))
                     .items_end()
                     .gap(px(10.))
-                    .child(text(l, H2, p.ink, m.title.clone()).flex_1())
+                    .child(text(l, H2, p.ink, m.title.clone()).flex_1().min_w_0())
                     .child(
                         col()
+                            .flex_none()
                             .items_end()
-                            .child(text(l, NUM_L, p.ink, fmt::int(m.kcal())))
-                            .child(text(l, CAPTION, p.ink3, "ккал")),
+                            .child(nowrap(l, NUM_L, p.ink, fmt::int(m.kcal())))
+                            .child(nowrap(l, CAPTION, p.ink3, fmt::units::kcal())),
                     ),
             )
             .child(
@@ -458,17 +481,57 @@ impl MealScreen {
                     .child(text(l, CAPTION, p.ink3, m.macros().line()).flex_1())
                     .child(confidence(l, m.confidence)),
             )
-            .child(group(l).children(items));
+            .child(group(l).children(items).child({
+                // «+ Добавить продукт» (ADR-0004): S42 over the meal.
+                let nav = self.env.nav.clone();
+                row()
+                    .id("S21-add")
+                    .relative()
+                    .min_h(px(48.))
+                    .px(px(16.))
+                    .gap(px(10.))
+                    .border_t_1()
+                    .border_color(p.line)
+                    .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .child(icon_w(Ic::Plus, 18., 2.4, p.accent_ink))
+                    .child(text(
+                        l,
+                        crate::design::LABEL,
+                        p.accent_ink,
+                        t!("Добавить продукт", "Add food"),
+                    ))
+                    .child(marks::mark("S21-add"))
+                    .on_click(move |_, _, cx| {
+                        nav.update(cx, |n, cx| {
+                            n.open_sheet(
+                                Sheet::AddFood {
+                                    target: SheetTarget::Meal(id),
+                                },
+                                cx,
+                            )
+                        })
+                    })
+            }));
         if let Some(f) = m.footnote.as_deref() {
             c = c.child(footnote(
                 l,
-                &format!("{f} · нажми строку, чтобы поправить граммы"),
+                &tf!(
+                    "{f} · нажми строку, чтобы поправить граммы",
+                    "{f} · tap a line to fix the grams"
+                ),
             ));
         }
         if m.in_health {
             let line = match &m.water {
-                Some(w) => format!("Записано в Здоровье · вода {} +{}", w.with, fmt::ml(w.ml)),
-                None => "Записано в Здоровье".to_string(),
+                Some(w) => {
+                    let (with, ml) = (&w.with, fmt::ml(w.ml));
+                    tf!(
+                        "Записано в Здоровье · вода {with} +{ml}",
+                        "Saved to Health · water {with} +{ml}"
+                    )
+                }
+                None => t!("Записано в Здоровье", "Saved to Health").to_string(),
             };
             c = c.child(
                 row()
@@ -477,14 +540,49 @@ impl MealScreen {
                     .child(text(l, CAPTION, p.ink2, line)),
             );
         }
-        c = c.children(self.edit(l, cx));
-        c.child(
-            div()
-                .relative()
-                .mt(px(2.))
-                .child(self.composer.clone())
-                .child(marks::mark("S21-composer")),
-        )
+        c.children(self.edit(l, cx))
+    }
+
+    /// The composer on its band at the bottom, as on S16.
+    fn band(&self, l: &Look, bottom: f32) -> gpui::Div {
+        let p = l.p;
+        col()
+            .relative()
+            .flex_none()
+            .px(px(16.))
+            .pt(px(8.))
+            .pb(px(bottom + 8.))
+            .bg(p.surface)
+            .border_t(px(RIM))
+            .border_color(p.rim)
+            .child(
+                div()
+                    .relative()
+                    .child(self.composer.clone())
+                    .child(marks::mark("S21-composer")),
+            )
+            .child(marks::mark("S21-band"))
+    }
+
+    /// 0: no correction, 1: on its way, 2: counted. Up a step, the page scrolls down to it.
+    fn follow_edit(&mut self, cx: &App) {
+        let now = match self.env.stores.meals.read(cx).edit_draft(self.id) {
+            None => 0,
+            Some(None) => 1,
+            Some(Some(id)) => {
+                let inbox = self.env.stores.inbox.read(cx);
+                let counted = inbox.drafts.iter().any(|d| {
+                    d.id == id
+                        && d.proposal.is_some()
+                        && !matches!(d.status, Status::Processing { .. })
+                });
+                1 + u8::from(counted)
+            }
+        };
+        if now > self.edit_seen {
+            self.scroll.scroll_to_bottom();
+        }
+        self.edit_seen = now;
     }
 }
 
@@ -540,7 +638,7 @@ impl Render for MealScreen {
                             &l,
                             "S21-back",
                             Ic::ChevronLeft,
-                            "Назад",
+                            t!("Назад", "Back"),
                             2.2,
                             back,
                         )),
@@ -556,30 +654,32 @@ impl Render for MealScreen {
         } else {
             vw.min(crate::design::COLUMN_W)
         };
-        let hero_el = hero(&l, key.as_ref(), frame_w, cx);
-        let sheet_top = ins.top + SHEET_TOP;
+        self.follow_edit(cx);
+        // Said or typed: there is no photo to give the room to, only the buttons' row.
+        let bare = n == 0;
+        let hero_el = (!bare).then(|| hero(&l, key.as_ref(), frame_w, cx));
+        let sheet_top = ins.top + if bare { 44. } else { SHEET_TOP };
         let viewport = window.viewport_size().height;
-        let min_h = (f32::from(viewport) - sheet_top).max(0.);
-        let content = self.content(&l, &m, min_h, ins.bottom + 16., cx);
+        let min_h = (f32::from(viewport) - sheet_top - ins.bottom - BAND).max(0.);
+        let content = self.content(&l, &m, min_h, 20., cx);
         let me = cx.entity().downgrade();
         let pan = cx.listener(move |this, ev: &ScrollEvent, _, cx| this.on_pan(ev, n, cx));
         let scrim = p.overlay.photo_scrim;
         let mut transparent = scrim;
         transparent.a = 0.;
         let page = div()
-            .id("S21-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            // Only up and down: the header's sideways pans never move the page.
-            .restrict_scroll_to_axis()
+            .w_full()
             .child(
                 div()
                     .id("S21-photos")
                     .relative()
                     .h(px(sheet_top))
                     .role(Role::Image)
-                    .aria_label(format!("Фото {} из {}, {}", photo + 1, n.max(1), m.label()))
-                    .child(div().absolute().top_0().left_0().right_0().child(hero_el))
+                    .aria_label({
+                        let (i, of, label) = (photo + 1, n.max(1), m.label());
+                        tf!("Фото {i} из {of}, {label}", "Photo {i} of {of}, {label}")
+                    })
+                    .children(hero_el.map(|h| div().absolute().top_0().left_0().right_0().child(h)))
                     .child(marks::mark("S21-photos"))
                     .on_scroll(pan),
             )
@@ -599,7 +699,7 @@ impl Render for MealScreen {
             &l,
             "S21-menu",
             Ic::Ellipsis,
-            "Ещё",
+            t!("Ещё", "More"),
             2.,
             Rc::new(move |_, cx| {
                 let _ = me.update(cx, |s, cx| {
@@ -608,42 +708,55 @@ impl Render for MealScreen {
                 });
             }),
         );
-        let mut root = col()
-            .size_full()
-            .bg(p.bg)
-            .child(page)
-            // The photo scrim behind the status-bar glyphs: photos do not change with the theme.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(96.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(scrim, 0.),
-                        linear_color_stop(transparent, 1.),
-                    )),
-            )
-            .child(
-                row()
-                    .absolute()
-                    .left(px(12.))
-                    .right(px(12.))
-                    .top(px(ins.top))
-                    .items_start()
-                    .justify_between()
-                    .child(floating(
-                        &l,
-                        "S21-back",
-                        Ic::ChevronLeft,
-                        "Назад",
-                        2.2,
-                        back,
+        let mut root =
+            col()
+                .size_full()
+                .bg(p.bg)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("S21-scroll")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .restrict_scroll_to_axis()
+                                .track_scroll(&self.scroll)
+                                .child(page),
+                        )
+                        .child(fade_more(p.bg, &self.scroll)),
+                )
+                .child(self.band(&l, ins.bottom))
+                // The photo scrim behind the status-bar glyphs: photos do not change with the theme.
+                .when(!bare, |r| {
+                    r.child(div().absolute().top_0().left_0().right_0().h(px(96.)).bg(
+                        linear_gradient(
+                            180.,
+                            linear_color_stop(scrim, 0.),
+                            linear_color_stop(transparent, 1.),
+                        ),
                     ))
-                    .child(row().gap(px(8.)).children(count).child(more)),
-            );
+                })
+                .child(
+                    row()
+                        .absolute()
+                        .left(px(12.))
+                        .right(px(12.))
+                        .top(px(ins.top))
+                        .items_start()
+                        .justify_between()
+                        .child(floating(
+                            &l,
+                            "S21-back",
+                            Ic::ChevronLeft,
+                            t!("Назад", "Back"),
+                            2.2,
+                            back,
+                        ))
+                        .child(row().gap(px(8.)).children(count).child(more)),
+                );
         if self.menu {
             root = root.child(self.menu(&l, menu_top, cx));
         }

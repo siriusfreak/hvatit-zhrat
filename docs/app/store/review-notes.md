@@ -27,7 +27,7 @@
 
 <!-- field: review.appstore_notes max=4000 -->
 ```text
-«Хватит жрать» is a food diary in Russian. Meal photos become diary drafts that an AI (Claude by Anthropic) fills in on our server; the person confirms each draft.
+«Хватит жрать» (Stop Overeating) is a food diary in Russian and English (it follows the device language; Settings → «Язык / Language» switches it). Meal photos become diary drafts that an AI (Claude by Anthropic) fills in on our server; the person confirms each draft.
 
 SIGN-IN
 Tap «Войти». Our sign-in page (Keycloak, our own server) opens in an in-app browser session. Use the username and password above; please do not use the Google or Yandex buttons. The demo account is approved in advance, so you get straight into the app.
@@ -35,7 +35,7 @@ Tap «Войти». Our sign-in page (Keycloak, our own server) opens in an in-a
 WHAT TO TRY (about 3 minutes)
 Settings («Настройки») open from the avatar at the top of the «Сегодня» screen.
 1. AI consent (Guideline 5.1.2(i)): right after sign-in the screen «Еду распознаёт ИИ» explains that meal photos and texts are sent to Anthropic Claude for recognition. Tap «Согласен». Without consent the server accepts no photos and nothing is recognised.
-2. A photo: tap «+» in the middle of the tab bar, then «Из галереи», and pick one of the attached sample photos (save them to Photos first), or «Сфотографировать» any food. Within about a minute a draft with dishes, grams and calories appears in the «Нашлось» tab; open it and tap «Подтвердить».
+2. A photo: tap «+» in the middle of the tab bar, then «Из галереи», and pick one of the attached sample photos (save them to Photos first), or «Сфотографировать» any food. Within about a minute a draft with dishes, grams and calories appears in the «Нашлось» tab; open it and tap «Записать».
 3. Automatic mode: allow full photo library access when the app asks («Разрешить доступ к фото»; later: Settings → «Искать еду в галерее»). New food photos are then found automatically; whether a photo shows food is decided on the device with the Vision framework, and other photos never leave it. A notification «Нашлось на фото» names the dishes and calories. Full library access is the core of this feature; with limited or no access the app keeps working with the camera and the photo picker.
 4. Apple Health: «Подключить Здоровье» during onboarding, or Settings → «Здоровье». The app writes meals (dietary energy, protein, fat, carbohydrates, fiber) and water, and reads body mass, workouts, steps and active energy. HealthKit data is not used for advertising and is not stored in iCloud; the HealthKit records themselves are never sent to the AI (it only sees the day's calorie targets, which workouts can change).
 5. Reminders: Settings → «Напоминания» (local notifications; a meal reminder is skipped when that meal is already logged).
@@ -57,5 +57,5 @@ The server runs 24/7 at https://hvatit.siriusfrk.me. Questions: [КОНТАКТ:
 
 <!-- field: review.play_instructions max=500 -->
 ```text
-Tap «Войти» and sign in on our page with this username and password (not with Google or Yandex). The account is approved in advance. Accept the AI consent («Согласен»), then tap «+» → «Из галереи» and pick any food photo: a draft with calories appears in the «Нашлось» tab in about a minute; tap «Подтвердить». Sample photos: [ССЫЛКА НА ОБРАЗЦЫ ФОТО].
+Tap «Войти» and sign in on our page with this username and password (not with Google or Yandex). The account is approved in advance. Accept the AI consent («Согласен»), then tap «+» → «Из галереи» and pick any food photo: a draft with calories appears in the «Нашлось» tab in about a minute; tap «Записать». Sample photos: [ССЫЛКА НА ОБРАЗЦЫ ФОТО].
 ```

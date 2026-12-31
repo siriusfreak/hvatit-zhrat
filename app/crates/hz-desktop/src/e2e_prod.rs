@@ -11,14 +11,14 @@
 //!   `pelmeni/img`, `syrniki/img`): borscht and pelmeni 20 minutes apart (one meal), syrniki 3 hours later, with
 //!   EXIF capture times and file times to match. S01 → the onboarding as it comes (S03 consent on, S04 «с чистого
 //!   листа», S05 photo access, S08 Health, S09 notifications, S10–S12 the norm when the account has none) → the
-//!   loop scans, groups into two drafts, uploads, the AI fills them → «Подтвердить» with «Отменить», then for good
+//!   loop scans, groups into two drafts, uploads, the AI fills them → «Записать» with «Отменить», then for good
 //!   → the other corrected on S16 («это была половина порции») and confirmed → «Сегодня», «История» and its day,
 //!   «Графики», «Банк» show the meals → water +250, +330 and «Убрать последний» → S21 «Удалить приём» with
 //!   «Вернуть» → a meal in words rejected with «Не еда» and «Вернуть», then removed for good → Settings → S34
 //!   «Удалить аккаунт» with its hold → signed in again: a new, empty account.
 //!
 //! The test account may be in use by other e2e runs at the same time (the phones'): this run tells its own drafts
-//! by the groups its device submitted and its meals by their ids, never «Подтвердить все», and checks the day as the
+//! by the groups its device submitted and its meals by their ids, never «Записать все», and checks the day as the
 //! server has it, whoever else wrote to it. The deletion waits until nothing of the others changed for
 //! `$HZ_E2E_QUIET_S` (300 s) and every run that wrote a status line «- HH:MM iOS …» / «- HH:MM Android …» into
 //! `$HZ_E2E_SHARED_NOTE` has written its «- HH:MM <name>: done» (at most `$HZ_E2E_QUIET_MAX_S`, 4 500 s; past it
@@ -921,18 +921,19 @@ async fn whole(
     }
     // A card scrolled to the top shows the pair (another device's cards may be above it).
     if let Some(id) = pair_id {
-        r.scroll_into_view(&format!("S13-card-{id}"), cx).await;
+        crate::e2e_food::on_top(&mut r, id, cx).await;
     }
     r.settle(6, cx).await;
     r.shot("inbox-ready", cx);
     shot_dark(&mut r, "inbox-ready", cx).await;
-    // A question without a default (NEEDS_ANSWER) is answered first: «Подтвердить» needs it.
+    // A question without a default (NEEDS_ANSWER) is answered first: «Записать» needs it.
     for d in [&pair, &single].into_iter().flatten() {
         if d.status == Status::NeedsAnswer
             && let Some(opt) = d.question.as_ref().and_then(|q| q.options.first().cloned())
         {
-            r.click(&format!("chip-{opt}"), cx).await;
             let id = d.id;
+            crate::e2e_food::on_top(&mut r, id, cx).await;
+            r.click(&format!("chip-{opt}"), cx).await;
             let answered_ok = r
                 .wait("the answer re-ran the AI", 150, cx, |env, cx| {
                     find(env, cx, id).is_some_and(|d| d.status == Status::Ready)
@@ -946,22 +947,22 @@ async fn whole(
         }
     }
 
-    // ---- «Подтвердить» on the pair: the undo window and «Отменить», then for good.
+    // ---- «Записать» on the pair: the undo window and «Отменить», then for good.
     let mut my_meals: Vec<i64> = vec![];
     let mut pair_kcal = 0;
     if let Some(id) = pair_id {
-        r.scroll_into_view(&format!("draft-{id}-confirm"), cx).await;
+        crate::e2e_food::on_top(&mut r, id, cx).await;
         r.click(&format!("draft-{id}-confirm"), cx).await;
         let (held, t) = r.read(cx, |env, cx| {
             (env.stores.inbox.read(cx).is_held(id), toast(env, cx))
         });
         r.check(
-            "«Подтвердить»: the card waits in its undo window with «Записал …»",
+            "«Записать»: the card waits in its undo window with «Записал …»",
             held && t.as_deref().is_some_and(|t| t.starts_with("Записал")),
             format!("held {held}, toast {t:?}"),
         );
         r.shot("confirm-undo-window", cx);
-        r.click("toast-action", cx).await;
+        r.click("S13-undo", cx).await;
         r.pause(300, cx).await;
         let back = r.read(cx, |env, cx| visible_ids(env, cx).contains(&id));
         r.pause(1500, cx).await;
@@ -1007,7 +1008,7 @@ async fn whole(
         r.note("the pair confirmed", json!(now.as_ref().map(described)));
     }
 
-    // ---- S16: the syrniki corrected in words, the AI's new count, «Подтвердить».
+    // ---- S16: the syrniki corrected in words, the AI's new count, «Записать».
     let mut single_kcal = 0;
     if let Some(s) = single.clone() {
         let id = s.id;
@@ -1015,7 +1016,7 @@ async fn whole(
         let v0 = r
             .read(cx, |env, cx| find(env, cx, id))
             .map_or(s.version, |d| d.version);
-        r.scroll_into_view(&format!("draft-{id}-correct"), cx).await;
+        crate::e2e_food::on_top(&mut r, id, cx).await;
         if r.click(&format!("draft-{id}-correct"), cx).await {
             r.wait("S16", 10, cx, |env, cx| {
                 route(env, cx) == Route::Draft { id }
@@ -1084,7 +1085,7 @@ async fn whole(
                 .await;
                 let t = r.read(cx, toast);
                 r.check(
-                    "S16 «Подтвердить»: back in «Нашлось» with «Записал …»",
+                    "S16 «Записать»: back in «Нашлось» with «Записал …»",
                     t.as_deref().is_some_and(|t| t.starts_with("Записал")),
                     format!("{t:?}"),
                 );
@@ -1485,7 +1486,7 @@ async fn whole(
             ),
         );
         if let Some(d) = &w {
-            r.scroll_into_view(&format!("S13-card-{}", d.id), cx).await;
+            crate::e2e_food::on_top(&mut r, d.id, cx).await;
         }
         r.settle(2, cx).await;
         r.shot("inbox-words", cx);
@@ -1503,7 +1504,7 @@ async fn whole(
             let t = r.read(cx, toast);
             let gone = r.read(cx, |env, cx| !visible_ids(env, cx).contains(&id));
             r.shot("words-not-food", cx);
-            r.click("toast-action", cx).await;
+            r.click("S13-undo", cx).await;
             r.pause(300, cx).await;
             let back = r.read(cx, |env, cx| visible_ids(env, cx).contains(&id));
             r.check(

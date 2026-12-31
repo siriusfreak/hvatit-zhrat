@@ -43,7 +43,7 @@ enum Presenter {
     /// The topmost presented controller, which is the only one allowed to present another one.
     static func topViewController() throws -> UIViewController {
         guard var top = keyWindow?.rootViewController else {
-            throw BridgeError.unavailable("Приложение сейчас не на экране")
+            throw BridgeError.unavailable(L10n.tr("Приложение сейчас не на экране", "The app isn't on screen right now"))
         }
         while let next = top.presentedViewController, !next.isBeingDismissed {
             top = next

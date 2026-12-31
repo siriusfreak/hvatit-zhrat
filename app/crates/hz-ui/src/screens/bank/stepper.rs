@@ -1,4 +1,4 @@
-//! The round − / + of a stepper (DESIGN.md §9.7) as the board draws it in sheets (52, `subtle`, the icon 24
+//! The round − / + of a stepper (DESIGN.md §9.7) as the board draws it in sheets (56, `subtle`, the icon 24
 //! stroke 2,4 in `ink`), and its value for screen readers. Used by the workout sheet (S28), its time sheet, the
 //! water amount sheet (S31) and the weight sheet (S26).
 //!
@@ -19,6 +19,7 @@ use gpui::{
 use crate::{
     design::Look,
     icons::{Ic, icon_w},
+    keyboard::KeepsKeyboard as _,
     marks,
 };
 
@@ -149,10 +150,11 @@ pub fn round_button<V: Stepping>(
     let p = l.p;
     div()
         .id(ElementId::Name(id.into()))
+        .keeps_keyboard()
         .relative()
-        .size(px(52.))
+        .size(px(56.))
         .flex_none()
-        .rounded(px(26.))
+        .rounded(px(28.))
         .bg(p.subtle)
         .flex()
         .items_center()
@@ -161,7 +163,7 @@ pub fn round_button<V: Stepping>(
         .active(move |s| s.bg(p.subtle_strong))
         .role(Role::Button)
         .aria_label(label)
-        .child(icon_w(ic, 24., 2.4, p.ink))
+        .child(icon_w(ic, 26., 2.4, p.ink))
         .child(long_press(cx.entity().downgrade(), sign))
         .child(marks::mark(id))
         .on_mouse_down(

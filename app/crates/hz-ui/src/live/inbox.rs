@@ -35,7 +35,12 @@ use crate::{
 };
 
 /// What a local card says while the AI may not look at photos (limited mode, DESIGN.md S03).
-const WAITS_FOR_CONSENT: &str = "Ждут согласия на ИИ — без него не уйдут";
+fn waits_for_consent() -> &'static str {
+    t!(
+        "Ждут согласия на ИИ — без него не уйдут",
+        "Waiting for AI consent — they won't be sent without it"
+    )
+}
 
 /// A stable negative id for a local card (server drafts have positive ones).
 pub(crate) fn local_id(key: &str) -> i64 {
@@ -94,6 +99,7 @@ fn local_card(
         meal: MealType::of_hour(from.hour()),
         from,
         to: last,
+        split_days: 0,
         just_now: false,
         photo_count: photos.len() as u32,
         photos,
@@ -106,6 +112,10 @@ fn local_card(
         added_photos: 0,
         recounted: false,
         confirm_error: None,
+        refinement_patches: vec![],
+        joins: vec![],
+        can_undo: false,
+        water: None,
     }
 }
 
@@ -115,6 +125,7 @@ impl LiveApp {
     /// `WatchDrafts` for as long as the person is in (dropping the task ends the stream; a new one replaces it).
     pub(super) fn start_watch(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
+        self.reset_capabilities(cx);
         let mut watch = core.api.watch_drafts();
         self.watch = Some(cx.spawn(async move |this, cx| {
             while let Some(ev) = watch.next().await {
@@ -207,6 +218,7 @@ impl LiveApp {
             self.confirm_errors.remove(&d.id);
             self.amending.remove(&d.id);
             self.eaten_at.remove(&d.id);
+            self.edits.chain.remove(&d.id);
             self.inbox.processing_since.remove(&d.id);
             self.inbox.touched.insert(d.id, Instant::now());
             if d.status == pb::DraftStatus::Confirmed as i32 && !ours {
@@ -326,7 +338,7 @@ impl LiveApp {
             self.progress.stop,
             Some(StopReason::Offline | StopReason::StorageDown)
         );
-        let waits = (!consent).then(|| WAITS_FOR_CONSENT.to_string());
+        let waits = (!consent).then(|| waits_for_consent().to_string());
         let mut out = vec![];
         self.local_refs.clear();
         for g in &self.local.groups {
@@ -510,7 +522,7 @@ impl LiveApp {
             .detach();
         }
         self.sync_details(cx);
-        // «Черновики ждут» names what «Подтвердить все» would take: planned again when that changes.
+        // «Черновики ждут» names what «Записать все» would take: planned again when that changes.
         if self.inbox.synced || self.inbox.listed {
             let mut named: Vec<(i64, i32)> = self
                 .inbox
@@ -564,6 +576,12 @@ impl LiveApp {
     /// `ConfirmDraft` once its undo window ended (also «Сохранить правку» of an EDIT draft).
     pub(super) fn confirm_draft(&mut self, id: i64, version: i32, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
+        // Instant edits on their way: the confirm follows them (the person confirmed what they saw).
+        if self.edits_busy(id) {
+            self.confirm_later(id);
+            return;
+        }
+        let version = self.fresh_version(id, version);
         let before = self
             .inbox
             .drafts
@@ -592,9 +610,30 @@ impl LiveApp {
                 a.inbox.drafts.remove(&id);
                 a.stale.remove(&id);
                 a.confirm_errors.remove(&id);
+                // «Сегодня» has the meal at once; the `GetDay` asked below brings the rest (macros, the bank).
+                // One asked before this answer may not know the meal yet: it is dropped.
+                if edit_of.is_none() {
+                    let today = a.today;
+                    let rows = r
+                        .meals
+                        .iter()
+                        .filter(|m| {
+                            hz_core::time::opt_ms(&m.eaten_at)
+                                .is_some_and(|ms| map::local(ms, &tz).0 == today)
+                        })
+                        .map(|m| map::meal_row(m, &tz))
+                        .collect();
+                    a.day_shown = a.day_gen;
+                    a.stores.today.update(cx, |t, cx| t.confirmed(id, rows, cx));
+                }
                 for m in &r.meals {
                     let in_health = a.written_to_health(m.id);
                     let meal = map::meal(m, &tz, in_health);
+                    // A meal on a past day (or an edit of one) shows in the feed under «Сегодня».
+                    let (meal_id, day) = (meal.id, meal.day);
+                    a.stores
+                        .history
+                        .update(cx, |h, cx| h.meal_changed(meal_id, Some(day), cx));
                     a.stores.meals.update(cx, |s, cx| s.set_meal(meal, cx));
                 }
                 if let Some(meal_id) = edit_of {
@@ -608,12 +647,16 @@ impl LiveApp {
             }
             Err(e) if e.has_reason(pb::Reason::StaleVersion) => {
                 a.inbox.sent.remove(&id);
+                a.stores.today.update(cx, |t, cx| t.confirm_failed(id, cx));
                 a.refetch_stale(id, before, cx);
             }
             Err(e) => {
                 a.inbox.sent.remove(&id);
-                a.confirm_errors
-                    .insert(id, format!("Не записалось: {}", e.message));
+                a.stores.today.update(cx, |t, cx| t.confirm_failed(id, cx));
+                a.confirm_errors.insert(id, {
+                    let m = &e.message;
+                    tf!("Не записалось: {m}", "Not saved: {m}")
+                });
                 a.publish(cx);
                 a.error(e.message, cx);
             }
@@ -621,7 +664,7 @@ impl LiveApp {
     }
 
     /// STALE_VERSION: the draft changed under the person's eyes; its new version comes back marked.
-    fn refetch_stale(&mut self, id: i64, before_kcal: i64, cx: &mut Context<Self>) {
+    pub(super) fn refetch_stale(&mut self, id: i64, before_kcal: i64, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
         let fut = rpc!(
             core,
@@ -635,11 +678,18 @@ impl LiveApp {
             }
             a.stale.insert(id, before_kcal);
             a.publish(cx);
-            a.info(Ic::TriangleAlert, "Черновик обновился — проверь", cx);
+            a.info(
+                Ic::TriangleAlert,
+                t!(
+                    "Черновик обновился — проверь",
+                    "The draft changed — take a look"
+                ),
+                cx,
+            );
         });
     }
 
-    /// «Подтвердить все» once its window ended. A draft whose time the person changed goes as its own
+    /// «Записать все» once its window ended. A draft whose time the person changed goes as its own
     /// `ConfirmDraft(eaten_at)` (a `DraftRef` carries no time), the rest as one `ConfirmDrafts`; what failed
     /// comes back with the server's words and «Повторить».
     pub(super) fn confirm_drafts(
@@ -648,9 +698,24 @@ impl LiveApp {
         cx: &mut Context<Self>,
     ) {
         let Some(core) = self.core() else { return };
+        // A draft with instant edits still on their way is confirmed after them, alone (as `confirm_draft`
+        // does): the person confirmed what they saw, and its version is not known yet.
+        let (later, items): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|(id, _, _)| self.edits_busy(*id));
+        for (id, _, _) in later {
+            self.confirm_later(id);
+        }
+        if items.is_empty() {
+            return;
+        }
         for (id, _, _) in &items {
             self.inbox.sent.insert(*id);
         }
+        let items: Vec<(i64, i32, Option<usize>)> = items
+            .into_iter()
+            .map(|(id, v, a)| (id, self.fresh_version(id, v), a))
+            .collect();
         let ids: Vec<i64> = items.iter().map(|i| i.0).collect();
         let mut timed = vec![];
         let mut refs = vec![];
@@ -686,6 +751,7 @@ impl LiveApp {
                         ok: true,
                         error: String::new(),
                         meal_ids: r.meals.iter().map(|m| m.id).collect(),
+                        water_ids: r.water.iter().map(|w| w.id).collect(),
                     },
                     Err(e) => {
                         let r = pb::ConfirmDraftResult {
@@ -693,6 +759,7 @@ impl LiveApp {
                             ok: false,
                             error: e.message.clone(),
                             meal_ids: vec![],
+                            water_ids: vec![],
                         };
                         first_error.get_or_insert(e);
                         r
@@ -720,6 +787,7 @@ impl LiveApp {
                             ok: false,
                             error: e.message.clone(),
                             meal_ids: vec![],
+                            water_ids: vec![],
                         }));
                         first_error.get_or_insert(e);
                     }
@@ -744,27 +812,49 @@ impl LiveApp {
     fn confirmed_all(&mut self, ids: &[i64], out: Confirmed, cx: &mut Context<Self>) {
         let mut failed: Vec<(i64, String)> = vec![];
         let mut written = 0;
+        let mut days = vec![];
+        let tz = self.tz();
         for x in &out.results {
             self.inbox.sent.remove(&x.draft_id);
             if x.ok {
                 written += 1;
+                self.stores
+                    .today
+                    .update(cx, |t, _| t.answered(x.draft_id, &x.meal_ids));
+                // The day the draft's meal went to (its own time, or the photo's), for the feed under «Сегодня».
+                let ms = self.eaten_at.get(&x.draft_id).copied().or_else(|| {
+                    let d = self.inbox.drafts.get(&x.draft_id)?;
+                    hz_core::time::opt_ms(&d.proposal.as_ref()?.eaten_at)
+                });
+                days.extend(ms.map(|ms| map::local(ms, &tz).0));
                 self.inbox.drafts.remove(&x.draft_id);
                 self.stale.remove(&x.draft_id);
                 self.eaten_at.remove(&x.draft_id);
                 self.confirm_errors.remove(&x.draft_id);
             } else {
                 let msg = if x.error.is_empty() {
-                    "черновик изменился, пока ты смотрел.".to_string()
+                    t!(
+                        "черновик изменился, пока ты смотрел.",
+                        "the draft changed while you were looking."
+                    )
+                    .to_string()
                 } else {
                     map::clean(&x.error)
                 };
-                failed.push((x.draft_id, format!("Не записалось: {msg}")));
+                failed.push((x.draft_id, tf!("Не записалось: {msg}", "Not saved: {msg}")));
             }
         }
         // Anything the answers did not mention is not written.
         for id in ids {
             if self.inbox.sent.remove(id) {
-                failed.push((*id, "Не записалось: сервер не ответил.".into()));
+                failed.push((
+                    *id,
+                    t!(
+                        "Не записалось: сервер не ответил.",
+                        "Not saved: the server didn't answer."
+                    )
+                    .into(),
+                ));
             }
         }
         match out.open_count {
@@ -773,6 +863,9 @@ impl LiveApp {
         }
         for (id, msg) in &failed {
             self.confirm_errors.insert(*id, msg.clone());
+            self.stores
+                .today
+                .update(cx, |t, cx| t.confirm_failed(*id, cx));
         }
         if !failed.is_empty() {
             let tz = self.tz();
@@ -799,6 +892,11 @@ impl LiveApp {
         }
         self.publish(cx);
         if written > 0 {
+            // A `GetDay` asked before this answer may not know the meals yet: it is dropped.
+            self.day_shown = self.day_gen;
+            self.stores
+                .history
+                .update(cx, |h, cx| h.refresh_days(days, cx));
             self.load_today(cx);
             self.health_sync(cx);
         }
@@ -929,7 +1027,7 @@ impl LiveApp {
         let Some(core) = self.core() else { return };
         let req = pb::AnswerDraftQuestionRequest {
             draft_id: id,
-            version,
+            version: self.fresh_version(id, version),
             option_index: option as i32,
             text: String::new(),
         };
@@ -949,7 +1047,7 @@ impl LiveApp {
         let Some(core) = self.core() else { return };
         let req = pb::ApplyRefinementRequest {
             draft_id: id,
-            version,
+            version: self.fresh_version(id, version),
             index: index as i32,
         };
         let fut = rpc!(core, capture.apply_refinement(req));
@@ -979,6 +1077,7 @@ impl LiveApp {
     ) {
         let Some(core) = self.core() else { return };
         self.amending.insert(id);
+        let version = self.fresh_version(id, version);
         let req = pb::AmendDraftRequest {
             draft_id: id,
             version,
@@ -1013,7 +1112,7 @@ impl LiveApp {
         let Some(core) = self.core() else { return };
         let req = pb::SetDraftSplitRequest {
             draft_id: id,
-            version,
+            version: self.fresh_version(id, version),
             days: days.clamp(1, 14) as i32,
         };
         let fut = rpc!(core, capture.set_draft_split(req));
@@ -1115,8 +1214,8 @@ impl LiveApp {
         });
     }
 
-    /// «Подтвердить все» of a notification while the app is open: the drafts it named, at the versions it named,
-    /// through the dock's path (the same undo window); the inbox shows them going.
+    /// «Записать все» of a notification while the app is open: the drafts it named, at the versions it named,
+    /// through the button's path (the same undo window); the inbox shows them going.
     pub(super) fn confirm_named(&mut self, payload: &str, cx: &mut Context<Self>) {
         let named = hz_core::reminders::named_drafts(payload);
         let ids: Vec<i64> = named
@@ -1131,7 +1230,21 @@ impl LiveApp {
             .collect();
         self.nav.update(cx, |n, cx| n.select(Tab::Inbox, cx));
         if ids.is_empty() {
-            self.info(Ic::Images, "Черновики изменились — проверь их здесь", cx);
+            // The first of them that is still there is the card to look at.
+            if let Some(r) = named
+                .iter()
+                .find(|r| self.inbox.drafts.contains_key(&r.draft_id))
+            {
+                self.stores.inbox.read(cx).focus(r.draft_id);
+            }
+            self.info(
+                Ic::Images,
+                t!(
+                    "Черновики изменились — проверь их здесь",
+                    "The drafts changed — check them here"
+                ),
+                cx,
+            );
             return;
         }
         self.stores
@@ -1145,7 +1258,7 @@ impl LiveApp {
     }
 }
 
-/// The open drafts of a list that «Подтвердить все» would take, by id.
+/// The open drafts of a list that «Записать все» would take, by id.
 #[cfg(test)]
 pub(crate) fn confirmable_ids(drafts: &HashMap<i64, pb::Draft>) -> Vec<i64> {
     let mut v: Vec<i64> = drafts
@@ -1215,14 +1328,14 @@ mod tests {
         let d = local_card(
             -5,
             Status::Queued,
-            Some(WAITS_FOR_CONSENT.into()),
+            Some(waits_for_consent().into()),
             first,
             crate::fmt::Clock::hm(8, 45),
             vec!["asset:a".into(), "asset:b".into()],
         );
         assert_eq!(d.photo_count, 2);
         assert_eq!(d.meal, MealType::Breakfast);
-        assert_eq!(d.headline.as_deref(), Some(WAITS_FOR_CONSENT));
+        assert_eq!(d.headline.as_deref(), Some(waits_for_consent()));
         assert!(!d.open() && !d.confirmable());
     }
 }

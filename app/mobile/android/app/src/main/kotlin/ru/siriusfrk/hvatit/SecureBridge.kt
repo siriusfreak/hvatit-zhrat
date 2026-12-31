@@ -48,7 +48,7 @@ object SecureBridge {
             // commit, not apply: the tokens must be on disk before the call answers.
             @SuppressLint("ApplySharedPref")
             val saved = prefs(context).edit().putString(entry(name), sealed).commit()
-            if (!saved) throw BridgeError.internal("Не удалось сохранить данные входа")
+            if (!saved) throw BridgeError.internal(L10n.tr("Не удалось сохранить данные входа", "Couldn't save the sign-in data"))
         }
         return JSONObject()
     }

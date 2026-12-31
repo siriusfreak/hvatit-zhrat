@@ -14,6 +14,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use hz_core::{
@@ -32,6 +33,9 @@ pub(crate) struct Snapshot {
     pub drafts: Option<pb::ListDraftsResponse>,
     pub day: Option<pb::GetDayResponse>,
 }
+
+/// The longest a reminder plan holds the queue.
+const PLAN: Duration = Duration::from_secs(20);
 
 enum Kind {
     Run(Job),
@@ -146,7 +150,10 @@ impl Disk {
                     Kind::Replan => {
                         let snap = me.with(|i| i.snapshot.clone());
                         if let Some(core) = core {
-                            plan(&core, snap).await;
+                            // The system's side of it may not answer: the writes behind it go on.
+                            if tokio::time::timeout(PLAN, plan(&core, snap)).await.is_err() {
+                                log::warn!("live: the reminder plan took too long");
+                            }
                         }
                     }
                 }
@@ -194,10 +201,7 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        sync::atomic::{AtomicUsize, Ordering},
-        time::Duration,
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
     #[serde(default)]

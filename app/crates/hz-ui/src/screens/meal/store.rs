@@ -12,7 +12,7 @@ use std::{collections::HashMap, rc::Rc};
 use gpui::{App, Context, Entity};
 use jiff::civil::Date;
 
-use super::model::Meal;
+use super::model::{Meal, MealItem};
 use crate::{
     design::{TOAST_INFO, UNDO_ONE},
     fmt::{self, Clock},
@@ -29,8 +29,28 @@ struct HeldDelete {
     toast: u64,
 }
 
+/// S42 «Добавить продукт»: the query and what the server found for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FoodSearch {
+    pub query: String,
+    /// The newest search asked; an older answer is dropped.
+    pub seq: u64,
+    pub foods: Vec<super::model::Food>,
+    pub loading: bool,
+    /// The search failed (the reason); the sheet still offers «Ввести вручную».
+    pub error: Option<String>,
+    /// The server has no search (older than ADR-0004): only «Ввести вручную».
+    pub unavailable: bool,
+}
+
 pub struct MealsStore {
     meals: Vec<Meal>,
+    /// S42's search.
+    pub foods: FoodSearch,
+    /// The item S22 «Новый продукт» starts from (picked in S42, or a name typed there).
+    pub new_item: Option<super::model::MealItem>,
+    /// The item sheet opens «вручную» for this (the gallery's S22b).
+    pub open_by_hand: Option<super::grams::GramsOf>,
     /// The weight the grams sheet is at, for (what it edits): it survives the sheet being built again.
     pub choosing: Option<(super::grams::GramsOf, f64)>,
     /// `EditMealWithText` in flight or answered: meal id → its EDIT draft (when it is known).
@@ -50,6 +70,9 @@ impl MealsStore {
     pub fn new(backend: Rc<dyn Backend>, toasts: Entity<Toasts>) -> Self {
         Self {
             meals: vec![],
+            foods: FoodSearch::default(),
+            new_item: None,
+            open_by_hand: None,
             choosing: None,
             edits: HashMap::new(),
             loading: vec![],
@@ -158,6 +181,84 @@ impl MealsStore {
         }
     }
 
+    /// S22 «Сохранить» with the whole item (a new name, kcal or macros typed by hand).
+    pub fn save_item(&mut self, id: i64, index: usize, item: MealItem, cx: &mut Context<Self>) {
+        let Some(m) = self.meal(id).cloned() else {
+            return;
+        };
+        if m.items.get(index).is_some_and(|i| *i != item) {
+            self.update_items(m.with_item(index, item), cx);
+        }
+    }
+
+    /// S22 «Добавить» (from S42): a new item of the saved meal.
+    pub fn add_item(&mut self, id: i64, item: MealItem, cx: &mut Context<Self>) {
+        let Some(m) = self.meal(id).cloned() else {
+            return;
+        };
+        let name = item.name.to_lowercase();
+        let next = m.with_new(item);
+        let kcal = next.kcal();
+        self.set_meal(next, cx);
+        self.backend.send(Intent::AddMealItem { id }, cx);
+        self.toasts.update(cx, |t, cx| {
+            t.show(
+                Ic::Check,
+                tf!(
+                    "Добавил: {name} · {}",
+                    "Added: {name} · {}",
+                    fmt::kcal(kcal as f64)
+                ),
+                None,
+                Some(TOAST_INFO),
+                false,
+                cx,
+            );
+        });
+    }
+
+    /// S42: a search for `query` (empty: the frequent ones).
+    pub fn search_foods(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.foods.seq += 1;
+        self.foods.query = query.to_string();
+        self.foods.loading = !self.foods.unavailable;
+        self.foods.error = None;
+        cx.notify();
+        let seq = self.foods.seq;
+        self.backend.send(
+            Intent::SearchFoods {
+                query: query.to_string(),
+                seq,
+            },
+            cx,
+        );
+    }
+
+    /// The answer to search `seq`: the products, or why not (None: the server has no search).
+    pub fn set_foods(
+        &mut self,
+        seq: u64,
+        res: Result<Vec<super::model::Food>, Option<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        if seq != self.foods.seq {
+            return;
+        }
+        self.foods.loading = false;
+        match res {
+            Ok(f) => self.foods.foods = f,
+            Err(None) => {
+                self.foods.unavailable = true;
+                self.foods.foods.clear();
+            }
+            Err(Some(e)) => {
+                self.foods.error = Some(e);
+                self.foods.foods.clear();
+            }
+        }
+        cx.notify();
+    }
+
     /// S22 «Убрать из приёма». The last item cannot go: the meal itself is deleted then.
     pub fn remove_item(
         &mut self,
@@ -182,7 +283,10 @@ impl MealsStore {
         self.toasts.update(cx, |t, cx| {
             t.show(
                 Ic::Trash,
-                format!("Убрал из приёма: {}", name.to_lowercase()),
+                {
+                    let name = name.to_lowercase();
+                    tf!("Убрал из приёма: {name}", "Removed from the meal: {name}")
+                },
                 None,
                 Some(TOAST_INFO),
                 false,
@@ -233,11 +337,15 @@ impl MealsStore {
 
     /// «Разбить на дни»: the core makes an EDIT draft split over `days`; it waits in «Нашлось».
     pub fn split(&mut self, id: i64, days: u32, cx: &mut Context<Self>) {
-        let word = self.meal(id).map(|m| m.meal.word()).unwrap_or("приём");
+        let word = self
+            .meal(id)
+            .map(|m| m.meal.word())
+            .unwrap_or(t!("приём", "the meal"));
         self.backend.send(Intent::SplitMeal { id, days }, cx);
-        let text = format!(
-            "Разложу {word} на {} — черновик появится в «Нашлось»",
-            fmt::count(days as i64, fmt::words::DAYS)
+        let span = fmt::count(days as i64, fmt::words::DAYS);
+        let text = tf!(
+            "Разложу {word} на {span} — черновик появится в «Нашлось»",
+            "I'll spread {word} over {span} — the draft will show up in Found"
         );
         self.toasts.update(cx, |t, cx| {
             t.show(Ic::Check, text, None, Some(TOAST_INFO), false, cx);
@@ -266,13 +374,14 @@ impl MealsStore {
         let undo = this.clone();
         let today = today.downgrade();
         let act = ToastAction {
-            label: "Вернуть".into(),
+            label: t!("Вернуть", "Undo").into(),
             run: Rc::new(move |_, cx| {
                 let today = today.clone();
                 let _ = undo.update(cx, |s, cx| s.undo_delete(id, &today, cx));
             }),
         };
-        let text = format!("Удалил {} · {}", m.meal.word(), fmt::kcal(m.kcal() as f64));
+        let (word, kcal) = (m.meal.word(), fmt::kcal(m.kcal() as f64));
+        let text = tf!("Удалил {word} · {kcal}", "Deleted {word} · {kcal}");
         self.toasts.update(cx, |t, cx| {
             t.on_end(toast, move |cx| {
                 let _ = this.update(cx, |s, cx| s.commit_delete(id, cx));
@@ -314,9 +423,11 @@ impl MealsStore {
             return;
         };
         let h = self.held.remove(i);
+        // The day is read before the meal leaves the list: the history refreshes it after the deletion.
+        let day = self.meal(h.id).map(|m| m.day);
         self.meals.retain(|m| m.id != h.id);
         self.edits.remove(&h.id);
-        self.backend.send(Intent::DeleteMeal { id: h.id }, cx);
+        self.backend.send(Intent::DeleteMeal { id: h.id, day }, cx);
         cx.notify();
         // Sent before its toast ended: «Вернуть» has nothing left to bring back.
         self.toasts.update(cx, |t, cx| t.dismiss(h.toast, cx));

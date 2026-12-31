@@ -1,4 +1,5 @@
-//! The frame of every screen (DESIGN.md §9.2–§9.4): the tab bar with the flat «+» key and the inbox badge, the
+//! The frame of every screen (DESIGN.md §9.2–§9.4): the tab bar with its cobalt rim, the «+» key and the
+//! inbox badge, the
 //! dock (the sticky band above the tab bar), the top bar of pushed screens with its step dots, the header of root
 //! screens and the avatar.
 
@@ -12,7 +13,7 @@ use gpui::{
 
 use super::{button::add_key, col, row, text};
 use crate::{
-    design::{BUTTON_M, H1, Look, TAB, TAB_BAR, sh3},
+    design::{BUTTON_M, H1, H2, Look, RIM, TAB, TAB_BAR},
     icons::{Ic, icon_w},
     marks,
 };
@@ -39,7 +40,7 @@ pub fn badge_text(n: u32) -> Option<String> {
     }
 }
 
-/// A 20 × 20 badge with a 2 px ring of `ring` (the bar colour).
+/// A 20 × 20 badge with a 2 px ring of `ring` (the bar colour) around it.
 pub fn badge(l: &Look, n: u32, ring: gpui::Hsla) -> Option<Div> {
     let s = badge_text(n)?;
     let p = l.p;
@@ -60,7 +61,7 @@ pub fn badge(l: &Look, n: u32, ring: gpui::Hsla) -> Option<Div> {
     )
 }
 
-/// The tab bar: 50 + the home area, `tab` fill, 1 px `line` on top; four tabs and the «+» key in slot 3.
+/// The tab bar: 58 + the home area, `tab` fill, the 2 px `rim` on top; four tabs and the «+» key in slot 3.
 /// `tabs` are the four tabs in order (Сегодня, Нашлось, Графики, Банк).
 pub fn tab_bar(
     l: &Look,
@@ -70,6 +71,11 @@ pub fn tab_bar(
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
     let p = l.p;
+    // The five cells share the width: their words stay whole on one line, so they grow only a little with the text.
+    let words = Look {
+        text_scale: l.text_scale.min(1.15),
+        ..*l
+    };
     let on_tab: OnTab = Rc::new(on_tab);
     let bar = row()
         .id("tab-bar")
@@ -77,12 +83,12 @@ pub fn tab_bar(
         .items_start()
         .w_full()
         .h(px(TAB_BAR + bottom_inset))
-        .pt(px(6.))
+        .pt(px(4.))
         .px(px(4.))
         .pb(px(bottom_inset))
         .bg(p.tab)
-        .border_t_1()
-        .border_color(p.line)
+        .border_t(px(RIM))
+        .border_color(p.rim)
         .role(Role::TabList);
     let mut cells: Vec<AnyElement> = Vec::new();
     for (i, t) in tabs.into_iter().enumerate() {
@@ -91,7 +97,7 @@ pub fn tab_bar(
         let icon_box = div()
             .relative()
             .size(px(24.))
-            .child(icon_w(t.icon, 24., 1.9, colour))
+            .child(icon_w(t.icon, 24., 2., colour))
             .when_some(badge(l, t.badge, p.tab), |d, b| {
                 d.child(b.absolute().top(px(-7.)).right(px(-13.)))
             });
@@ -100,15 +106,15 @@ pub fn tab_bar(
             .relative()
             .flex_1()
             .items_center()
-            .gap(px(2.))
-            .pt(px(1.))
-            .min_h(px(44.))
+            .gap(px(3.))
+            .pt(px(3.))
+            .min_h(px(48.))
             .cursor_pointer()
             .role(Role::Tab)
             .aria_label(t.a11y)
             .aria_selected(t.active)
             .child(icon_box)
-            .child(text(l, TAB, colour, t.label))
+            .child(text(&words, TAB, colour, t.label).whitespace_nowrap())
             .child(marks::mark(format!("tab-{}", t.id)))
             .on_click(move |_, window, cx| on_tab(i, window, cx));
         cells.push(cell.into_any_element());
@@ -117,13 +123,94 @@ pub fn tab_bar(
         .flex_1()
         .flex()
         .justify_center()
-        .pt(px(3.))
+        .pt(px(1.))
         .child(add_key(l, on_add));
     cells.insert(2, add.into_any_element());
     bar.children(cells)
 }
 
-/// The dock: `bg`, 1 px `line` on top, SH3 upwards, padding 10 16; one full-width primary 52 inside.
+/// The end of a scrolling page over something pinned: the last `FADE` points go into `ground`, so a line cut there reads
+/// as «there is more», not as the end. The last child of a `relative` box around the scroll; takes no touches.
+pub const FADE: f32 = 24.;
+
+pub fn fade(ground: gpui::Hsla) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(FADE))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(ground.opacity(0.), 0.),
+            gpui::linear_color_stop(ground, 1.),
+        ))
+}
+
+/// Under a header that stays: the first points of the page go into `ground` once it is scrolled under it.
+pub fn fade_under(ground: gpui::Hsla, scroll: &gpui::ScrollHandle) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            // It comes with the first points of the scroll.
+            let k = (-f32::from(scroll.offset().y) / 12.).clamp(0., 1.);
+            if k <= 0. {
+                return;
+            }
+            window.paint_quad(gpui::fill(
+                b,
+                gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(ground.opacity(k), 0.),
+                    gpui::linear_color_stop(ground.opacity(0.), 1.),
+                ),
+            ));
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .top_0()
+    .h(px(16.))
+}
+
+/// [`fade`] only while `scroll` has more under its bottom edge: read as the frame is painted, after its layout.
+pub fn fade_more(ground: gpui::Hsla, scroll: &gpui::ScrollHandle) -> impl IntoElement + use<> {
+    fade_more_of(FADE, ground, scroll)
+}
+
+/// [`fade_more`] `height` tall, where [`FADE`] would take a whole line of the little there is.
+pub fn fade_more_of(
+    height: f32,
+    ground: gpui::Hsla,
+    scroll: &gpui::ScrollHandle,
+) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            if f32::from(scroll.max_offset().y + scroll.offset().y) < 4. {
+                return;
+            }
+            window.paint_quad(gpui::fill(
+                b,
+                gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(ground.opacity(0.), 0.),
+                    gpui::linear_color_stop(ground, 1.),
+                ),
+            ));
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .bottom_0()
+    .h(px(height))
+}
+
+/// The dock: `bg`, flat, padding 10 16; one full-width primary 52 inside.
 pub fn dock(l: &Look, content: impl IntoElement) -> Div {
     let p = l.p;
     div()
@@ -132,9 +219,6 @@ pub fn dock(l: &Look, content: impl IntoElement) -> Div {
         .px(px(16.))
         .py(px(10.))
         .bg(p.bg)
-        .border_t_1()
-        .border_color(p.line)
-        .shadow(sh3(&p))
         .child(content)
 }
 
@@ -174,14 +258,16 @@ pub fn top_bar(
             .text_color(p.accent_ink)
             .cursor_pointer()
             .role(Role::Button)
-            .aria_label(format!("Назад: {label}"))
+            .aria_label(tf!("Назад: {label}", "Back: {label}"))
             .child(icon_w(Ic::ChevronLeft, 24., 2.2, p.accent_ink))
             .child(div().whitespace_nowrap().child(label))
             .child(marks::mark("top-back"))
             .on_click(move |_, window, cx| f(window, cx))
             .into_any_element(),
-        None => div().flex_none().min_w(px(88.)).into_any_element(),
+        // An empty side gives its room to the title first on a narrow phone («Норма · 1 из 3» next to the dots).
+        None => div().w(px(88.)).flex_shrink(50.).into_any_element(),
     };
+    let right_empty = right.is_none();
     // The sides never shrink and keep at least 8 to the title: with a long back label at a large text scale the
     // title ellipsizes instead of running into it.
     row()
@@ -204,8 +290,8 @@ pub fn top_bar(
         )
         .child(
             row()
-                .flex_none()
-                .min_w(px(88.))
+                .when(!right_empty, |d| d.flex_none().min_w(px(88.)))
+                .when(right_empty, |d| d.w(px(88.)).flex_shrink(50.))
                 .justify_end()
                 .gap(px(6.))
                 .text_color(p.ink2)
@@ -226,6 +312,8 @@ pub fn header(l: &Look, title: &str, sub: Option<AnyElement>, right: Option<AnyE
         .px(px(20.))
         .child(
             col()
+                // Grows: beside the column of a wide window a title measured alone would break into letters.
+                .flex_1()
                 .min_w_0()
                 .child(text(l, H1, p.ink, title.to_string()))
                 .children(sub.map(|s| div().mt(px(2.)).child(s))),
@@ -243,15 +331,17 @@ pub fn header_sub(l: &Look, s: impl Into<SharedString>) -> Div {
     )
 }
 
-/// A round avatar with the first letter: `accent_tint`, `accent_ink`, Vollkorn.
+/// A round avatar with the first letter: white enamel with the 2 px cobalt rim.
 pub fn avatar(l: &Look, letter: &str, size: f32) -> Div {
     let p = l.p;
-    l.role(div(), crate::design::H1.sized(size * 0.5, size))
+    l.role(div(), H2.sized(size * 0.43, size - 2. * RIM))
         .size(px(size))
         .flex_none()
         .rounded(px(size / 2.))
-        .bg(p.accent_tint)
-        .text_color(p.accent_ink)
+        .bg(p.surface)
+        .border(px(RIM))
+        .border_color(p.rim)
+        .text_color(p.ink)
         .flex()
         .items_center()
         .justify_center()

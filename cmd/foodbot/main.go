@@ -380,7 +380,12 @@ func runAPI() int {
 		}
 	}
 
+	var foods rpc.FoodSearcher
+	if !cfg.FakeAgent { // the end-to-end runs stay offline and deterministic
+		foods = openfoodfacts.New(offUserAgent(cfg))
+	}
 	deps := &rpc.Deps{
+		Foods:          foods,
 		Store:          store,
 		Objects:        objs,
 		Agent:          nutritionist,
@@ -473,6 +478,8 @@ func runAPI() int {
 	defer stopDrafts()
 	draftsDone := make(chan error, 1)
 	go func() { draftsDone <- drafts.Run(draftsCtx) }()
+	// Reports marked done go after FEEDBACK_RETENTION_DAYS (ADR-0006 §1.1), checked once a day.
+	go rpc.RunFeedbackRetention(ctx, deps, cfg.FeedbackRetentionDays, 24*time.Hour)
 
 	logger.Info("foodbot api ready",
 		"version", version,
@@ -497,7 +504,8 @@ func runAPI() int {
 		"storage_available", objs.Available(),
 		"public_base_url", cfg.PublicBaseURL,
 		"pages_dir", cfg.PagesDir,
-		"admins", len(cfg.TelegramAdminUsers))
+		"admins", len(cfg.TelegramAdminUsers),
+		"feedback_retention_days", cfg.FeedbackRetentionDays)
 
 	exit, draftsReturned := 0, false
 	select {
@@ -548,29 +556,41 @@ func siteConfig(cfg *config.Config, voice, webSearch bool, logger *slog.Logger) 
 		loginHost = u.Host
 	}
 	return httpsite.Config{
-		PublicBaseURL:     cfg.PublicBaseURL,
-		AppleTeamID:       cfg.AppleTeamID,
-		AndroidCertSHA256: cfg.AndroidCertSHA256,
-		TelegramBot:       cfg.TelegramBotUsername,
-		InstanceName:      cfg.InstanceName,
-		OperatorName:      cfg.SiteOperatorName,
-		Contact:           cfg.SupportContact,
-		DataLocation:      cfg.DataLocation,
-		AIKind:            cfg.AIKind(),
-		AIName:            cfg.AIProviderName(),
-		AIHost:            cfg.AIHosts(),
-		AISelfHosted:      cfg.AISelfHosted(),
-		AuthMode:          string(cfg.AuthMode),
-		LoginHost:         loginHost,
-		Voice:             voice,
-		VoiceHost:         cfg.VoiceHost(),
-		VoiceSelfHosted:   cfg.VoiceSelfHosted(),
-		WebSearch:         webSearch,
-		LogRetention:      cfg.LogRetention,
-		BackupRetention:   cfg.BackupRetention,
-		PagesDir:          cfg.PagesDir,
-		Log:               logger,
+		PublicBaseURL:         cfg.PublicBaseURL,
+		AppleTeamID:           cfg.AppleTeamID,
+		AndroidCertSHA256:     cfg.AndroidCertSHA256,
+		TelegramBot:           cfg.TelegramBotUsername,
+		InstanceName:          cfg.InstanceName,
+		OperatorName:          cfg.SiteOperatorName,
+		Contact:               cfg.SupportContact,
+		DataLocation:          cfg.DataLocation,
+		AIKind:                cfg.AIKind(),
+		AIName:                cfg.AIProviderName(),
+		AIHost:                cfg.AIHosts(),
+		AISelfHosted:          cfg.AISelfHosted(),
+		AuthMode:              string(cfg.AuthMode),
+		LoginHost:             loginHost,
+		Voice:                 voice,
+		VoiceHost:             cfg.VoiceHost(),
+		VoiceSelfHosted:       cfg.VoiceSelfHosted(),
+		WebSearch:             webSearch,
+		LogRetention:          cfg.LogRetention,
+		BackupRetention:       cfg.BackupRetention,
+		FeedbackRetentionDays: cfg.FeedbackRetentionDays,
+		FeedbackTelegram:      cfg.TelegramToken != "" && hasPositive(cfg.TelegramAdminUsers),
+		PagesDir:              cfg.PagesDir,
+		Log:                   logger,
 	}
+}
+
+// hasPositive: one of the ids is a real Telegram user (the notices skip the rest).
+func hasPositive(ids []int64) bool {
+	for _, id := range ids {
+		if id > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // listen opens a TCP listener. "[::]:port" is a dual-stack socket (IPv6 and IPv4); on a host without any

@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use hz_core::platform::KeyboardKind;
@@ -15,11 +15,11 @@ use hz_core::platform::KeyboardKind;
 use super::parts::{HeaderEnd, sheet_header};
 use crate::{
     components::{Btn, BtnKind, BtnSize, chips::answer_chip, col, row},
-    design::{BODY, Look, look},
+    design::{BODY, Look, look, sh_focus},
     fmt,
     icons::{Ic, icon},
+    keyboard::{KeepsKeyboard as _, SoftField as _, pinned_sheet},
     marks,
-    platform::{keyboard, keyboard_down_on_release},
     shell::{
         Env,
         routes::{Sheet, SheetTarget},
@@ -29,7 +29,6 @@ use crate::{
 pub struct TextSheet {
     env: Env,
     input: Entity<TextareaState>,
-    focused: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -38,7 +37,10 @@ impl TextSheet {
         let start = env.stores.capture.read(cx).text.clone();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("на обед тарелка борща и два куска хлеба")
+                .placeholder(t!(
+                    "на обед тарелка борща и два куска хлеба",
+                    "a bowl of soup and two slices of bread for lunch"
+                ))
                 .auto_grow(3, 6)
                 .default_value(start)
         });
@@ -48,30 +50,24 @@ impl TextSheet {
             cx.subscribe_in(
                 &input,
                 window,
-                move |this, input, ev: &InputEvent, _, cx| match ev {
+                move |_, input, ev: &InputEvent, _, cx| match ev {
                     InputEvent::Change => {
                         let v = input.read(cx).value().to_string();
                         capture.update(cx, |c, cx| c.set_text(v, cx));
                     }
-                    InputEvent::Focus => {
-                        this.focused = true;
-                        keyboard(cx, true, KeyboardKind::Default);
-                        cx.notify();
-                    }
-                    InputEvent::Blur => {
-                        this.focused = false;
-                        keyboard(cx, false, KeyboardKind::Default);
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {}
+                    InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. } => {}
                 },
             ),
         ];
-        keyboard_down_on_release(cx, |this: &Self| this.focused);
+        // The sheet is for writing: the caret stands at the end of what is there already.
+        input.update(cx, |s, cx| {
+            let end = s.value().len();
+            s.set_selected_range(end..end, cx);
+            s.focus(window, cx)
+        });
         Self {
             env,
             input,
-            focused: false,
             _subs: subs,
         }
     }
@@ -95,7 +91,7 @@ fn when_label(day: jiff::civil::Date, at: crate::fmt::Clock, today: jiff::civil:
 }
 
 impl Render for TextSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l: Look = look(cx);
         let p = l.p;
         let capture = self.env.stores.capture.read(cx);
@@ -105,7 +101,9 @@ impl Render for TextSheet {
         let nav = self.env.nav.clone();
         let close: crate::components::Action =
             Rc::new(move |_, cx| nav.update(cx, |n, cx| n.close_sheet(cx)));
-        let (edge_w, edge_c) = if self.focused {
+        let focus = self.input.read(cx).focus_handle(cx);
+        let focused = focus.is_focused(window);
+        let (edge_w, edge_c) = if focused {
             (2.0, p.focus)
         } else {
             (1.5, p.field)
@@ -122,15 +120,7 @@ impl Render for TextSheet {
             .bg(p.surface)
             .border(px(edge_w))
             .border_color(edge_c)
-            .when(self.focused, |d| {
-                d.shadow(vec![gpui::BoxShadow {
-                    color: p.accent_tint,
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(4.),
-                    inset: false,
-                }])
-            })
+            .when(focused, |d| d.shadow(sh_focus(&p)))
             .child(
                 div().flex_1().min_w_0().py(px(1.)).child(
                     l.role(Textarea::new(&self.input).appearance(false), BODY)
@@ -151,21 +141,23 @@ impl Render for TextSheet {
                     .justify_center()
                     .cursor_pointer()
                     .role(gpui::Role::Button)
-                    .aria_label("Наговорить")
+                    .aria_label(t!("Наговорить", "Say it"))
                     .child(icon(Ic::Mic, 22., p.ink2))
                     .child(marks::mark("S19-text-mic"))
+                    .keeps_keyboard()
                     .on_click(move |_, _, cx| {
                         env.stores
                             .capture
                             .update(cx, |c, cx| c.open_new_draft_voice(cx));
                         env.nav.update(cx, |n, cx| n.open_sheet(Sheet::Voice, cx));
                     }),
-            );
+            )
+            .soft_field(&self.input, KeyboardKind::Default);
         let capture_now = self.env.stores.capture.clone();
         let nav_when = self.env.nav.clone();
         let other_label = match when {
             Some((day, at)) => when_label(day, at, today),
-            None => "другое время".to_string(),
+            None => t!("другое время", "another time").to_string(),
         };
         let chips = row()
             .mt(px(12.))
@@ -174,7 +166,7 @@ impl Render for TextSheet {
             .child(answer_chip(
                 &l,
                 "S19-text-now",
-                "сейчас",
+                t!("сейчас", "now"),
                 when.is_none(),
                 move |_, _, cx| capture_now.update(cx, |c, cx| c.set_text_when(None, cx)),
             ))
@@ -195,33 +187,40 @@ impl Render for TextSheet {
                 },
             ));
         let me = cx.entity().downgrade();
-        col()
-            .child(sheet_header(
-                &l,
-                "S19-text",
-                Sheet::Text.title(),
-                HeaderEnd::Close(close),
-                12.,
-            ))
+        let header = sheet_header(
+            &l,
+            "S19-text",
+            Sheet::Text.title(),
+            HeaderEnd::Close(close),
+            12.,
+        );
+        let body = col()
             .child(
                 div()
                     .relative()
                     .child(field)
                     .child(marks::mark("S19-text-field")),
             )
-            .child(chips)
-            .child(
-                div().mt(px(16.)).child(
-                    Btn::new("S19-text-send", BtnKind::Primary, BtnSize::L)
-                        .label("Отправить")
-                        .icon(Ic::ArrowUp)
-                        .block()
-                        .disabled(empty)
-                        .mark("S19-text-send")
-                        .on_click(move |_, window, cx| {
-                            let _ = me.update(cx, |s, cx| s.submit(window, cx));
-                        }),
-                ),
-            )
+            .child(chips);
+        let send = div().mt(px(16.)).child(
+            Btn::new("S19-text-send", BtnKind::Primary, BtnSize::L)
+                .label(t!("Отправить", "Send"))
+                .icon(Ic::ArrowUp)
+                .block()
+                .disabled(empty)
+                .mark("S19-text-send")
+                .on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |s, cx| s.submit(window, cx));
+                }),
+        );
+        pinned_sheet(
+            &l,
+            "S19-text-body",
+            Some(header.into_any_element()),
+            body,
+            send,
+            window,
+            cx,
+        )
     }
 }

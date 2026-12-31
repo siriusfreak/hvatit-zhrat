@@ -51,7 +51,7 @@ actor SelftestSnapshot {
 
     func restore() async throws -> JSONObject {
         guard let saved = notifications else {
-            throw BridgeError.notFound("Восстанавливать нечего: снимок не делали")
+            throw BridgeError.notFound(L10n.tr("Восстанавливать нечего: снимок не делали", "Nothing to restore: no snapshot was taken"))
         }
         notifications = nil
         var result: JSONObject = ["notifications_saved": saved.count, "tasks_saved": tasks.count]

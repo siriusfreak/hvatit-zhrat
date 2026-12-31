@@ -196,10 +196,59 @@ impl CaptureStore {
         self.toasts.update(cx, |t, cx| {
             t.show(
                 Ic::Check,
-                "Отправил — черновик появится в «Нашлось»",
+                t!(
+                    "Отправил — черновик появится в «Нашлось»",
+                    "Sent — the draft will show up in Found"
+                ),
                 None,
                 Some(TOAST_INFO),
                 false,
+                cx,
+            );
+        });
+    }
+
+    /// Photos taken, picked or shared by hand joined the draft of their meal (ADR-0004 §5): «Добавил к обеду ·
+    /// 13:05 — Отдельно» (to a saved meal: «Добавил к записанному обеду · 13:05»); «Отдельно» splits them off
+    /// into a draft of their own.
+    pub fn joined(
+        &mut self,
+        draft: i64,
+        join_id: String,
+        meal: crate::model::MealType,
+        at: Clock,
+        saved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (to, time) = (
+            if saved {
+                meal.to_saved_word()
+            } else {
+                meal.to_word()
+            },
+            at.list(),
+        );
+        let text = tf!("Добавил к {to} · {time}", "Added to {to} · {time}");
+        let backend = self.backend.clone();
+        let act = crate::stores::ToastAction {
+            label: t!("Отдельно", "Separate").into(),
+            run: Rc::new(move |_, cx| {
+                backend.send(
+                    Intent::DetachPhotos {
+                        id: draft,
+                        join_id: join_id.clone(),
+                    },
+                    cx,
+                )
+            }),
+        };
+        self.toasts.update(cx, |t, cx| {
+            t.show(
+                Ic::Images,
+                text,
+                Some(act),
+                Some(crate::design::UNDO_ONE),
+                true,
                 cx,
             );
         });

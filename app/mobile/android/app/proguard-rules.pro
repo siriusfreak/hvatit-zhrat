@@ -21,6 +21,13 @@
 # NativeActivity is named in the manifest and created by the framework.
 -keep class android.app.NativeActivity { *; }
 
+# ML Kit (flavor `auto`) creates its registrars by reflection, by the names in its manifest. Its own rules keep the
+# classes but not the constructors, which R8's full mode then drops: every labeling fails with a NullPointerException
+# and the gallery search finds nothing, in the release build only.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
+
 # Stack traces in Play Console stay readable with the mapping file.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

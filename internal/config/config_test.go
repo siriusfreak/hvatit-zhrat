@@ -23,7 +23,7 @@ var allVars = []string{
 	"OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_JWKS_URL", "OIDC_AUDIENCE", "OIDC_ROLES_CLAIM", "OIDC_REQUIRE_AZP", "OIDC_SCOPES",
 	"OIDC_APPROVE_ROLE", "OIDC_ADMIN_ROLE", "DRAFT_WORKERS", "AUTO_DRAFTS_PER_DAY", "HZ_FAKE_AGENT", "HZ_REFLECTION",
 	"APPLE_TEAM_ID", "ANDROID_CERT_SHA256", "TELEGRAM_BOT_USERNAME", "OPENAI_PROVIDER_NAME", "OPENAI_SELF_HOSTED",
-	"WHISPER_SELF_HOSTED", "LOG_RETENTION", "BACKUP_RETENTION", "TRUSTED_PROXIES",
+	"WHISPER_SELF_HOSTED", "LOG_RETENTION", "BACKUP_RETENTION", "TRUSTED_PROXIES", "FEEDBACK_RETENTION_DAYS",
 }
 
 // baseEnv blanks every variable and sets what Load always needs: the bot's token and a photo directory.
@@ -273,13 +273,17 @@ func TestLoadSiteTexts(t *testing.T) {
 	t.Setenv("OFF_USER_AGENT", "ivanov-food/1.0 (food@example.org)")
 	t.Setenv("LOG_RETENTION", "30 дней")
 	t.Setenv("BACKUP_RETENTION", "до 6 месяцев")
+	if cfg.FeedbackRetentionDays != 180 {
+		t.Fatalf("reports are kept 180 days by default: %d", cfg.FeedbackRetentionDays)
+	}
+	t.Setenv("FEEDBACK_RETENTION_DAYS", "0")
 	cfg, err = LoadAPI()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.InstanceName != "Семейный дневник Ивановых" || cfg.SiteOperatorName != "Иван Иванов" || cfg.SupportContact != "food@example.org" ||
 		cfg.DataLocation != "Германия" || cfg.PagesDir != pages || cfg.OFFUserAgent != "ivanov-food/1.0 (food@example.org)" ||
-		cfg.LogRetention != "30 дней" || cfg.BackupRetention != "до 6 месяцев" {
+		cfg.LogRetention != "30 дней" || cfg.BackupRetention != "до 6 месяцев" || cfg.FeedbackRetentionDays != 0 {
 		t.Fatalf("site texts: %+v", cfg)
 	}
 	// The bot serves no pages: it neither reads nor checks PAGES_DIR.
@@ -291,6 +295,7 @@ func TestLoadSiteTexts(t *testing.T) {
 	for key, bad := range map[string]string{
 		"INSTANCE_NAME": strings.Repeat("я", 65), "SITE_OPERATOR_NAME": "a\nb", "SUPPORT_CONTACT": strings.Repeat("x", 201),
 		"DATA_LOCATION": "\x07", "PAGES_DIR": filepath.Join(pages, "missing"), "OFF_USER_AGENT": "приложение/1.0",
+		"FEEDBACK_RETENTION_DAYS": "-1",
 	} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, bad)

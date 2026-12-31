@@ -25,7 +25,8 @@ futures.workspace = true
 gpui.workspace = true
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-gpui-mobile.workspace = true
+# `offscreen`: the screenshot of «Сообщить о проблеме» drawn by the app itself (ADR-0006 §4; src/capture.rs).
+gpui-mobile = { workspace = true, features = ["offscreen"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # gpui-mobile 7548ebc names `packages::camera` and `packages::video_player` in src/ios/platform_view.rs:152,245

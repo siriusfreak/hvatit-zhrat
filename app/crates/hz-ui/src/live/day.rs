@@ -30,15 +30,15 @@ fn days_before(d: Date, n: i64) -> Date {
 /// «как вчера утром» for the meal type of now.
 fn repeat_when(m: MealType) -> &'static str {
     match m {
-        MealType::Breakfast => "как вчера утром",
-        MealType::Lunch => "как вчера днём",
-        MealType::Dinner => "как вчера вечером",
-        MealType::Snack => "как вчера",
+        MealType::Breakfast => t!("как вчера утром", "like yesterday morning"),
+        MealType::Lunch => t!("как вчера днём", "like yesterday afternoon"),
+        MealType::Dinner => t!("как вчера вечером", "like yesterday evening"),
+        MealType::Snack => t!("как вчера", "like yesterday"),
     }
 }
 
 /// The screen's «nothing yet» report of a period that could not be read.
-fn empty_report(period: Period, today: Date) -> Report {
+pub(crate) fn empty_report(period: Period, today: Date) -> Report {
     Report {
         period,
         from: today,
@@ -74,6 +74,12 @@ pub(super) struct RawReport {
 }
 
 impl LiveApp {
+    /// The reports of «Графики» may be behind the server: the one on screen is asked for again, the others when they
+    /// are looked at.
+    pub(super) fn reports_moved(&self, cx: &mut Context<Self>) {
+        self.stores.charts.update(cx, |c, cx| c.outdated(cx));
+    }
+
     // ------------------------------------------------ «Сегодня»
 
     /// `GetDay` of today, the news since the last one read and — with targets — the bank (the formula line names
@@ -83,6 +89,8 @@ impl LiveApp {
         if !self.signed_in() {
             return;
         }
+        // Whatever moved the day (a meal of any day) moved the reports too.
+        self.reports_moved(cx);
         // An answer older than one already on screen is dropped (a pull, a pass and a confirm may overlap).
         self.day_gen += 1;
         let seq = self.day_gen;
@@ -157,10 +165,7 @@ impl LiveApp {
                     a.publish(cx);
                 }
                 // The spinner of a pull ends; what is on screen stays.
-                a.stores.today.update(cx, |t, cx| {
-                    let d = t.day.clone();
-                    t.set_day(d, cx)
-                });
+                a.stores.today.update(cx, |t, cx| t.refresh_ended(cx));
                 if !e.is_offline() && !e.is_unauthenticated() {
                     a.error(e.message, cx);
                 }
@@ -463,13 +468,22 @@ impl LiveApp {
     }
 
     pub(super) fn add_water(&mut self, ml: i32, cx: &mut Context<Self>) {
+        self.add_water_req(
+            pb::AddWaterRequest {
+                ml: ml.clamp(10, 5000),
+                drunk_at: None,
+                source: pb::DataSource::Manual as i32,
+                external_id: String::new(),
+                container_id: 0,
+                fraction: 0.,
+            },
+            cx,
+        );
+    }
+
+    /// `AddWater` (also from a container, ADR-0005): the day's water from its answer.
+    pub(super) fn add_water_req(&mut self, req: pb::AddWaterRequest, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
-        let req = pb::AddWaterRequest {
-            ml: ml.clamp(10, 5000),
-            drunk_at: None,
-            source: pb::DataSource::Manual as i32,
-            external_id: String::new(),
-        };
         let fut = rpc!(core, water.add_water(req));
         self.call(cx, fut, move |a, res, cx| match res {
             Ok(r) => {
@@ -574,14 +588,14 @@ impl LiveApp {
                     .bank
                     .update(cx, |b, cx| b.health_credit(credit, cx));
             } else {
-                let verb = crate::model::Gender::of(&credit.title).past("погасил");
+                let verb = crate::model::Gender::paid_off(&credit.title);
                 self.info(
                     crate::icons::Ic::HeartPulse,
-                    format!(
-                        "{} {verb} {}{}ккал долга",
+                    tf!(
+                        "{} {verb} {} долга",
+                        "{} {verb} {} of debt",
                         credit.title,
-                        crate::fmt::int(credit.repaid),
-                        crate::fmt::NBSP
+                        crate::fmt::kcal(credit.repaid as f64)
                     ),
                     cx,
                 );

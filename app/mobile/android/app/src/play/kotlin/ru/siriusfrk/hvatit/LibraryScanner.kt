@@ -22,7 +22,7 @@ object LibraryScanner {
     suspend fun manageLimited(context: Context) {}
 
     fun scan(context: Context, sinceMs: Long, limit: Int, cursor: String): JSONObject =
-        throw BridgeError.unavailable("Эта версия не просматривает галерею сама: выберите фото или сфотографируйте")
+        throw BridgeError.unavailable(L10n.tr("Эта версия не просматривает галерею сама: выберите фото или сфотографируйте", "This version doesn't browse the gallery by itself: pick photos or take one"))
 
     fun observeChanges(context: Context, onChange: () -> Unit): AutoCloseable? = null
 

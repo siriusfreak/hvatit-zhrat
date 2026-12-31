@@ -3,6 +3,8 @@ package views
 import (
 	"fmt"
 	"time"
+
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 )
 
 // Carry-over (the bot's /carryover, internal/bot/commands.go yesterdayCarry and doCarryover): yesterday's
@@ -106,7 +108,7 @@ func (p CarryPlan) Signed() int {
 	return p.Amount
 }
 
-// SkipMessage explains in Russian why the plan cannot be applied ("" when it can).
+// SkipMessage explains in Russian why the plan cannot be applied ("" when it can): the bot's words.
 func (p CarryPlan) SkipMessage() string {
 	switch p.Skip {
 	case CarrySkipNoTargets:
@@ -120,6 +122,27 @@ func (p CarryPlan) SkipMessage() string {
 	case CarrySkipWithinTolerance:
 		return fmt.Sprintf("Вчера вышло почти по норме (%s при цели %s) — переносить нечего.",
 			KcalString(p.EatenKcal), KcalString(p.TargetKcal))
+	}
+	return ""
+}
+
+// SkipMessageIn is SkipMessage in l: the app's words, Russian ones as the bot's.
+func (p CarryPlan) SkipMessageIn(l i18n.Lang) string {
+	if l != i18n.EN {
+		return p.SkipMessage()
+	}
+	switch p.Skip {
+	case CarrySkipNoTargets:
+		return "Set a daily target in your profile first — there's nothing to compare with yet."
+	case CarrySkipAlreadyCarried:
+		return "Yesterday's balance has already been carried over."
+	case CarrySkipNoEntries:
+		return "Nothing was logged yesterday — nothing to carry over."
+	case CarrySkipIncompleteDay:
+		return "Only one entry yesterday — the day looks incomplete, so I won't carry the shortfall."
+	case CarrySkipWithinTolerance:
+		return fmt.Sprintf("Yesterday was close to target (%s against %s) — nothing to carry over.",
+			l.Unit(p.EatenKcal, "ккал", "kcal"), l.Unit(p.TargetKcal, "ккал", "kcal"))
 	}
 	return ""
 }

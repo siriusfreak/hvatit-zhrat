@@ -16,6 +16,13 @@ import "hvatit/v1/diary.proto";
 // joins the open draft (AddPhotosToDraft). The server processes drafts in the background and
 // publishes every change on WatchDrafts; the app notifies the person, who taps «Подтвердить»
 // (ConfirmDraft) or corrects the draft by text or voice (AmendDraft) or rejects it.
+//
+// Instant edits (docs/app/ADR-0004-instant-edits.md): the AI computes every refinement chip and every answer
+// option of its question as a DraftPatch together with the proposal; pressing one applies it on the server
+// without an AI run (ApplyDraftPatch, or the old ApplyRefinement / AnswerDraftQuestion calls, which do the same
+// when the chosen chip carries a patch). Edits by hand (grams, name, kcal and macros, remove, add, time) are
+// DraftPatch values made by the app. Photos picked, taken or shared by hand may join the draft of the same meal
+// (SubmitPhotoGroupRequest.join_nearby); DetachDraftPhotos splits them off again.
 service CaptureService {
   // One downscaled JPEG/PNG/WebP (≤ 8 MiB; the app sends ≤ 2048 px, HEIC converted on the phone).
   // Idempotent: the same client_photo_id (or the same bytes) returns the stored photo.
@@ -43,10 +50,28 @@ service CaptureService {
   // Text or voice correction of a ready draft; the AI re-runs with the whole draft as context.
   rpc AmendDraft(AmendDraftRequest) returns (AmendDraftResponse);
   rpc AnswerDraftQuestion(AnswerDraftQuestionRequest) returns (AnswerDraftQuestionResponse);
+  // A chip of Draft.refinements. With a patch at the same index of Draft.refinement_patches (id != "") it is
+  // applied at once (no AI; the answer is READY with version + 1, like ApplyDraftPatch(patch_id)); without one
+  // the AI re-runs with the chip's words (PROCESSING). The same holds for AnswerDraftQuestion with an option
+  // that has a patch in DraftQuestion.option_patches (the question is answered and cleared).
   rpc ApplyRefinement(ApplyRefinementRequest) returns (ApplyRefinementResponse);
   rpc AddPhotosToDraft(AddPhotosToDraftRequest) returns (AddPhotosToDraftResponse);
   // Split one cooked batch over N days (2..14) or back to 1. No AI run.
   rpc SetDraftSplit(SetDraftSplitRequest) returns (SetDraftSplitResponse);
+  // Instant edit of a READY draft's proposal, no AI run: a precomputed patch by id (a refinement chip "r<i>",
+  // an answer option "q<i>") or a patch made by the app (an edit by hand). Also fills an empty proposal by hand:
+  // a patch of add_item ops (plus optional set_description / set_eaten_at / set_confidence) on a NEEDS_ANSWER,
+  // NOT_FOOD or FAILED draft makes it READY. `version` must be the draft's current one (STALE_VERSION);
+  // client_op_id makes a repeat after a lost answer return the same result (duplicate = true).
+  // INVALID_ARGUMENT when the patch does not fit the proposal (unknown key, out-of-range numbers).
+  rpc ApplyDraftPatch(ApplyDraftPatchRequest) returns (ApplyDraftPatchResponse);
+  // Reverts the last instant edit (ApplyDraftPatch, or an instant ApplyRefinement / AnswerDraftQuestion) while
+  // nothing else has changed the draft since (Draft.can_undo); otherwise FAILED_PRECONDITION + NOTHING_TO_UNDO.
+  rpc UndoDraftPatch(UndoDraftPatchRequest) returns (UndoDraftPatchResponse);
+  // Splits photos off a draft into a new draft of their own (the undo of a join_nearby, or any photos the person
+  // says are another meal). Both drafts are re-analysed; a draft left with nothing of the person's (an EDIT draft
+  // made only by a join) is rejected and its meal stays as it was.
+  rpc DetachDraftPhotos(DetachDraftPhotosRequest) returns (DetachDraftPhotosResponse);
   rpc RetryDraft(RetryDraftRequest) returns (RetryDraftResponse);
   // Saves the proposal into the diary. `version` must equal the draft's current version
   // (FAILED_PRECONDITION + STALE_VERSION otherwise): the person approves exactly what they saw.
@@ -87,6 +112,11 @@ enum PhotoHint {
   PHOTO_HINT_FOOD = 1;
   PHOTO_HINT_RECEIPT = 2;
   PHOTO_HINT_SCALE = 3; // a bathroom scale display
+  // A drink or a drinking container (ADR-0005), from the library scan: may be water from one of the person's
+  // containers. Old servers treat it as UNSPECIFIED.
+  PHOTO_HINT_DRINK = 4;
+  // The reference photo of a container (AnalyzeContainerPhoto, CreateContainer): never submitted as a draft.
+  PHOTO_HINT_CONTAINER = 5;
 }
 
 message DraftQuestion {
@@ -95,6 +125,86 @@ message DraftQuestion {
   // The option the proposal already assumes (preselected in the app; confirming without answering keeps it);
   // -1 = the proposal assumes none of them.
   int32 default_option = 3;
+  // Parallel to options (same length when the server has patches, else empty): the correction each answer
+  // makes, id "q<i>". id "" = no instant patch for that option (answering re-runs the AI). The default option's
+  // patch has no ops (answering it only clears the question).
+  repeated DraftPatch option_patches = 4;
+}
+
+// A correction of a draft's proposal that the server applies deterministically (ADR-0004). Made by the AI with
+// the proposal (refinement chips, answer options) or by the app (edits by hand). Ops run in order on the
+// proposal's items, addressed by MealItem.key; totals are always recomputed from the items.
+message DraftPatch {
+  // "r0".."r2" (Draft.refinement_patches), "q0".."q3" (DraftQuestion.option_patches); "" in a patch the app sends.
+  string id = 1;
+  // The chip's text, the person's language: «Со сметаной +50 г», «Все 8 (~790 ккал)». Empty in the app's patches.
+  string label = 2;
+  repeated PatchOp ops = 3;
+  // Server-computed: the proposal's totals after this patch, for the chip's caption («+60 ккал»). Ignored in requests.
+  Macros totals = 4;
+}
+
+message PatchOp {
+  oneof op {
+    // The item's mass; kcal and macros scale with it (the item's own density). Grams 1..5000.
+    ItemGrams set_grams = 1;
+    // Multiplies mass, kcal and macros of the named items (none named = every item there is at this op), 0.1..5.
+    ItemScale scale = 2;
+    // Replaces the item with this key (rename, kcal or macros typed by hand, another product): name, grams,
+    // macros as given. key is required; source as given (UNSPECIFIED = USER).
+    MealItem set_item = 3;
+    // Removes the item with this key (the last one cannot go: reject the draft instead).
+    string remove_item = 4;
+    // Appends an item (key ignored: the server assigns the next free one). At most 50 items in a proposal.
+    MealItem add_item = 5;
+    // The meal's hydration, ml (0..5000).
+    int32 set_water_ml = 6;
+    // When the meal was eaten (within the bounds of ConfirmDraft.eaten_at). The meal slot follows from the hour.
+    google.protobuf.Timestamp set_eaten_at = 7;
+    // The proposal's title (≤ 300 runes, not empty).
+    string set_description = 8;
+    Confidence set_confidence = 9;
+    // Water from one of the person's containers (ADR-0005): sets the water of the proposal (Draft.water) and
+    // water_ml = round(volume × fraction), or ml when given. In a water-only draft also the water item's grams.
+    // Old servers answer INVALID_ARGUMENT for it (they never make drafts with Draft.water).
+    WaterPour set_water = 10;
+  }
+}
+
+// An amount of water from a container: container_id 0 = no container (ml required).
+message WaterPour {
+  int64 container_id = 1;
+  double fraction = 2; // 0.05..5 (1 = full, 2 = two of them); 0 = ml given
+  int32 ml = 3; // 10..5000; wins over fraction when both are set
+}
+
+// The water of a draft's proposal (ADR-0005), parallel to proposal.water_ml (always equal to ml).
+message DraftWater {
+  int64 container_id = 1; // 0 = water without a known container
+  string container_name = 2;
+  double fraction = 3; // 0 = ml given directly
+  int32 ml = 4;
+  // Nothing eaten: the proposal is one zero-kcal item «Вода · <container>» of ml grams (old apps show it as a
+  // meal), and confirming writes only a water entry, no meal (Draft.water_ids, meal_ids empty).
+  bool water_only = 5;
+}
+
+message ItemGrams {
+  string key = 1;
+  double grams = 2;
+}
+
+message ItemScale {
+  repeated string keys = 1;
+  double factor = 2;
+}
+
+// Photos that joined a draft by SubmitPhotoGroupRequest.join_nearby (the person took, picked or shared them).
+message DraftJoin {
+  string client_group_id = 1; // the group's own id: DetachDraftPhotos.join_id
+  repeated string photo_keys = 2;
+  DraftOrigin origin = 3;
+  google.protobuf.Timestamp at = 4; // when it joined
 }
 
 message DraftTurn {
@@ -141,6 +251,20 @@ message Draft {
 
   repeated DraftTurn thread = 24; // corrections so far
   PhotoHint hint = 25;
+
+  // Parallel to refinements (same length when the server has patches, else empty): the correction each chip
+  // makes, id "r<i>"; id "" = that chip re-runs the AI (ApplyRefinement).
+  repeated DraftPatch refinement_patches = 26;
+  // Photos the person added by hand that joined this draft (oldest first); each can be split off.
+  repeated DraftJoin joins = 27;
+  // The last change was an instant edit that UndoDraftPatch can revert.
+  bool can_undo = 28;
+
+  // READY: the water of the proposal when it came from a container or is all the draft is (ADR-0005); unset
+  // otherwise (a meal's tea is still only proposal.water_ml).
+  DraftWater water = 29;
+  // CONFIRMED: the water entries written (a water-only draft, or a meal's water from a container).
+  repeated int64 water_ids = 30;
 }
 
 message UploadPhotoRequest {
@@ -163,6 +287,9 @@ message UploadPhotoResponse {
 message GetPhotoRequest {
   string key = 1;
   int32 max_edge = 2; // 0 = original size; typical 320 (lists) / 1280 (viewer)
+  // Only this part of the photo (a container's thumbnail, ADR-0005), then scaled to max_edge; unset or empty =
+  // the whole photo. Old servers ignore it and send the whole photo.
+  NormRect crop = 3;
 }
 
 message GetPhotoResponse {
@@ -178,11 +305,17 @@ message SubmitPhotoGroupRequest {
   string caption = 3; // optional text from the person
   DraftOrigin origin = 4;
   PhotoHint hint = 5;
+  // Join the open draft of the same meal (or a saved meal of that time, as an EDIT draft) instead of making a new
+  // one, when there is one within ±45 min of the photos' capture times (ADR-0004 "Фото вручную"). Only for
+  // CAMERA / GALLERY / SHARE photos with a real capture time; ignored for AUTO. Old servers ignore it.
+  bool join_nearby = 6;
 }
 
 message SubmitPhotoGroupResponse {
-  Draft draft = 1;
+  Draft draft = 1; // the new draft, or the draft the photos joined
   bool duplicate = 2;
+  bool joined = 3; // the photos joined an existing draft (draft.joins names them) instead of making a new one
+  int64 joined_meal_id = 4; // they joined a saved meal: draft is an EDIT draft of it (0 otherwise)
 }
 
 message SubmitTextRequest {
@@ -303,6 +436,48 @@ message SetDraftSplitResponse {
   Draft draft = 1;
 }
 
+message ApplyDraftPatchRequest {
+  int64 draft_id = 1;
+  int32 version = 2;
+  // UUID made by the app per edit: a repeat with the same id after a lost answer returns the result again.
+  string client_op_id = 3;
+  oneof which {
+    string patch_id = 4; // a precomputed patch of the draft: "r<i>" or "q<i>"
+    DraftPatch patch = 5; // an edit by hand (id and label ignored)
+  }
+}
+
+message ApplyDraftPatchResponse {
+  Draft draft = 1; // READY, version + 1, can_undo
+  bool duplicate = 2; // this client_op_id was applied before; draft is the current state
+}
+
+message UndoDraftPatchRequest {
+  int64 draft_id = 1;
+  int32 version = 2; // the version the instant edit produced
+  string client_op_id = 3; // a new UUID; a repeat returns the result again
+}
+
+message UndoDraftPatchResponse {
+  Draft draft = 1;
+}
+
+message DetachDraftPhotosRequest {
+  int64 draft_id = 1;
+  // What to split off: the photos of one join (DraftJoin.client_group_id), or photos by key (join_id wins).
+  // An EDIT draft's own meal photos never move. Splitting off every photo of a photo draft is refused
+  // (INVALID_ARGUMENT: nothing would be split), except an EDIT draft made only by a join, which is then rejected.
+  string join_id = 2;
+  repeated string photo_keys = 3;
+  // Idempotency key of the new draft (a UUID made by the app).
+  string client_group_id = 4;
+}
+
+message DetachDraftPhotosResponse {
+  Draft draft = 1; // the draft the photos left: re-analysed (QUEUED), or REJECTED when nothing of its own remains
+  Draft detached = 2; // the new draft of those photos (QUEUED; never joins anything by itself)
+}
+
 message RetryDraftRequest {
   int64 draft_id = 1;
 }
@@ -319,8 +494,9 @@ message ConfirmDraftRequest {
 
 message ConfirmDraftResponse {
   Draft draft = 1; // CONFIRMED with meal_ids
-  repeated Meal meals = 2;
-  Day day = 3; // the day of the (first) meal after saving
+  repeated Meal meals = 2; // empty for a water-only draft
+  Day day = 3; // the day of the (first) meal, or of the water, after saving
+  repeated WaterEntry water = 4; // the water entries written (Draft.water_ids)
 }
 
 message DraftRef {
@@ -337,6 +513,7 @@ message ConfirmDraftResult {
   bool ok = 2;
   string error = 3; // Russian message when !ok
   repeated int64 meal_ids = 4;
+  repeated int64 water_ids = 5;
 }
 
 message ConfirmDraftsResponse {

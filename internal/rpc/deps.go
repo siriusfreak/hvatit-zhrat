@@ -1,7 +1,8 @@
 // Package rpc is the gRPC API of the app (proto/hvatit/v1). One file per service; server.go wires them.
 // Every handler reads the caller with CallerFrom(ctx) (set by the auth interceptor) and must scope all data
-// access by Caller.UserID; errors go through Status/StatusReason so the app gets a Russian message and the
-// machine reason in the `hz-reason` trailer.
+// access by Caller.UserID; errors go through Status/StatusReason so the app gets a message in the person's
+// language (internal/i18n: `hz-locale` of the call, else the account's) and the machine reason in the
+// `hz-reason` trailer; the outermost interceptor marks such messages with the `hz-lang` trailer.
 package rpc
 
 import (
@@ -20,6 +21,8 @@ import (
 	"github.com/siriusfreak/hvatit-zhrat/internal/agent"
 	"github.com/siriusfreak/hvatit-zhrat/internal/diary"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/feedback"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/speech/whisper"
 	"github.com/siriusfreak/hvatit-zhrat/internal/storage/objects"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
@@ -33,6 +36,8 @@ type Deps struct {
 	STT     *whisper.Client     // nil = voice disabled
 	Drafts  *diary.Service
 	Log     *slog.Logger
+	// Foods finds packaged products for SearchFoods (Open Food Facts); nil = history and purchases only.
+	Foods FoodSearcher
 
 	Version       string // server version for GetServerInfo
 	PublicBaseURL string // PUBLIC_BASE_URL, e.g. https://food.example.org: pages and invites name it
@@ -113,6 +118,9 @@ type TelegramHooks interface {
 	NotifyAdminsNewAccount(ctx context.Context, who accounts.Newcomer) error
 	// Announce sends text to every approved Telegram user; returns sent and failed counts.
 	Announce(ctx context.Context, text string) (sent, failed int, err error)
+	// NotifyAdminsFeedback tells the administrators of a new report (ADR-0006 §6), with its screenshot when there
+	// is one. Nothing is sent without administrators in TELEGRAM_ADMIN_USERS.
+	NotifyAdminsFeedback(ctx context.Context, n feedback.Notice) error
 }
 
 // Caller is the authenticated person of a request.
@@ -126,6 +134,7 @@ type Caller struct {
 	IsAdmin  bool
 	Roles    []string
 	Timezone string    // users.timezone (IANA); use LoadLocation(Timezone)
+	Locale   string    // users.locale: "ru" | "en", "" = never set; the call's language is i18n.From(ctx)
 	TokenExp time.Time // access-token expiry; long streams end with UNAUTHENTICATED at this moment (zero: never)
 	Consent  bool      // users.ai_consent_at is set (CaptureService refuses AI inputs without it)
 	// Session is the hash of the device session's token (HZ_AUTH=local; nil otherwise): SignOut ends it.
@@ -147,12 +156,12 @@ func CallerFrom(ctx context.Context) (Caller, bool) {
 func MustCaller(ctx context.Context) (Caller, error) {
 	c, ok := CallerFrom(ctx)
 	if !ok || c.UserID == 0 {
-		return Caller{}, status.Error(codes.Unauthenticated, "нужно войти")
+		return Caller{}, status.Error(codes.Unauthenticated, i18n.Tr(ctx, "нужно войти", "please sign in"))
 	}
 	return c, nil
 }
 
-// StatusReason builds a gRPC error with a Russian message and sets the `hz-reason` trailer.
+// StatusReason builds a gRPC error with a message for the person and sets the `hz-reason` trailer.
 func StatusReason(ctx context.Context, code codes.Code, reason hzv1.Reason, msg string) error {
 	if reason != hzv1.Reason_REASON_UNSPECIFIED {
 		name := hzv1.Reason_name[int32(reason)]
@@ -169,5 +178,5 @@ func (d *Deps) Internal(ctx context.Context, what string, err error) error {
 	if d.Log != nil {
 		d.Log.ErrorContext(ctx, "rpc: "+what, "err", err)
 	}
-	return status.Error(codes.Internal, "ошибка сервера, попробуйте ещё раз")
+	return status.Error(codes.Internal, i18n.Tr(ctx, "ошибка сервера, попробуйте ещё раз", "server error, please try again"))
 }

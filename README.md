@@ -17,7 +17,7 @@ decides on the device what is food, a receipt or a scale; selfies, screenshots a
 the photos of one meal, and sends them to the server. The server's AI recognises the dishes and drafts the entry:
 dishes, grams, calories, protein, fat, carbohydrates and fibre, with a question when it is unsure ("all seven
 syrniki, or five?"). A notification says what was found; you check the draft, correct it in words or by voice if
-needed, and tap «Подтвердить». Or let confident drafts confirm themselves after a few hours.
+needed, and tap «Записать». Or let confident drafts confirm themselves after a few hours.
 
 One server is one diary service for its own people: a family, friends, a team. The app connects to any compatible
 server; the official build starts on the author's, and the sign-in screen switches to yours.
@@ -26,7 +26,7 @@ server; the official build starts on the author's, and the sign-in screen switch
 
 - **The photo loop:** automatic scanning of the gallery (iOS PhotoKit and Vision, Android MediaStore and ML Kit),
   grouping by capture time, upload of only food, receipts and scales, drafts arriving live over a gRPC stream,
-  «Подтвердить все» from the inbox or from the notification, optional auto-confirm.
+  «Записать все» from the inbox or from the notification, optional auto-confirm.
 - **Other ways in:** the camera, the photo picker, sharing from other apps, a meal in words ("buckwheat with a
   cutlet"), voice notes, repeating a meal.
 - **Corrections in plain language:** "it was turkey, not chicken" re-runs the AI on the draft; refinement chips
@@ -65,7 +65,7 @@ new photos in the library
                                                             receipts, optional web search
                                                           → ready / needs an answer / not food / receipt
   «Нашлось»: the draft, live              ◄── stream ──  CaptureService.WatchDrafts (Postgres NOTIFY)
-  «Подтвердить» (or a correction)         ── gRPC ──►    ConfirmDraft → meals, water, Health sync feed
+  «Записать» (or a correction)         ── gRPC ──►    ConfirmDraft → meals, water, Health sync feed
   Apple Health / Health Connect, reminders
 ```
 
@@ -74,7 +74,7 @@ new photos in the library
 | Part | What |
 |---|---|
 | `app/crates/hz-core` | the app's core without UI: gRPC client (tonic, rustls), sign-in (invites, OIDC with PKCE), the photo pipeline, Health sync, the reminder planner, storage, the platform traits |
-| `app/crates/hz-ui` | the interface on [gpui](https://github.com/zed-industries/zed) and gpui-component: the «Кухонный стол» design system ([DESIGN.md](docs/app/DESIGN.md)), 40 screens, state |
+| `app/crates/hz-ui` | the interface on [gpui](https://github.com/zed-industries/zed) and gpui-component: the «Эмаль» design system ([DESIGN.md](docs/app/DESIGN.md)), 40 screens, state |
 | `app/crates/hz-mobile`, `app/mobile` | the iOS (Swift) and Android (Kotlin) shells on [gpui-mobile](https://github.com/longbridge/gpui-mobile): thin bridges to HealthKit, PhotoKit, Health Connect, MediaStore, notifications, the keychain ([BRIDGE.md](app/mobile/BRIDGE.md)) |
 | `app/crates/hz-desktop` | a macOS shell for development: the phone layout in a window, a screen gallery, scripted end-to-end runs |
 | `proto/hvatit/v1` | the gRPC contract (buf; Go code generated into `gen/go`, Rust compiles the same protos) |
@@ -172,7 +172,7 @@ Bug reports, ideas and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING
 фото (селфи, скриншоты, котики) телефон не покидают. Снимки одного приёма собираются в группу и уходят на сервер,
 ИИ на сервере распознаёт блюда и собирает черновик — блюда, граммы, калории, белки, жиры, углеводы и клетчатку, а
 если сомневается, задаёт вопрос («все семь сырников или пять?»). Уведомление говорит, что нашлось; черновик
-проверяют, при необходимости поправляют словами или голосом и нажимают «Подтвердить» — или включают
+проверяют, при необходимости поправляют словами или голосом и нажимают «Записать» — или включают
 автоподтверждение уверенных черновиков.
 
 Ещё: еда словами и голосом, чеки в журнал покупок (в калории не идут, но подсказывают ИИ, какой был хлеб), нормы

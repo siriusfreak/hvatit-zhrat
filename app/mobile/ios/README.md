@@ -10,7 +10,7 @@ project.yml              XcodeGen spec (Hvatit.xcodeproj is generated, not in gi
 Info.plist               Russian purpose strings, scene manifest, background modes, URL scheme
 Hvatit.entitlements      HealthKit (+ background delivery)
 PrivacyInfo.xcprivacy    required-reason APIs and collected data (App Store)
-Assets.xcassets          AppIcon (placeholder from icon/icon.svg), LaunchBackground (the design's `bg`: F4EBDD / 1A1613)
+Assets.xcassets          AppIcon (placeholder from icon/icon.svg), LaunchBackground (the design's `bg`: E6ECF2 / 0E1422)
 App/                     AppDelegate, SceneDelegate (+ deep links), GPUIRuntime (gpui view, display link, chrome)
 Bridge/                  hz_native_call dispatcher and one file per op family (app, auth, secure, photos, picker,
                          health, notify, bg, audio), PhotoClassifier (Vision), logging
@@ -60,16 +60,18 @@ the Apple operating system", which App Store Connect treats as exempt everywhere
 1. `AppDelegate.didFinishLaunching` (every launch, also background ones: a BGTask, a notification action) →
    `hz_ios_will_finish_launching()` (logger to os_log, panic hook, paths, tokio runtime, channel, event bus), then
    BGTaskScheduler launch handlers for `ru.siriusfrk.hvatit.refresh` / `.scan` and the notification delegate with
-   the categories (`drafts` carries «Подтвердить все», id `confirm_all`).
+   the categories (`drafts` carries «Записать все», id `confirm_all`).
 2. `SceneDelegate.scene(_:willConnectTo:)` → `UIWindow(windowScene:)` with `HostViewController`;
    `GPUIRuntime.start()` calls `hz_ios_register_app()`, which builds gpui's `Application` itself (embedded mode,
    with the app's `AssetSource`: gpui-mobile's `run_app()` has no `with_assets`) and opens the main window with
    `hz_ui::build_root`. Swift takes the window (`gpui_ios_get_window`) and its controller, adds it as a child.
 3. Frames: a `CADisplayLink` calls `gpui_ios_request_frame`; when gpui has nothing to draw the link pauses, and gpui's
    frame waker resumes it. No GPU work in the background: the link is invalidated in `sceneDidEnterBackground`.
-4. Safe areas: the gpui view sits inside the safe area and above `keyboardLayoutGuide`, so nothing hides under the
-   notch, the home indicator or the keyboard. The margins are painted in the gpui theme's background, which Rust
-   reports (`hz_ios_set_chrome`, also on every theme change); the status bar style follows its luminance.
+4. Safe areas: the gpui view fills the screen, as the design draws the pages (a photo under the clock, the tab bar down
+   to the edge). What the status bar, the home indicator and the keyboard (`keyboardLayoutGuide`) cover goes to Rust
+   as insets (`hz_ios_insets` → `hz_ui::platform::set_insets`), and the screens keep their content inside them. The
+   colour under the view is the gpui theme's (`hz_ios_set_chrome`); the status bar's glyphs follow the page
+   (`app.status_bar`). gpui-mobile follows neither the system's dark theme nor «Reduce Motion»: `hz_ios_system`.
 5. Scene life cycle → gpui (`gpui_ios_will_enter_foreground`, `…did_become_active`, `…will_resign_active`,
    `…did_enter_background`, `…will_terminate`) and → Rust as `lifecycle` events (`foreground` on
    willEnterForeground, `background` on didEnterBackground: no event for system sheets that only resign active).
@@ -90,14 +92,19 @@ per family (HealthKit authorization → `denied`, a locked database → `unavail
 → `cancelled`, …). Messages are Russian: they can reach the person.
 
 Private helpers between the two sides of this package (not part of BRIDGE.md): `hz_ios_log` (Rust's log → os_log),
-`hz_ios_set_chrome`, `hz_ios_keyboard` (`app.keyboard` → gpui-mobile's text view, main thread), `hz_ios_bg_done`,
-`hz_ios_notification_action` (headless «Подтвердить все»), and the selftest's ops `selftest.snapshot` /
+`hz_ios_set_chrome`, `hz_ios_insets`, `hz_ios_system`, `hz_ios_keyboard` (`app.keyboard` from off the main thread → gpui-mobile's text view),
+`hz_ios_reload_keyboard` (another layout for a keyboard that is up: letters ↔ digits), `hz_ios_return` (Return, below), `hz_ios_bg_done`,
+`hz_ios_notification_action` (headless «Записать все»), and the selftest's ops `selftest.snapshot` /
 `selftest.restore`, registered only in selftest launches.
 
 Logs: Rust's lines reach os_log as public text, so the logger lets only warnings and errors through from crates
 that log content at info level: gpui-mobile logs every typed text (`Text input: "…"`), key and opened link there.
 A link is logged without its query (`event: deeplink ru.siriusfrk.hvatit:///link?…`); an event that does not parse
 is logged by its type and field names only.
+
+Return: gpui-mobile's hidden text view passes it on as a line break, which a field of one line drops. `ReturnKey`
+(App/GPUIRuntime.swift) puts itself before that view's `insertText:` and asks `hz_ios_return()` first: Enter for a field of
+one line or a composer (`hz_ui::keyboard::press_return`), otherwise the line break goes on as before.
 
 Notes per family:
 
@@ -148,7 +155,7 @@ Notes per family:
   re-submits a 3-hour refresh, then `hz_ios_bg_run` runs `hz_core::background::run` with the task's deadline
   (refresh 25 s, processing 4 min) and answers `hz_ios_bg_done(token, report.ok())`; expiration completes the task
   with `false`. The simulator never runs BG tasks: `bg.schedule` there is `unavailable`.
-- **«Подтвердить все»** — the `drafts` category's action runs without opening the app (`authenticationRequired`),
+- **«Записать все»** — the `drafts` category's action runs without opening the app (`authenticationRequired`),
   and in exactly one place. With a scene in front: the `notification` event, for the UI (hz-core
   `Core::handle_event`). Without one: the delegate hands the action to `hz_ios_notification_action`
   (`hz_core::background::handle_notification`: exactly the drafts the notification named) and posts no event, since
@@ -205,7 +212,7 @@ with `TEST_RUNNER_HZ_TRACE_TEXT=…` prints matching elements on every pass. Kno
 (SafariViewService) reports its close button in sheet-relative coordinates and XCUITest rarely sees that process in
 front, so `auth.start` → `cancelled` passes only some runs; a manual tap on ✕ does the same.
 
-`testNotificationAction` taps «Подтвердить все» on a pushed `drafts` banner (long press, then the action), with the
+`testNotificationAction` taps «Записать все» on a pushed `drafts` banner (long press, then the action), with the
 app sent home (`TEST_RUNNER_HZ_ACTION_SCENE=background`: the headless path) or open (the event path). It waits for a
 banner containing `TEST_RUNNER_HZ_TAP_TEXT`; push one once the test prints `HZTAP ready`:
 
@@ -248,7 +255,8 @@ The pieces, all absent from other builds (`--e2e` = hz-mobile's cargo feature `e
 - **Where to tap.** gpui draws everything, so XCUITest sees no buttons. `xcrun simctl spawn <udid> notifyutil -p
   ru.siriusfrk.hvatit.e2e.marks` makes the app draw a frame and write the bounds of hz-ui's e2e marks (the names the
   desktop e2e clicks) to `Library/Caches/hz-e2e/marks.json` of its data container, in the window's points
-  (`hz-mobile/src/ios/e2e.rs`, `Bridge/E2E.swift`). Nothing runs between requests.
+  (`hz-mobile/src/ios/e2e.rs`, `Bridge/E2E.swift`). Nothing runs between requests. `focused-field` is the field the
+  keyboard is up for.
 - **What the app left in the system.** `…notifyutil -p ru.siriusfrk.hvatit.e2e.inspect` writes
   `Library/Caches/hz-e2e/inspect.json`: the app's own food correlations and water in HealthKit (sync id, version,
   nutrients) and the pending and delivered notifications as UNUserNotificationCenter holds them.
@@ -261,7 +269,7 @@ The pieces, all absent from other builds (`--e2e` = hz-mobile's cargo feature `e
   scrolls a mark into view first and keeps taps off the tab bar and the dock.
 
 `run.py` starts the driver itself (the account is never in the driver's environment), and stops it at the end.
-Against a shared test account it confirms with «Подтвердить все» only when every open draft is its own.
+Against a shared test account it confirms with «Записать все» only when every open draft is its own.
 
 Simulator traps seen in iOS 27.3:
 

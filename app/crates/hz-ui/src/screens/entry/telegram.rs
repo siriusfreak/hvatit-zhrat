@@ -11,28 +11,29 @@
 //! toast «Готово: 412 приёмов здесь»), «Начать с чистого листа».
 
 use gpui::{
-    AppContext as _, BoxShadow, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    AppContext as _, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hz_core::platform::KeyboardKind;
 
 use crate::{
+    components::thread::my_bubble,
     components::{
         Btn, BtnKind, BtnSize, col,
         field::{key_complete, normalize_key},
         hit_pad, row, spinner, text,
     },
-    design::{BODY, BUTTON_L, CAPTION, H1, LABEL, NUM_M, R_LG, R_XL, look, sh_btn},
+    design::{BODY, BUTTON_L, CAPTION, H1, LABEL, NUM_M, R_LG, R_XL, R_XS, look, sh_focus},
     icons::{Ic, icon, icon_w},
+    keyboard::{KeepsKeyboard as _, SoftField as _},
     marks,
-    platform::{keyboard, keyboard_down_on_release},
     screens::{
         onboarding::{
             flow,
-            kit::{self, bottom, centred, dots, screen, top},
+            kit::{self, bottom, centred, dots, screen_with, top},
         },
         settings::account::{AccountEvent, AccountStore, Busy, LinkPhase, Step},
     },
@@ -132,8 +133,14 @@ impl CodeFormat {
     /// Under the field when a pasted text holds no code.
     pub fn not_code(self) -> &'static str {
         match self {
-            CodeFormat::TelegramKey => "Здесь нет ключа из бота — он выглядит так: 7K3M-Q9PX.",
-            CodeFormat::Invite => "Здесь нет кода приглашения — он выглядит так: K7QM-3XPV-9DNA.",
+            CodeFormat::TelegramKey => t!(
+                "Здесь нет ключа из бота — он выглядит так: 7K3M-Q9PX.",
+                "There's no bot key here. It looks like this: 7K3M-Q9PX."
+            ),
+            CodeFormat::Invite => t!(
+                "Здесь нет кода приглашения — он выглядит так: K7QM-3XPV-9DNA.",
+                "There's no invite code here. It looks like this: K7QM-3XPV-9DNA."
+            ),
         }
     }
 
@@ -167,8 +174,6 @@ pub struct KeyField {
     /// The key as it stands (normalised): a paste without a code leaves it.
     value: String,
     focus: FocusHandle,
-    /// The field has the focus (and raised the keyboard).
-    focused: bool,
     failed: bool,
     _subs: Vec<Subscription>,
 }
@@ -197,16 +202,7 @@ impl KeyField {
             &input,
             window,
             |this, input, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Focus => {
-                    this.focused = true;
-                    keyboard(cx, true, KeyboardKind::Default);
-                    cx.notify();
-                }
-                InputEvent::Blur => {
-                    this.focused = false;
-                    keyboard(cx, false, KeyboardKind::Default);
-                    cx.notify();
-                }
+                InputEvent::Focus | InputEvent::Blur => {}
                 InputEvent::Change => {
                     let raw = input.read(cx).value().to_string();
                     // More than one symbol at once is a paste (the system's, into the field): the code is looked
@@ -232,16 +228,14 @@ impl KeyField {
                     });
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => {}
+                InputEvent::PressEnter { .. } => window.blur(cx),
             },
         );
-        keyboard_down_on_release(cx, |this: &Self| this.focused);
         Self {
             input,
             format,
             value: String::new(),
             focus,
-            focused: false,
             failed: false,
             _subs: vec![sub],
         }
@@ -331,11 +325,12 @@ impl Render for KeyField {
                 .cursor_pointer()
                 .role(Role::Button)
                 .aria_label(match self.format {
-                    CodeFormat::TelegramKey => "Стереть ключ",
-                    CodeFormat::Invite => "Стереть код",
+                    CodeFormat::TelegramKey => t!("Стереть ключ", "Clear the key"),
+                    CodeFormat::Invite => t!("Стереть код", "Clear the code"),
                 })
                 .child(icon(Ic::CircleX, 20., p.bad_ink))
                 .child(marks::mark(format!("{prefix}-clear")))
+                .keeps_keyboard()
                 .on_click(cx.listener(Self::clear))
                 .into_any_element()
         } else {
@@ -350,9 +345,9 @@ impl Render for KeyField {
             // With large text the word would push the key out of the field: the icon alone, named for the screen
             // reader.
             if l.large_text() {
-                paste.a11y("Вставить").into_any_element()
+                paste.a11y(t!("Вставить", "Paste")).into_any_element()
             } else {
-                paste.label("Вставить").into_any_element()
+                paste.label(t!("Вставить", "Paste")).into_any_element()
             }
         };
         l.role(row(), NUM_M)
@@ -367,15 +362,7 @@ impl Render for KeyField {
             .border(px(edge_w))
             .border_color(edge_c)
             .text_color(p.ink)
-            .when(focused && !self.failed, |d| {
-                d.shadow(vec![BoxShadow {
-                    color: p.accent_tint,
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(4.),
-                    inset: false,
-                }])
-            })
+            .when(focused && !self.failed, |d| d.shadow(sh_focus(&p)))
             .child(
                 div().flex_1().min_w_0().child(
                     l.role(Input::new(&self.input).appearance(false), NUM_M)
@@ -386,6 +373,7 @@ impl Render for KeyField {
             )
             .child(end)
             .child(marks::mark(format!("{prefix}-field")))
+            .soft_field(&self.input, KeyboardKind::Default)
     }
 }
 
@@ -402,7 +390,12 @@ pub struct TelegramScreen {
 }
 
 /// Under the key field when typed letters cannot be in a key (they were dropped).
-pub const LATIN_ONLY: &str = "В ключе только латинские буквы и цифры — переключи раскладку.";
+pub fn latin_only() -> &'static str {
+    t!(
+        "В ключе только латинские буквы и цифры — переключи раскладку.",
+        "A key has only Latin letters and digits: switch your keyboard layout."
+    )
+}
 
 impl TelegramScreen {
     pub fn new(
@@ -504,53 +497,32 @@ impl Render for TelegramScreen {
             .gap(px(8.))
             .rounded(px(R_LG))
             .bg(p.subtle)
+            .child(my_bubble(&l, "/app", None))
             .child(
-                row().justify_end().child(
-                    text(&l, BODY, p.ink, "/app")
-                        .px(px(12.))
-                        .py(px(6.))
-                        .bg(p.accent_tint)
-                        .rounded_tl(px(16.))
-                        .rounded_tr(px(4.))
-                        .rounded_bl(px(16.))
-                        .rounded_br(px(16.)),
-                ),
-            )
-            .child(
-                row()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .size(px(30.))
-                            .flex_none()
-                            .rounded(px(15.))
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.line)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Ic::ChefHat, 16., p.accent_ink)),
-                    )
-                    .child(
-                        col()
-                            .px(px(12.))
-                            .py(px(10.))
-                            .bg(p.surface)
-                            .rounded_tl(px(4.))
-                            .rounded_tr(px(16.))
-                            .rounded_bl(px(16.))
-                            .rounded_br(px(16.))
-                            .child(text(&l, CAPTION, p.ink2, "Ключ для приложения:"))
-                            .child(text(&l, NUM_M, p.ink, "7K3M-Q9PX").my(px(2.)))
-                            .child(text(
-                                &l,
-                                CAPTION,
-                                p.ink3,
+                row().items_end().gap(px(8.)).child(
+                    col()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .bg(p.surface)
+                        .rounded(px(R_XL))
+                        .rounded_bl(px(R_XS))
+                        .child(text(
+                            &l,
+                            CAPTION,
+                            p.ink2,
+                            t!("Ключ для приложения:", "Key for the app:"),
+                        ))
+                        .child(text(&l, NUM_M, p.ink, "7K3M-Q9PX").my(px(2.)))
+                        .child(text(
+                            &l,
+                            CAPTION,
+                            p.ink3,
+                            t!(
                                 "Действует 15\u{00A0}минут, один раз.",
-                            )),
-                    ),
+                                "Works once, for 15\u{00A0}minutes."
+                            ),
+                        )),
+                ),
             );
 
         let result = match &phase {
@@ -585,7 +557,12 @@ impl Render for TelegramScreen {
                     .mt(px(10.))
                     .gap(px(8.))
                     .child(spinner(&l, "telegram-checking", 18., p.ink3))
-                    .child(text(&l, CAPTION, p.ink3, "Ищу дневник…")),
+                    .child(text(
+                        &l,
+                        CAPTION,
+                        p.ink3,
+                        t!("Ищу дневник…", "Looking for your diary…"),
+                    )),
             ),
             LinkPhase::Idle if self.not_code => Some(
                 col().mt(px(6.)).child(
@@ -594,11 +571,12 @@ impl Render for TelegramScreen {
                         .child(marks::mark("telegram-not-code")),
                 ),
             ),
-            LinkPhase::Idle if self.foreign => Some(
-                col()
-                    .mt(px(6.))
-                    .child(text(&l, CAPTION, p.ink2, LATIN_ONLY)),
-            ),
+            LinkPhase::Idle if self.foreign => Some(col().mt(px(6.)).child(text(
+                &l,
+                CAPTION,
+                p.ink2,
+                latin_only(),
+            ))),
             LinkPhase::Idle => None,
         };
 
@@ -612,16 +590,15 @@ impl Render for TelegramScreen {
                 .w_full()
                 .justify_center()
                 .gap(px(8.))
-                .rounded(px(R_XL))
+                .rounded(px(28.))
                 .bg(p.accent)
-                .shadow(sh_btn(&p))
                 .text_color(p.accent_on)
                 .child(spinner(&l, "telegram-moving", 20., p.accent_on))
-                .child("Переношу…")
+                .child(t!("Переношу…", "Moving…"))
                 .into_any_element()
         } else {
             Btn::new("telegram-transfer", BtnKind::Primary, BtnSize::L)
-                .label("Перенести данные")
+                .label(t!("Перенести данные", "Move my data"))
                 .block()
                 .disabled(!ready)
                 .mark("telegram-transfer")
@@ -629,7 +606,7 @@ impl Render for TelegramScreen {
                 .into_any_element()
         };
         let fresh = Btn::new("telegram-fresh", BtnKind::Tertiary, BtnSize::M)
-            .label("Начать с чистого листа")
+            .label(t!("Начать с чистого листа", "Start from scratch"))
             .mark("telegram-fresh")
             .on_click(cx.listener(Self::fresh));
 
@@ -637,18 +614,22 @@ impl Render for TelegramScreen {
             .flex_1()
             .px(px(20.))
             .pt(px(8.))
-            .child(text(&l, H1, p.ink, "Переезд из Telegram"))
+            .child(text(&l, H1, p.ink, t!("Переезд из Telegram", "Moving from Telegram")))
             .child(
                 text(
                     &l,
                     BODY,
                     p.ink2,
-                    "Всё, что записано в боте, переедет сюда: еда, норма, банк и чеки. Бот продолжит работать.",
+                    t!(
+                        "Всё, что записано в боте, переедет сюда: еда, норма, банк и чеки. Бот продолжит работать.",
+                        "Everything you logged in the bot moves here: food, target, bank and receipts. The bot keeps \
+                         working."
+                    ),
                 )
                 .mt(px(8.)),
             )
             .child(chat)
-            .child(text(&l, LABEL, p.ink2, "Ключ из бота").mt(px(18.)))
+            .child(text(&l, LABEL, p.ink2, t!("Ключ из бота", "Key from the bot")).mt(px(18.)))
             .child(div().mt(px(6.)).child(self.field.clone()))
             .children(result)
             .child(
@@ -656,16 +637,15 @@ impl Render for TelegramScreen {
                     &l,
                     CAPTION,
                     p.ink3,
-                    "Ключ одноразовый и живёт 15\u{00A0}минут. В боте ничего не удалится.",
+                    t!(
+                        "Ключ одноразовый и живёт 15\u{00A0}минут. В боте ничего не удалится.",
+                        "The key works once and lasts 15\u{00A0}minutes. Nothing is deleted in the bot."
+                    ),
                 )
                 .mt(px(10.)),
-            )
-            .child(
-                bottom(cx, 20., 40.)
-                    .child(primary)
-                    .child(centred(fresh)),
             );
-        screen("telegram", &l, top_bar, body, cx)
+        let foot = bottom(cx, 20., 40.).child(primary).child(centred(fresh));
+        screen_with("telegram", &l, top_bar, body, foot, cx)
     }
 }
 

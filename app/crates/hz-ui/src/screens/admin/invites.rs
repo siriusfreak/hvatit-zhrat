@@ -16,9 +16,10 @@ use hz_core::platform::KeyboardKind;
 use crate::{
     components::{
         Btn, BtnKind, BtnSize, col,
-        controls::toggle,
+        controls::{fitted, toggle},
+        dateline,
         field::{FieldEvent, TextField},
-        overline, row, text,
+        row, text,
     },
     design::{BODY, CAPTION, LABEL, Look, NUM_L, R_LG, look},
     icons::Ic,
@@ -42,7 +43,7 @@ pub fn section(l: &Look, env: &Env, gap: f32, cx: &gpui::App) -> Div {
     let nav = env.nav.clone();
     let open = account.clone();
     let invite = Btn::new("admin-invite", BtnKind::Tint, BtnSize::M)
-        .label("Пригласить")
+        .label(t!("Пригласить", "Invite"))
         .icon(Ic::Plus)
         .block()
         .mark("admin-invite")
@@ -51,17 +52,28 @@ pub fn section(l: &Look, env: &Env, gap: f32, cx: &gpui::App) -> Div {
             nav.update(cx, |n, cx| n.open_sheet(Sheet::CreateInvite, cx));
         });
     let list: AnyElement = match invites {
-        None => text(l, CAPTION, p.ink3, "Читаю приглашения…")
-            .px(px(4.))
-            .into_any_element(),
+        None => text(
+            l,
+            CAPTION,
+            p.ink3,
+            t!("Читаю приглашения…", "Loading invites…"),
+        )
+        .px(px(4.))
+        .into_any_element(),
         Some(v) if v.is_empty() => rows(
             l,
             vec![
-                SRow::new("admin-invites-none", "Открытых приглашений нет")
-                    .icon(Ic::KeyRound)
-                    .title_color(p.ink2)
-                    .subtitle("код открывает вход одному человеку, один раз")
-                    .mark("admin-invites-none"),
+                SRow::new(
+                    "admin-invites-none",
+                    t!("Открытых приглашений нет", "No open invites"),
+                )
+                .icon(Ic::KeyRound)
+                .title_color(p.ink2)
+                .subtitle(t!(
+                    "код открывает вход одному человеку, один раз",
+                    "a code lets one person in, once"
+                ))
+                .mark("admin-invites-none"),
             ],
         )
         .into_any_element(),
@@ -81,8 +93,12 @@ pub fn section(l: &Look, env: &Env, gap: f32, cx: &gpui::App) -> Div {
                                 BtnKind::DangerText,
                                 BtnSize::S,
                             )
-                            .label("Отозвать")
-                            .a11y(format!("Отозвать приглашение «{}»", i.title()))
+                            .label(t!("Отозвать", "Revoke"))
+                            .a11y(tf!(
+                                "Отозвать приглашение «{}»",
+                                "Revoke the invite “{}”",
+                                i.title()
+                            ))
                             .mark(format!("invite-revoke-{id}"))
                             .on_click(move |_, _, cx| {
                                 account.update(cx, |a, cx| a.revoke_invite(id, cx))
@@ -96,7 +112,7 @@ pub fn section(l: &Look, env: &Env, gap: f32, cx: &gpui::App) -> Div {
     sectioned_in(
         l,
         gap,
-        "приглашения",
+        t!("приглашения", "invites"),
         None,
         col().gap(px(8.)).child(invite).child(list),
     )
@@ -115,7 +131,7 @@ impl InviteSheet {
         let account = kit::account(&env);
         let start = account.read(cx).invite_form.name.clone();
         let name = cx.new(|cx| {
-            let mut f = TextField::new("Мама", KeyboardKind::Default, window, cx);
+            let mut f = TextField::new(t!("Мама", "Mom"), KeyboardKind::Default, window, cx);
             if !start.is_empty() {
                 f.set_value(&start, window, cx);
             }
@@ -151,12 +167,16 @@ impl InviteSheet {
                 l,
                 BODY,
                 p.ink2,
-                "Код откроет вход в твой аккаунт: на втором телефоне — или здесь, после выхода. Сохрани его: он \
-                 показывается один раз. Действует 7\u{00A0}дней.",
+                t!(
+                    "Код откроет вход в твой аккаунт: на втором телефоне — или здесь, после выхода. Сохрани его: он \
+                     показывается один раз. Действует 7\u{00A0}дней.",
+                    "The code signs you into your account: on a second phone, or here after signing out. Keep it: \
+                     it's shown only once. Valid for 7\u{00A0}days."
+                ),
             ))
             .child(
                 Btn::new("invite-create", BtnKind::Primary, BtnSize::M)
-                    .label("Создать код")
+                    .label(t!("Создать код", "Create a code"))
                     .icon(Ic::KeyRound)
                     .block()
                     .busy(busy)
@@ -188,7 +208,10 @@ impl InviteSheet {
                 l,
                 BODY,
                 p.ink2,
-                "Код откроет вход на этот сервер одному человеку — новый аккаунт. Действует 7\u{00A0}дней.",
+                t!(
+                    "Код откроет вход на этот сервер одному человеку — новый аккаунт. Действует 7\u{00A0}дней.",
+                    "The code lets one person onto this server with a new account. Valid for 7\u{00A0}days."
+                ),
             ))
             .child(
                 col()
@@ -196,8 +219,8 @@ impl InviteSheet {
                     .child(
                         row()
                             .justify_between()
-                            .child(text(l, LABEL, p.ink2, "Имя"))
-                            .child(text(l, CAPTION, p.ink3, "необязательно")),
+                            .child(text(l, LABEL, p.ink2, t!("Имя", "Name")))
+                            .child(text(l, CAPTION, p.ink3, t!("необязательно", "optional"))),
                     )
                     .child(marks::marked("invite-name", self.name.clone())),
             )
@@ -209,12 +232,15 @@ impl InviteSheet {
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(text(l, BODY, p.ink, "Администратор"))
+                            .child(text(l, BODY, p.ink, t!("Администратор", "Admin")))
                             .child(text(
                                 l,
                                 CAPTION,
                                 p.ink3,
-                                "сможет приглашать людей и закрывать доступ",
+                                t!(
+                                    "сможет приглашать людей и закрывать доступ",
+                                    "can invite and block people"
+                                ),
                             )),
                     )
                     .child(marks::marked(
@@ -222,7 +248,7 @@ impl InviteSheet {
                         toggle(
                             l,
                             "invite-admin",
-                            "Администратор",
+                            t!("Администратор", "Admin"),
                             admin,
                             busy,
                             move |_, _, cx| {
@@ -234,7 +260,7 @@ impl InviteSheet {
             )
             .child(
                 Btn::new("invite-create", BtnKind::Primary, BtnSize::M)
-                    .label("Создать")
+                    .label(t!("Создать", "Create"))
                     .block()
                     .busy(busy)
                     .mark("invite-create")
@@ -244,8 +270,10 @@ impl InviteSheet {
             )
     }
 
-    fn created(&self, l: &Look, cx: &mut Context<Self>) -> Div {
+    fn created(&self, l: &Look, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = l.p;
+        // The sheet's sides (16) and the card's (12), in the column of a wide window at most.
+        let room = f32::from(window.viewport_size().width).min(crate::design::COLUMN_W) - 56.;
         let (created, today) = {
             let a = self.account.read(cx);
             (a.created.clone(), a.today)
@@ -258,19 +286,21 @@ impl InviteSheet {
         let mut whom = vec![];
         let named = !c.invite.name.trim().is_empty();
         match (c.invite.second_device, named) {
-            (true, true) => whom.push(format!("вход в аккаунт «{}»", c.invite.title())),
-            (true, false) => whom.push("вход в аккаунт".into()),
-            (false, true) => whom.push(format!("для «{}»", c.invite.title())),
+            (true, true) => whom.push(tf!(
+                "вход в аккаунт «{}»",
+                "sign-in to “{}”",
+                c.invite.title()
+            )),
+            (true, false) => whom.push(t!("вход в аккаунт", "account sign-in").into()),
+            (false, true) => whom.push(tf!("для «{}»", "for “{}”", c.invite.title())),
             (false, false) => {}
         }
-        whom.push(format!(
-            "до {}",
-            crate::fmt::date_long(c.invite.expires, today.year())
-        ));
+        let until = crate::fmt::date_long(c.invite.expires, today.year());
+        whom.push(tf!("до {until}", "until {until}"));
         if c.invite.admin {
-            whom.push("админ".into());
+            whom.push(t!("админ", "admin").into());
         }
-        whom.push("один раз".into());
+        whom.push(t!("один раз", "once").into());
         let (share_account, server_name) = (self.account.clone(), server.name().to_string());
         let code = c.code.clone();
         let toasts = self.env.stores.toasts.clone();
@@ -286,23 +316,30 @@ impl InviteSheet {
                     .px(px(12.))
                     .rounded(px(R_LG))
                     .bg(p.subtle)
-                    .child(overline(
+                    .child(dateline(
                         l,
                         if c.invite.second_device {
-                            "код нового входа"
+                            t!("код нового входа", "new sign-in code")
                         } else {
-                            "код приглашения"
+                            t!("код приглашения", "invite code")
                         },
                     ))
                     .child(marks::marked(
                         "invite-code",
-                        text(l, NUM_L, p.ink, c.code.clone()).whitespace_nowrap(),
+                        text(
+                            l,
+                            // «K7QM-3XPV-9DNA» in one line at any text size: wide letters, 0,7 em each.
+                            fitted(l, NUM_L, c.code.chars().count() as f32 * 0.7, room),
+                            p.ink,
+                            c.code.clone(),
+                        )
+                        .whitespace_nowrap(),
                     ))
                     .child(text(l, CAPTION, p.ink3, whom.join(" · ")).text_center()),
             )
             .child(
                 Btn::new("invite-share", BtnKind::Primary, BtnSize::M)
-                    .label("Поделиться ссылкой")
+                    .label(t!("Поделиться ссылкой", "Share the link"))
                     .icon(Ic::Share2)
                     .block()
                     .mark("invite-share")
@@ -312,18 +349,18 @@ impl InviteSheet {
             )
             .child(
                 Btn::new("invite-copy", BtnKind::Secondary, BtnSize::M)
-                    .label("Скопировать код")
+                    .label(t!("Скопировать код", "Copy the code"))
                     .icon(Ic::Copy)
                     .block()
                     .mark("invite-copy")
                     .on_click(move |_, _, cx| {
-                        copy_to_clipboard(&code, &toasts, "Код скопирован", cx)
+                        copy_to_clipboard(&code, &toasts, t!("Код скопирован", "Code copied"), cx)
                     }),
             )
             .child(
                 row().justify_center().child(
                     Btn::new("invite-done", BtnKind::Tertiary, BtnSize::M)
-                        .label("Готово")
+                        .label(t!("Готово", "Done"))
                         .mark("invite-done")
                         .on_click(move |_, _, cx| {
                             done_account.update(cx, |a, cx| a.close_invite(cx));
@@ -336,7 +373,10 @@ impl InviteSheet {
                     l,
                     CAPTION,
                     p.ink3,
-                    "Код показан один раз: на сервере остаётся только его отпечаток.",
+                    t!(
+                        "Код показан один раз: на сервере остаётся только его отпечаток.",
+                        "The code is shown once: the server keeps only its fingerprint."
+                    ),
                 )
                 .text_center()
                 .px(px(12.)),
@@ -345,10 +385,10 @@ impl InviteSheet {
 }
 
 impl Render for InviteSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         if self.account.read(cx).created.is_some() {
-            self.created(&l, cx)
+            self.created(&l, window, cx)
         } else {
             self.form(&l, cx)
         }

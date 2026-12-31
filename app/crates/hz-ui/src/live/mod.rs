@@ -13,7 +13,7 @@
 //! - the automatic loop: `core.sync(AppOpen)` on foreground, after library changes and every few minutes while the
 //!   app is open; a pass asked for while one runs follows it;
 //! - platform events (deep links, notification taps and actions, lifecycle, shared photos);
-//! - the answers to the intents of every screen ([`day`], [`capture`], [`session`]);
+//! - the answers to the intents of every screen ([`day`], [`capture`], [`session`], [`recipe`]);
 //! - the reminders, re-planned from what the app holds whenever the drafts or the day change.
 //!
 //! The undo windows stay where they are (the stores hold confirms, rejects and deletions for 6 s / 8 s and only
@@ -23,11 +23,17 @@
 //! written on the UI thread ([`persist`]); logs name intents and reasons, never keys or the person's words.
 
 mod capture;
+mod containers;
 mod day;
+#[cfg(test)]
+pub(crate) use day::empty_report;
+mod edits;
+mod feedback;
 mod inbox;
 pub mod map;
 mod persist;
 pub mod photos;
+mod recipe;
 mod server;
 mod session;
 pub mod state;
@@ -212,6 +218,11 @@ pub struct LiveApp {
     eaten_at: HashMap<i64, i64>,
     /// Drafts whose correction is with the AI (S16's «Пересчитываю…»).
     amending: HashSet<i64>,
+    /// Instant edits on their way, one draft's after another (ADR-0004).
+    edits: edits::EditQueues,
+    /// The server answered UNIMPLEMENTED to an instant edit / to `SearchFoods` (older than ADR-0004).
+    no_instant: bool,
+    no_search: bool,
     /// Texts the person said aloud (the bubble's «голосом · 0:03»).
     voice_texts: HashMap<String, u32>,
     /// The recording kept after `PauseVoice` or a failed upload, and the client_group_id its draft goes with.
@@ -283,6 +294,13 @@ pub struct LiveApp {
         Option<crate::shell::routes::Sheet>,
     )>,
     watch: Option<Task<()>>,
+    /// The worker of the water containers (ADR-0005), once started.
+    container_jobs: Option<containers::Jobs>,
+    /// The server's support contact as a link (`mailto:` or its page; "" = none): «Сообщить о проблеме» on a
+    /// server without reports.
+    contact: String,
+    /// `app.shake` was told the state once.
+    shake_asked: bool,
     _tasks: Vec<Task<()>>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -339,6 +357,9 @@ impl LiveApp {
             inbox: DraftCache::default(),
             eaten_at: HashMap::new(),
             amending: HashSet::new(),
+            edits: Default::default(),
+            no_instant: false,
+            no_search: false,
             voice_texts: HashMap::new(),
             recording: None,
             voice_started: None,
@@ -377,6 +398,9 @@ impl LiveApp {
             last_stop: None,
             last_route: None,
             watch: None,
+            container_jobs: None,
+            contact: String::new(),
+            shake_asked: false,
             _tasks: vec![],
             _subs: subs,
         }
@@ -387,7 +411,10 @@ impl LiveApp {
         let Some(platform) = platform else {
             log::error!("live: hz_ui::init was not called: no platform");
             self.fail(
-                "Приложение не запустилось: нет доступа к системе телефона.",
+                t!(
+                    "Приложение не запустилось: нет доступа к системе телефона.",
+                    "The app didn't start: no access to the phone's system."
+                ),
                 cx,
             );
             return;
@@ -398,11 +425,60 @@ impl LiveApp {
                 Ok(core) => a.ready(core, cx),
                 Err(e) => {
                     log::error!("live: the core did not start: {e}");
-                    a.fail(&format!("Приложение не запустилось: {e}"), cx)
+                    a.fail(
+                        &tf!(
+                            "Приложение не запустилось: {e}",
+                            "The app didn't start: {e}"
+                        ),
+                        cx,
+                    )
                 }
             });
         })
         .detach();
+    }
+
+    /// The device's languages again (start, foreground): «Как в системе» follows a change made in the phone's
+    /// settings while the app was away.
+    pub(crate) fn follow_system_language(&mut self, cx: &mut Context<Self>) {
+        let Some(core) = self.core() else { return };
+        let platform = core.platform.clone();
+        cx.spawn(async move |this, cx| {
+            let system =
+                hz_core::rt::on_rt(async move { Core::system_locale(&platform).await }).await;
+            let _ = this.update(cx, |a, cx| {
+                let before = crate::i18n::locale(cx);
+                crate::i18n::follow_system(system, cx);
+                let now = crate::i18n::locale(cx);
+                if now != before {
+                    if let Some(core) = a.core() {
+                        let session = core.session.clone();
+                        cx.spawn(async move |_, _| {
+                            hz_core::rt::on_rt(async move { session.sync_locale().await }).await;
+                        })
+                        .detach();
+                    }
+                    a.relocalize(now, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The language changed: the view-models are built again from what the app holds, and today, the inbox and
+    /// the bank are asked for again (the server's status lines and messages come in the new language), as is
+    /// every read that failed (its error is the server's text in the old language).
+    pub(crate) fn relocalize(&mut self, locale: hz_core::i18n::Locale, cx: &mut Context<Self>) {
+        log::info!("live: language {}", locale.code());
+        self.publish(cx);
+        let today = self.today;
+        self.load_day(today, cx);
+        self.refresh_inbox(cx);
+        if self.bank_raw.is_some() {
+            self.load_bank(cx);
+        }
+        self.retry_loads(cx);
+        cx.refresh_windows();
     }
 
     fn fail(&mut self, message: &str, cx: &mut Context<Self>) {
@@ -439,6 +515,13 @@ impl LiveApp {
             hz_core::storage::Theme::Dark => crate::design::ThemeChoice::Dark,
         };
         crate::design::set_theme(theme, cx);
+        // The language: the core resolved it already (Core::new); the UI's global learns the choice and the
+        // device's languages, and follows the device when it comes back to the foreground.
+        let choice = core.settings().language;
+        crate::i18n::init_language(choice, hz_core::i18n::current(), cx);
+        // The shake setting and the tour this device has seen (ADR-0006).
+        self.feedback_ready(cx);
+        self.follow_system_language(cx);
         self.new_day_if_needed(cx);
         // What the last session left: the person and their day, shown at once while the server is asked.
         self.optimistic_start(&core, cx);
@@ -486,6 +569,20 @@ impl LiveApp {
         self._tasks.push(cx.spawn(async move |this, cx| {
             while let Some(p) = progress.next().await {
                 if this.update(cx, |a, cx| a.on_progress(p, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        // Settings «Удалено N фото»: the gallery cleanup's counter after every batch.
+        let mut cleanup = core.photos.subscribe_cleanup();
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            while let Some(v) = cleanup.next().await {
+                let done = this.update(cx, |a, cx| {
+                    a.stores.account.update(cx, |s, cx| {
+                        s.gallery_cleanup_changed(v.enabled, v.deleted_total, cx)
+                    })
+                });
+                if done.is_err() {
                     break;
                 }
             }
@@ -671,6 +768,8 @@ impl LiveApp {
             self.day_shown = seq;
             self.day_raw = Some(day.clone());
             self.show_day(day, cx);
+            // The pass may have brought more than today: workouts, weights, a day changed elsewhere.
+            self.reports_moved(cx);
         }
     }
 
@@ -687,6 +786,8 @@ impl LiveApp {
     /// that failed before.
     fn foreground(&mut self, from_platform: bool, cx: &mut Context<Self>) {
         let Some(core) = self.core() else { return };
+        // The gallery cleanup may show its system dialog now (a moment later), never from the background.
+        core.photos.set_foreground(true);
         let recent = self
             .last_sync
             .is_some_and(|t| t.elapsed() < FOREGROUND_DEBOUNCE);
@@ -695,6 +796,7 @@ impl LiveApp {
         }
         core.api.rebuild();
         Photos::retry_failed(cx);
+        self.follow_system_language(cx);
         if self.gate == Gate::Pending {
             self.stores.account.update(cx, |a, cx| a.poll_access(cx));
             return;
@@ -708,10 +810,16 @@ impl LiveApp {
         })
         .detach();
         self.retry_loads(cx);
+        // Access to photos, notifications or Health may have changed in the system's settings meanwhile.
+        self.load_device(cx);
         if self.new_day_if_needed(cx) {
             self.load_today(cx);
         }
+        // Meals of any day may have changed on another device: the pass reads only today's.
+        self.reports_moved(cx);
         self.sync_now(cx);
+        // Reports written offline go now.
+        self.flush_feedback(cx);
     }
 
     /// The reads that failed (S21, S23–S27, S34) are asked again: the network is back, or the app is.
@@ -727,13 +835,20 @@ impl LiveApp {
         if self.stores.account.read(cx).summary_error.is_some() {
             self.stores.account.update(cx, |a, cx| a.retry_summary(cx));
         }
+        // Writes of the containers queued offline go now (ADR-0005).
+        self.refresh_containers(cx);
     }
 
     /// The app goes to the background: what waits in an undo window is sent now.
     fn background(&mut self, cx: &mut Context<Self>) {
+        if let Some(core) = self.core() {
+            core.photos.set_foreground(false);
+        }
         self.stores.inbox.update(cx, |i, cx| i.flush(cx));
         self.stores.meals.update(cx, |m, cx| m.flush(cx));
+        self.stores.today.update(cx, |t, cx| t.flush(cx));
         self.stores.account.update(cx, |a, cx| a.flush_held(cx));
+        self.stores.containers.update(cx, |c, cx| c.flush_held(cx));
     }
 
     /// Runs `fut` (an RPC on the core's runtime) and hands its result to `done` on the app; a failure goes
@@ -784,7 +899,7 @@ impl LiveApp {
         let toasts = self.stores.toasts.downgrade();
         let id = self.stores.toasts.update(cx, |t, _| t.reserve());
         let ok = ToastAction {
-            label: "Понятно".into(),
+            label: t!("Понятно", "Got it").into(),
             run: Rc::new(move |_, cx| {
                 let _ = toasts.update(cx, |t, cx| t.dismiss(id, cx));
             }),
@@ -827,6 +942,9 @@ impl LiveApp {
             return;
         }
         log::debug!("live: {}", intent.name());
+        if self.edit_intent(&intent, cx) {
+            return;
+        }
         match intent {
             Intent::SignIn => self.sign_in(cx),
             Intent::SignOut => self.sign_out(cx),
@@ -881,15 +999,22 @@ impl LiveApp {
                 text,
             } => self.stop_voice(purpose, send, text, cx),
             Intent::LoadMeal { id } => self.load_meal(id, cx),
-            Intent::UpdateMealItems { id, .. } => self.update_meal_items(id, cx),
+            // Answered by `edit_intent` above.
+            Intent::EditDraft { .. } | Intent::DetachPhotos { .. } | Intent::SearchFoods { .. } => {}
+            Intent::UpdateMealItems { id, .. } | Intent::AddMealItem { id } => {
+                self.update_meal_items(id, cx)
+            }
             Intent::UpdateMealTime { id, day, at } => self.update_meal_time(id, day, at, cx),
             Intent::EditMealWithText { id, text } => self.edit_meal(id, text, cx),
             // Not offered for a saved meal (the server splits drafts only); said if it arrives anyway.
             Intent::SplitMeal { .. } => self.error(
-                "Сохранённый приём на дни не разбивается — разбить можно черновик, пока он в «Нашлось».",
+                t!(
+                    "Сохранённый приём на дни не разбивается — разбить можно черновик, пока он в «Нашлось».",
+                    "A saved meal can't be split across days — only a draft can, while it's in Found."
+                ),
                 cx,
             ),
-            Intent::DeleteMeal { id } => self.delete_meal(id, cx),
+            Intent::DeleteMeal { id, day } => self.delete_meal(id, day, cx),
             Intent::LoadReceipts => self.load_receipts(cx),
             Intent::LoadReceipt { id } => self.load_receipt(id, cx),
             Intent::FixReceiptsByText { ids, text } => self.fix_receipts(ids, text, cx),
@@ -904,6 +1029,7 @@ impl LiveApp {
             Intent::AddWater { ml } => self.add_water(ml, cx),
             Intent::UndoWater { .. } | Intent::UndoLastWater => self.undo_water(cx),
             Intent::LoadWater => self.load_water(cx),
+            Intent::Water(w) => self.water_intent(w, cx),
             // S17 pulled down: photos that failed are asked for again too.
             Intent::LoadToday => {
                 Photos::retry_failed(cx);
@@ -932,6 +1058,14 @@ impl LiveApp {
             } => self.log_activity(kind, minutes, km, floors, ended, cx),
             Intent::DeleteActivity { id, external_id } => self.delete_activity(id, external_id, cx),
             Intent::AddWeight { kg, update_profile } => self.add_weight(kg, update_profile, cx),
+            Intent::LoadRecipeContext => self.load_recipe_context(cx),
+            Intent::Feedback(f) => self.feedback_intent(f, cx),
+            Intent::SuggestRecipe {
+                pantry,
+                use_purchases,
+                follow_up,
+                previous,
+            } => self.suggest_recipe(pantry, use_purchases, follow_up, previous, cx),
         }
     }
 
@@ -957,6 +1091,7 @@ impl LiveApp {
             E::Lifecycle { state } if state == "foreground" => self.foreground(true, cx),
             E::Lifecycle { .. } => self.background(cx),
             E::PhotosChanged => self.photos_changed(cx),
+            E::Shake => self.shaken(cx),
             ev @ (E::AuthRedirect { .. } | E::Share { .. }) => {
                 cx.spawn(async move |this, cx| {
                     let out = core.handle_event(ev).await;
@@ -989,11 +1124,9 @@ impl LiveApp {
     fn event_done(&mut self, out: hz_core::EventOutcome, cx: &mut Context<Self>) {
         use hz_core::EventOutcome as O;
         match out {
-            O::Draft(d) => {
-                self.upsert(*d);
+            O::Sent(s) => {
                 self.refresh_local(cx);
-                self.publish(cx);
-                self.stores.capture.update(cx, |c, cx| c.sent(cx));
+                self.sent(*s, cx);
             }
             O::Synced(rep) => self.synced(*rep, None, cx),
             O::Error(e) => {
@@ -1053,7 +1186,12 @@ impl LiveApp {
         self.last_route = Some((route.clone(), sheet.clone()));
         if was_route.as_ref() != Some(&route) {
             match route {
-                Route::Settings | Route::DeleteAccount => self.load_summary(cx),
+                Route::Settings => {
+                    self.load_summary(cx);
+                    self.load_feedback_count(cx);
+                }
+                Route::AdminUsers => self.load_feedback_count(cx),
+                Route::DeleteAccount => self.load_summary(cx),
                 Route::Targets(_) => self.load_profile(cx),
                 Route::Health
                 | Route::HealthSettings

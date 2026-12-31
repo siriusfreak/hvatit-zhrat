@@ -23,8 +23,9 @@ const (
 // Goals are the wizard's goals in its order.
 var Goals = []string{"lose_mild", "lose", "lose_hard", "maintain", "gain"}
 
-// ProfileError is a user-presentable reason a profile was refused.
-type ProfileError struct{ Msg string }
+// ProfileError is a user-presentable reason a profile was refused: Msg in Russian (the bot's), En for the app's
+// English (ADR-0003).
+type ProfileError struct{ Msg, En string }
 
 func (e *ProfileError) Error() string { return e.Msg }
 
@@ -42,17 +43,20 @@ func NormalizeProfile(p domain.Profile) domain.Profile {
 func ValidateProfile(p domain.Profile) error {
 	switch {
 	case p.HeightCM < MinHeightCM || p.HeightCM > MaxHeightCM:
-		return &ProfileError{fmt.Sprintf("Рост — от %d до %s.", MinHeightCM, UnitString(MaxHeightCM, "см"))}
+		return &ProfileError{fmt.Sprintf("Рост — от %d до %s.", MinHeightCM, UnitString(MaxHeightCM, "см")),
+			fmt.Sprintf("Height is %d to %d\u00a0cm.", MinHeightCM, MaxHeightCM)}
 	case math.IsNaN(p.WeightKG) || p.WeightKG < MinWeightKG || p.WeightKG > MaxWeightKG:
-		return &ProfileError{fmt.Sprintf("Вес — от %d до %s.", int(MinWeightKG), UnitString(int(MaxWeightKG), "кг"))}
+		return &ProfileError{fmt.Sprintf("Вес — от %d до %s.", int(MinWeightKG), UnitString(int(MaxWeightKG), "кг")),
+			fmt.Sprintf("Weight is %d to %d\u00a0kg.", int(MinWeightKG), int(MaxWeightKG))}
 	case p.Age < MinAge || p.Age > MaxAge:
-		return &ProfileError{fmt.Sprintf("Возраст — от %d до %s.", MinAge, UnitString(MaxAge, "лет"))}
+		return &ProfileError{fmt.Sprintf("Возраст — от %d до %s.", MinAge, UnitString(MaxAge, "лет")),
+			fmt.Sprintf("Age is %d to %d.", MinAge, MaxAge)}
 	case p.Gender != "m" && p.Gender != "f":
-		return &ProfileError{"Укажите пол — от него зависит формула расхода."}
+		return &ProfileError{"Укажите пол — от него зависит формула расхода.", "Choose your sex — the burn formula depends on it."}
 	case !validGoal(p.Goal):
-		return &ProfileError{"Выберите цель: похудеть, держать вес или набрать."}
+		return &ProfileError{"Выберите цель: похудеть, держать вес или набрать.", "Choose a goal: lose, keep or gain weight."}
 	case math.IsNaN(p.Activity) || p.Activity < MinActivity || p.Activity > MaxActivity:
-		return &ProfileError{"Уровень активности — множитель от 1,0 до 2,5 (обычно 1,2–1,9)."}
+		return &ProfileError{"Уровень активности — множитель от 1,0 до 2,5 (обычно 1,2–1,9).", "The activity level is a multiplier from 1.0 to 2.5 (usually 1.2–1.9)."}
 	}
 	return nil
 }
@@ -70,10 +74,12 @@ func validGoal(g string) bool {
 func ValidateManualTargets(t domain.DailyTargets) error {
 	switch {
 	case t.Kcal <= 0 || t.Kcal > MaxManualKcal:
-		return &ProfileError{fmt.Sprintf("Калории — от 1 до %s в день.", IntString(MaxManualKcal))}
+		return &ProfileError{fmt.Sprintf("Калории — от 1 до %s в день.", IntString(MaxManualKcal)),
+			fmt.Sprintf("Calories are 1 to %d a day.", MaxManualKcal)}
 	case t.ProteinG < 0 || t.FatG < 0 || t.CarbsG < 0 ||
 		t.ProteinG > MaxManualMacro || t.FatG > MaxManualMacro || t.CarbsG > MaxManualMacro:
-		return &ProfileError{fmt.Sprintf("Белки, жиры и углеводы — от 0 до %s г.", IntString(MaxManualMacro))}
+		return &ProfileError{fmt.Sprintf("Белки, жиры и углеводы — от 0 до %s г.", IntString(MaxManualMacro)),
+			fmt.Sprintf("Protein, fat and carbs are 0 to %d\u00a0g.", MaxManualMacro)}
 	}
 	return nil
 }

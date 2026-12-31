@@ -36,7 +36,7 @@ pub const LINK_TODAY: &str = "hvatit://today";
 pub const LINK_INBOX: &str = "hvatit://inbox";
 
 /// `hvatit://inbox?drafts=12:3,15:1`: the inbox, naming the drafts (id:version) a notification offers to
-/// «Подтвердить все» — the action confirms exactly those versions (DESIGN.md §11). No drafts: the plain inbox link.
+/// «Записать все» — the action confirms exactly those versions (DESIGN.md §11). No drafts: the plain inbox link.
 pub fn inbox_link(named: &[pb::DraftRef]) -> String {
     if named.is_empty() {
         return LINK_INBOX.to_string();
@@ -113,7 +113,7 @@ pub struct PlanInput<'a> {
     pub today: Option<&'a DayFacts>,
     /// Drafts that wait for the person (ListDrafts.open_count).
     pub open_drafts: u32,
-    /// The drafts the «Черновики ждут» reminders offer to «Подтвердить все» (confirmable when planned, at those
+    /// The drafts the «Черновики ждут» reminders offer to «Записать все» (confirmable when planned, at those
     /// versions; a draft changed by then is skipped).
     pub named_drafts: &'a [pb::DraftRef],
     /// When the person last weighed (Health or the app), for the morning weigh-in.
@@ -222,18 +222,33 @@ impl DayPlanner<'_> {
             {
                 continue;
             }
-            let label = if slot.label.trim().is_empty() {
-                "Приём пищи"
-            } else {
-                slot.label.trim()
-            };
+            let label = slot.display_label();
             let meal = label.to_lowercase();
             let body = match self.variant(i, 5) {
-                0 => "Сфотографируй тарелку — остальное посчитаю сам.".to_string(),
-                1 => "Еда уже на столе? Сфоткай, пока не остыла, — дальше моя забота.".to_string(),
-                2 => format!("Одно фото — и {meal} в дневнике. Считать калории — моя работа."),
-                3 => "Дневник ждёт. Даже если там «всего лишь печенье» — я не осуждаю.".to_string(),
-                _ => "Тарелка уже пустая? Расскажи парой слов, что на ней было.".to_string(),
+                0 => t!(
+                    "Сфотографируй тарелку — остальное посчитаю сам.",
+                    "Snap your plate — I'll do the counting."
+                )
+                .to_string(),
+                1 => t!(
+                    "Еда уже на столе? Сфоткай, пока не остыла, — дальше моя забота.",
+                    "Food on the table? Snap it before it gets cold — the rest is on me."
+                )
+                .to_string(),
+                2 => tf!(
+                    "Одно фото — и {meal} в дневнике. Считать калории — моя работа.",
+                    "One photo and your {meal} is in the diary. Counting calories is my job."
+                ),
+                3 => t!(
+                    "Дневник ждёт. Даже если там «всего лишь печенье» — я не осуждаю.",
+                    "The diary is waiting. Even if it was “just a cookie” — no judgment."
+                )
+                .to_string(),
+                _ => t!(
+                    "Тарелка уже пустая? Расскажи парой слов, что на ней было.",
+                    "Plate already empty? Tell me in a few words what was on it."
+                )
+                .to_string(),
             };
             out.push(LocalNotification {
                 id: format!("meal-{}-{}", self.ymd(), slot.time.compact()),
@@ -270,20 +285,37 @@ impl DayPlanner<'_> {
                     format::water(expected.round() as i64),
                 );
                 match self.variant(i, 3) {
-                    0 => format!("Сегодня {d} из {g}. Стакан воды — и график снова в норме."),
-                    1 => format!("К этому часу по плану {e}, а записано {d}. Один стакан решает."),
-                    _ => format!("Пора попить: {d} из {g}. Чай тоже считается, если без сахара."),
+                    0 => tf!(
+                        "Сегодня {d} из {g}. Стакан воды — и график снова в норме.",
+                        "{d} of {g} today. One glass of water and you're back on track."
+                    ),
+                    1 => tf!(
+                        "К этому часу по плану {e}, а записано {d}. Один стакан решает.",
+                        "The plan says {e} by now, the diary says {d}. One glass fixes that."
+                    ),
+                    _ => tf!(
+                        "Пора попить: {d} из {g}. Чай тоже считается, если без сахара.",
+                        "Time for a drink: {d} of {g}. Tea counts too, if there's no sugar."
+                    ),
                 }
             } else {
                 match self.variant(i, 2) {
-                    0 => "Стакан воды сейчас — плюс к норме и минус к ложному голоду.".to_string(),
-                    _ => "Напоминаю про воду. Это быстрее, чем кажется.".to_string(),
+                    0 => t!(
+                        "Стакан воды сейчас — плюс к норме и минус к ложному голоду.",
+                        "A glass of water now: closer to your target, and less fake hunger."
+                    )
+                    .to_string(),
+                    _ => t!(
+                        "Напоминаю про воду. Это быстрее, чем кажется.",
+                        "A reminder about water. It's quicker than it seems."
+                    )
+                    .to_string(),
                 }
             };
             out.push(LocalNotification {
                 id: format!("water-{}-{}", self.ymd(), t.compact()),
                 at_ms: at,
-                title: "Вода".into(),
+                title: t!("Вода", "Water").into(),
                 body,
                 category: NotifyCategory::Water,
                 payload: LINK_TODAY.into(),
@@ -307,14 +339,23 @@ impl DayPlanner<'_> {
             return;
         }
         let body = match self.variant(0, 3) {
-            0 => "Утро — лучшее время для весов: до завтрака и кофе. Просто цифра, без оценок.",
-            1 => "Встань на весы и сфоткай экран — запишу сам.",
-            _ => "Весы ждут. Цифра — это просто данные, а не приговор.",
+            0 => t!(
+                "Утро — лучшее время для весов: до завтрака и кофе. Просто цифра, без оценок.",
+                "Morning is the best time to weigh in: before breakfast and coffee. Just a number, no verdicts."
+            ),
+            1 => t!(
+                "Встань на весы и сфоткай экран — запишу сам.",
+                "Step on the scale and snap the display — I'll log it."
+            ),
+            _ => t!(
+                "Весы ждут. Цифра — это просто данные, а не приговор.",
+                "The scale is waiting. A number is just data, not a verdict."
+            ),
         };
         out.push(LocalNotification {
             id: format!("weight-{}", self.ymd()),
             at_ms: at,
-            title: "Взвешивание".into(),
+            title: t!("Взвешивание", "Weigh-in").into(),
             body: body.into(),
             category: NotifyCategory::Weight,
             payload: LINK_TODAY.into(),
@@ -330,47 +371,63 @@ impl DayPlanner<'_> {
             return;
         };
         let body = match self.facts {
-            Some(f) if f.meal_times_ms.is_empty() => {
-                "В дневнике сегодня пусто. Если что-то было — ещё не поздно записать.".to_string()
-            }
+            Some(f) if f.meal_times_ms.is_empty() => t!(
+                "В дневнике сегодня пусто. Если что-то было — ещё не поздно записать.",
+                "Nothing in the diary today. If you ate something, it's not too late to log it."
+            )
+            .to_string(),
             Some(f) => {
                 let eaten = format::kcal(f.eaten_kcal);
                 let water = if f.water_goal_ml > 0 {
-                    format!(
+                    tf!(
                         " Вода — {} из {}.",
+                        " Water: {} of {}.",
                         format::water(f.water_ml.into()),
                         format::water(f.water_goal_ml.into())
                     )
                 } else if f.water_ml > 0 {
-                    format!(" Вода — {}.", format::water(f.water_ml.into()))
+                    tf!(
+                        " Вода — {}.",
+                        " Water: {}.",
+                        format::water(f.water_ml.into())
+                    )
                 } else {
                     String::new()
                 };
                 if f.target_kcal <= 0 {
                     let n = format::count(f.meal_times_ms.len() as i64, words::MEALS);
-                    format!("Сегодня {eaten}, {n}.{water}")
+                    tf!(
+                        "Сегодня {eaten}, {n}.{water}",
+                        "Today: {eaten}, {n}.{water}"
+                    )
                 } else {
                     let target = format::kcal(f64::from(f.target_kcal));
                     let left = f64::from(f.target_kcal) - f.eaten_kcal;
                     if left >= 0.0 {
-                        format!(
+                        tf!(
                             "Сегодня {eaten} из {target}, осталось {}.{water}",
+                            "Today: {eaten} of {target}, {} left.{water}",
                             format::kcal(left)
                         )
                     } else {
-                        format!(
+                        tf!(
                             "Сегодня {eaten} из {target}: перебор {}. Ничего страшного — банк разложит.{water}",
+                            "Today: {eaten} of {target}, {} over. No big deal — the bank will spread it out.{water}",
                             format::kcal(-left)
                         )
                     }
                 }
             }
-            None => "Загляни в итоги дня: там всё честно посчитано.".to_string(),
+            None => t!(
+                "Загляни в итоги дня: там всё честно посчитано.",
+                "Check your day's summary: it's all counted, no fudging."
+            )
+            .to_string(),
         };
         out.push(LocalNotification {
             id: format!("summary-{}", self.ymd()),
             at_ms: at,
-            title: "Итоги дня".into(),
+            title: t!("Итоги дня", "Daily summary").into(),
             body,
             category: NotifyCategory::Summary,
             payload: LINK_TODAY.into(),
@@ -388,7 +445,7 @@ impl DayPlanner<'_> {
             out.push(LocalNotification {
                 id: format!("drafts-{}-{}", self.ymd(), t.compact()),
                 at_ms: at,
-                title: "Черновики ждут".into(),
+                title: t!("Черновики ждут", "Drafts are waiting").into(),
                 body: drafts_body(n, self.variant(i, 3)),
                 category: NotifyCategory::Drafts,
                 payload: inbox_link(self.input.named_drafts),
@@ -398,19 +455,29 @@ impl DayPlanner<'_> {
     }
 }
 
-/// «2 черновика ждут подтверждения…» (verb agrees with the count).
+/// «2 черновика ждут в «Нашлось»…» (verb agrees with the count).
 pub fn drafts_body(n: i64, variant: usize) -> String {
     let c = format::count(n, words::DRAFTS);
     let one = format::plural_of(n) == format::Plural::One;
-    let (waits, hangs) = if one {
-        ("ждёт", "висит")
-    } else {
-        ("ждут", "висят")
+    let (waits, hangs) = match (crate::i18n::current(), one) {
+        (crate::i18n::Locale::Ru, true) => ("ждёт", "висит"),
+        (crate::i18n::Locale::Ru, false) => ("ждут", "висят"),
+        (crate::i18n::Locale::En, true) => ("is waiting", "is sitting"),
+        (crate::i18n::Locale::En, false) => ("are waiting", "are sitting"),
     };
     match variant % 3 {
-        0 => format!("{c} {waits} подтверждения. Проверь — это быстрее, чем кажется."),
-        1 => format!("Я разобрал фото: {c} {waits} твоего «да»."),
-        _ => format!("{c} {hangs} во входящих. Одно касание — и всё в дневнике."),
+        0 => tf!(
+            "{c} {waits} в «Нашлось». Проверь — это быстрее, чем кажется.",
+            "{c} {waits} in Found. Take a look — it's quicker than it seems."
+        ),
+        1 => tf!(
+            "Я разобрал фото: {c} {waits} твоего «да».",
+            "I've gone through your photos: {c} {waits} for your “yes”."
+        ),
+        _ => tf!(
+            "{c} {hangs} в «Нашлось». Одно касание — и всё в дневнике.",
+            "{c} {hangs} in Found. One tap and it's all in the diary."
+        ),
     }
 }
 
@@ -830,7 +897,7 @@ mod tests {
             d.iter()
                 .all(|n| n.payload == LINK_INBOX && n.body.contains("3\u{00A0}черновика"))
         );
-        // The confirmable ones are named: «Подтвердить все» on the reminder confirms exactly those versions.
+        // The confirmable ones are named: «Записать все» on the reminder confirms exactly those versions.
         let named = [
             pb::DraftRef {
                 draft_id: 12,

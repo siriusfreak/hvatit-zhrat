@@ -53,7 +53,7 @@ var (
 
 // DraftInput is one thing the person (or the app) gave the draft.
 type DraftInput struct {
-	Kind      string    `json:"kind"` // photos | text | edit | amend | answer | refine | reject
+	Kind      string    `json:"kind"` // photos | text | edit | amend | answer | refine | reject | patch | detach
 	Text      string    `json:"text,omitempty"`
 	ImageKeys []string  `json:"image_keys,omitempty"`
 	At        time.Time `json:"at"`
@@ -62,12 +62,45 @@ type DraftInput struct {
 	// Described: the photos of this input are covered by vision_notes, so
 	// re-runs need not send them again.
 	Described bool `json:"described,omitempty"`
+	// Join is the app's group id of photos taken, picked or shared by hand that joined this draft by time
+	// (ADR-0004 §5): the run is told so.
+	Join string `json:"join,omitempty"`
 }
 
 // DraftQuestion is the AI's question inside a draft.
 type DraftQuestion struct {
 	Text    string   `json:"text"`
 	Options []string `json:"options"`
+	// OptionPatches are the corrections the options make (ADR-0004), parallel to Options; empty when the
+	// question came without them. The first is the default option's (no ops but a confidence).
+	OptionPatches []domain.Patch `json:"option_patches,omitempty"`
+}
+
+// DraftJoin is a group of photos the person added by hand that joined the draft (ADR-0004 §5).
+type DraftJoin struct {
+	ClientGroupID string    `json:"client_group_id"`
+	Keys          []string  `json:"keys"`
+	Origin        string    `json:"origin"`
+	Caption       string    `json:"caption,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// DraftUndo is what UndoDraftPatch restores: the draft's state before its last instant edit, valid while
+// the draft is still at ToVersion (the version that edit produced).
+type DraftUndo struct {
+	Entry             *domain.MealEntry `json:"entry,omitempty"`
+	Refinements       []string          `json:"refinements,omitempty"`
+	RefinementPatches []domain.Patch    `json:"refinement_patches,omitempty"`
+	Question          *DraftQuestion    `json:"question,omitempty"`
+	Confident         bool              `json:"confident,omitempty"`
+	Status            string            `json:"status"`
+	Error             string            `json:"error,omitempty"`
+	AgentText         string            `json:"agent_text,omitempty"`
+	StatusLine        string            `json:"status_line,omitempty"`
+	ReadyAt           time.Time         `json:"ready_at,omitzero"`
+	ThreadLen         int               `json:"thread_len"`
+	InputsLen         int               `json:"inputs_len"`
+	ToVersion         int               `json:"to_version"`
 }
 
 // DraftTurn is one line of the correction thread the app shows.
@@ -106,13 +139,25 @@ type Draft struct {
 	Error         string
 	Thread        []DraftTurn
 	MealIDs       []int64
+	WaterIDs      []int64 // the water entries confirming wrote (ADR-0005)
 	Attempts      int
 	ClaimedAt     time.Time
 	Worker        string
 	ReadyAt       time.Time
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+
+	// ADR-0004: the corrections of the refinement chips (parallel to Refinements, a chip without one has no
+	// ops and no id), the undo snapshot of the last instant edit, the app's id of that edit, the photo
+	// groups that joined by hand.
+	RefinementPatches []domain.Patch
+	Undo              *DraftUndo
+	LastOpID          string
+	Joins             []DraftJoin
 }
+
+// CanUndo reports whether UndoDraftPatch can revert the last instant edit: nothing changed the draft since.
+func (d Draft) CanUndo() bool { return d.Undo != nil && d.Undo.ToVersion == d.Version }
 
 // DraftRef names a draft and the version it had.
 type DraftRef struct {
@@ -133,17 +178,19 @@ func draftCols(a string) string {
 		a + "entry, " + a + "split_days, " + a + "refinements, " + a + "question, " + a + "confident, " +
 		"COALESCE(" + a + "receipt_id, 0), COALESCE(" + a + "edit_meal_id, 0), " + a + "agent_text, " + a + "status_line, " +
 		a + "error, " + a + "thread, " + a + "meal_ids, " + a + "attempts, " + a + "claimed_at, " + a + "worker, " +
-		a + "ready_at, " + a + "created_at, " + a + "updated_at"
+		a + "ready_at, " + a + "created_at, " + a + "updated_at, " +
+		a + "refinement_patches, " + a + "undo, " + a + "last_op_id, " + a + "joins, " + a + "water_ids"
 }
 
 func scanDraft(row pgx.Row) (Draft, error) {
 	var d Draft
-	var inputs, keys, times, entry, refs, question, thread, mealIDs []byte
+	var inputs, keys, times, entry, refs, question, thread, mealIDs, patches, undo, joins, waterIDs []byte
 	var from, to, claimed, ready *time.Time
 	err := row.Scan(&d.ID, &d.UserID, &d.ClientGroupID, &d.Origin, &d.Hint, &d.Status, &d.Version,
 		&inputs, &keys, &times, &from, &to, &d.Timezone, &d.Caption, &d.VisionNotes, &entry, &d.SplitDays,
 		&refs, &question, &d.Confident, &d.ReceiptID, &d.EditMealID, &d.AgentText, &d.StatusLine, &d.Error,
-		&thread, &mealIDs, &d.Attempts, &claimed, &d.Worker, &ready, &d.CreatedAt, &d.UpdatedAt)
+		&thread, &mealIDs, &d.Attempts, &claimed, &d.Worker, &ready, &d.CreatedAt, &d.UpdatedAt,
+		&patches, &undo, &d.LastOpID, &joins, &waterIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Draft{}, ErrDraftNotFound
 	}
@@ -192,6 +239,22 @@ func scanDraft(row pgx.Row) (Draft, error) {
 	if err := decodeJSON(mealIDs, &d.MealIDs); err != nil {
 		return Draft{}, fmt.Errorf("draft %d meal_ids: %w", d.ID, err)
 	}
+	if err := decodeJSON(patches, &d.RefinementPatches); err != nil {
+		return Draft{}, fmt.Errorf("draft %d refinement_patches: %w", d.ID, err)
+	}
+	if len(undo) > 0 && string(undo) != "null" {
+		var u DraftUndo
+		if err := json.Unmarshal(undo, &u); err != nil {
+			return Draft{}, fmt.Errorf("draft %d undo: %w", d.ID, err)
+		}
+		d.Undo = &u
+	}
+	if err := decodeJSON(joins, &d.Joins); err != nil {
+		return Draft{}, fmt.Errorf("draft %d joins: %w", d.ID, err)
+	}
+	if err := decodeJSON(waterIDs, &d.WaterIDs); err != nil {
+		return Draft{}, fmt.Errorf("draft %d water_ids: %w", d.ID, err)
+	}
 	return d, nil
 }
 
@@ -236,8 +299,8 @@ func photoTimesJSON(times []time.Time, n int) ([]byte, error) {
 
 // draftJSON holds the encoded JSON columns of a draft.
 type draftJSON struct {
-	inputs, keys, times, refs, thread, mealIDs []byte
-	entry, question                            any // nil = SQL NULL
+	inputs, keys, times, refs, thread, mealIDs, patches, joins, waterIDs []byte
+	entry, question, undo                                                any // nil = SQL NULL
 }
 
 func encodeDraft(d *Draft) (draftJSON, error) {
@@ -261,6 +324,9 @@ func encodeDraft(d *Draft) (draftJSON, error) {
 	if j.mealIDs, err = jsonArray(d.MealIDs); err != nil {
 		return j, err
 	}
+	if j.waterIDs, err = jsonArray(d.WaterIDs); err != nil {
+		return j, err
+	}
 	if d.Entry != nil {
 		e := *d.Entry
 		e.RawAgentJSON = nil
@@ -276,6 +342,25 @@ func encodeDraft(d *Draft) (draftJSON, error) {
 			return j, err
 		}
 		j.question = raw
+	}
+	if j.patches, err = jsonArray(d.RefinementPatches); err != nil {
+		return j, err
+	}
+	if j.joins, err = jsonArray(d.Joins); err != nil {
+		return j, err
+	}
+	if d.Undo != nil {
+		u := *d.Undo
+		if u.Entry != nil {
+			e := *u.Entry
+			e.RawAgentJSON = nil
+			u.Entry = &e
+		}
+		raw, err := json.Marshal(u)
+		if err != nil {
+			return j, err
+		}
+		j.undo = raw
 	}
 	return j, nil
 }
@@ -315,6 +400,7 @@ type NewDraft struct {
 	EditMealID    int64
 	Thread        []DraftTurn
 	StatusLine    string
+	Joins         []DraftJoin
 	// DailyLimit > 0 refuses with ErrDraftLimit when the user already has that
 	// many drafts of this Origin created in the last 24 hours.
 	DailyLimit int
@@ -345,8 +431,7 @@ func (s *Store) DraftInsert(ctx context.Context, nd NewDraft) (d Draft, existing
 		return Draft{}, false, fmt.Errorf("lock user: %w", err)
 	}
 	if nd.ClientGroupID != "" {
-		d, err := scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols("")+` FROM meal_drafts WHERE tg_user_id = $1 AND client_group_id = $2`,
-			nd.UserID, nd.ClientGroupID))
+		d, err := draftByGroup(ctx, tx, nd.UserID, nd.ClientGroupID)
 		if err == nil {
 			return d, true, tx.Commit(ctx)
 		}
@@ -373,20 +458,9 @@ func (s *Store) DraftInsert(ctx context.Context, nd NewDraft) (d Draft, existing
 		}
 	}
 
-	row := Draft{Inputs: nd.Inputs, ImageKeys: nd.ImageKeys, PhotoTimes: nd.PhotoTimes, Thread: nd.Thread}
-	j, err := encodeDraft(&row)
+	d, err = insertDraft(ctx, tx, nd)
 	if err != nil {
-		return Draft{}, false, fmt.Errorf("encode draft: %w", err)
-	}
-	d, err = scanDraft(tx.QueryRow(ctx, `
-		INSERT INTO meal_drafts (tg_user_id, client_group_id, origin, hint, status, inputs, image_keys, photo_times,
-			captured_from, captured_to, timezone, caption, edit_meal_id, thread, status_line)
-		VALUES ($1, NULLIF($2, ''), $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, NULLIF($12, 0), $13, $14)
-		RETURNING `+draftCols(""),
-		nd.UserID, nd.ClientGroupID, nd.Origin, nd.Hint, j.inputs, j.keys, j.times,
-		timeOrNull(nd.CapturedFrom), timeOrNull(nd.CapturedTo), nd.Timezone, nd.Caption, nd.EditMealID, j.thread, nd.StatusLine))
-	if err != nil {
-		return Draft{}, false, fmt.Errorf("insert draft: %w", err)
+		return Draft{}, false, err
 	}
 	if err := notifyDraft(ctx, tx, d.UserID, d.ID); err != nil {
 		return Draft{}, false, fmt.Errorf("notify: %w", err)
@@ -397,14 +471,60 @@ func (s *Store) DraftInsert(ctx context.Context, nd NewDraft) (d Draft, existing
 	return d, false, nil
 }
 
-// DraftByClientGroup finds the user's draft by the app's group id.
+// insertDraft writes a new queued draft (no checks, no notification).
+func insertDraft(ctx context.Context, tx pgx.Tx, nd NewDraft) (Draft, error) {
+	row := Draft{Inputs: nd.Inputs, ImageKeys: nd.ImageKeys, PhotoTimes: nd.PhotoTimes, Thread: nd.Thread, Joins: nd.Joins}
+	j, err := encodeDraft(&row)
+	if err != nil {
+		return Draft{}, fmt.Errorf("encode draft: %w", err)
+	}
+	d, err := scanDraft(tx.QueryRow(ctx, `
+		INSERT INTO meal_drafts (tg_user_id, client_group_id, origin, hint, status, inputs, image_keys, photo_times,
+			captured_from, captured_to, timezone, caption, edit_meal_id, thread, status_line, joins)
+		VALUES ($1, NULLIF($2, ''), $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, NULLIF($12, 0), $13, $14, $15)
+		RETURNING `+draftCols(""),
+		nd.UserID, nd.ClientGroupID, nd.Origin, nd.Hint, j.inputs, j.keys, j.times,
+		timeOrNull(nd.CapturedFrom), timeOrNull(nd.CapturedTo), nd.Timezone, nd.Caption, nd.EditMealID, j.thread, nd.StatusLine, j.joins))
+	if err != nil {
+		return Draft{}, fmt.Errorf("insert draft: %w", err)
+	}
+	return d, nil
+}
+
+// draftByGroup finds the user's draft by the app's group id: the draft it created, else the draft that
+// group of photos joined (meal_draft_groups, ADR-0004).
+func draftByGroup(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID int64, cgid string) (Draft, error) {
+	// The alias first: it is where the group's photos are now. An EDIT draft a group made by joining a saved
+	// meal carries the group's id as its own, and keeps it after DetachDraftPhotos moved the photos (and the
+	// alias) into a draft of their own and rejected it.
+	d, err := scanDraft(q.QueryRow(ctx, `SELECT `+draftCols("d")+` FROM meal_draft_groups g JOIN meal_drafts d ON d.id = g.draft_id
+		WHERE g.tg_user_id = $1 AND g.client_group_id = $2 AND d.tg_user_id = $1`, userID, cgid))
+	if !errors.Is(err, ErrDraftNotFound) {
+		return d, err
+	}
+	return scanDraft(q.QueryRow(ctx, `SELECT `+draftCols("")+` FROM meal_drafts WHERE tg_user_id = $1 AND client_group_id = $2`, userID, cgid))
+}
+
+// DraftByClientGroup finds the user's draft by the app's group id: the one it created, or the one that
+// group joined.
 func (s *Store) DraftByClientGroup(ctx context.Context, userID int64, clientGroupID string) (Draft, error) {
-	d, err := scanDraft(s.pool.QueryRow(ctx, `SELECT `+draftCols("")+` FROM meal_drafts WHERE tg_user_id = $1 AND client_group_id = $2`,
-		userID, clientGroupID))
+	d, err := draftByGroup(ctx, s.pool, userID, clientGroupID)
 	if err != nil && !errors.Is(err, ErrDraftNotFound) {
 		return Draft{}, fmt.Errorf("draft by group: %w", err)
 	}
 	return d, err
+}
+
+// DraftJoinedGroup reports whether the group id is one that joined another draft (not a draft of its own).
+func (s *Store) DraftJoinedGroup(ctx context.Context, userID int64, cgid string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM meal_draft_groups WHERE tg_user_id = $1 AND client_group_id = $2)`, userID, cgid).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("draft group alias: %w", err)
+	}
+	return ok, nil
 }
 
 // DraftGet returns one of the user's drafts.
@@ -726,14 +846,16 @@ func (s *Store) DraftMutate(ctx context.Context, userID, draftID int64, fn func(
 			captured_from = $7, captured_to = $8, timezone = $9, caption = $10, vision_notes = $11,
 			entry = $12, split_days = $13, refinements = $14, question = $15, confident = $16,
 			receipt_id = NULLIF($17, 0), agent_text = $18, status_line = $19, error = $20, thread = $21,
-			meal_ids = $22, attempts = $23, claimed_at = $24, worker = $25, ready_at = $26, updated_at = NOW()
+			meal_ids = $22, attempts = $23, claimed_at = $24, worker = $25, ready_at = $26,
+			refinement_patches = $27, undo = $28, last_op_id = $29, joins = $30, water_ids = $31, updated_at = NOW()
 		WHERE id = $1 AND tg_user_id = $2
 		RETURNING `+draftCols(""),
 		d.ID, d.UserID, d.Status, j.inputs, j.keys, j.times,
 		timeOrNull(d.CapturedFrom), timeOrNull(d.CapturedTo), d.Timezone, d.Caption, d.VisionNotes,
 		j.entry, d.SplitDays, j.refs, j.question, d.Confident,
 		d.ReceiptID, d.AgentText, d.StatusLine, d.Error, j.thread,
-		j.mealIDs, d.Attempts, timeOrNull(d.ClaimedAt), d.Worker, timeOrNull(d.ReadyAt)))
+		j.mealIDs, d.Attempts, timeOrNull(d.ClaimedAt), d.Worker, timeOrNull(d.ReadyAt),
+		j.patches, j.undo, d.LastOpID, j.joins, j.waterIDs))
 	if err != nil {
 		return Draft{}, false, fmt.Errorf("update draft: %w", err)
 	}
@@ -832,9 +954,21 @@ func (t *DraftTx) UpdateMeal(m domain.MealEntry) error {
 
 // AddWaterAt is Store.AddWaterAt inside the transaction.
 func (t *DraftTx) AddWaterAt(userID int64, ml int, at time.Time, mealID int64) (int64, error) {
+	return t.AddWaterFrom(userID, ml, at, mealID, WaterFrom{})
+}
+
+// AddWaterFrom is AddWaterAt from one of the person's containers (ADR-0005; mealID 0 = water on its own, as a
+// glass typed in: source manual). A container that is not the person's live one is left out.
+func (t *DraftTx) AddWaterFrom(userID int64, ml int, at time.Time, mealID int64, from WaterFrom) (int64, error) {
+	frac := from.Fraction
+	if from.ContainerID == 0 {
+		frac = 0
+	}
 	var id int64
-	err := t.tx.QueryRow(t.ctx, `INSERT INTO water_entries (tg_user_id, ml, drunk_at, meal_id)
-		VALUES ($1, $2, $3, NULLIF($4, 0)) RETURNING id`, userID, ml, at, mealID).Scan(&id)
+	err := t.tx.QueryRow(t.ctx, `INSERT INTO water_entries (tg_user_id, ml, drunk_at, meal_id, container_id, fraction)
+		SELECT $1, $2, $3, NULLIF($4::bigint, 0), c.id, CASE WHEN c.id IS NULL THEN NULL ELSE $6::numeric END
+		`+fmt.Sprintf(liveContainerJoin, 5)+` RETURNING id`,
+		userID, ml, at, mealID, from.ContainerID, fractionArg(frac)).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("add water: %w", err)
 	}

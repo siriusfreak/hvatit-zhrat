@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
 
@@ -287,7 +288,8 @@ func (s *Service) redeemInvite(ctx context.Context, r RedeemRequest, now time.Ti
 		name = inv.DisplayName
 	}
 	if name == "" {
-		name = "Без имени"
+		// Stored as data and shown back as Me.display_name: in the language of the person redeeming.
+		name = i18n.From(ctx).Pick("Без имени", "No name")
 	}
 	token, tokenHash, err := NewSessionToken()
 	if err != nil {

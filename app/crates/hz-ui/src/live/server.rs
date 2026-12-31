@@ -105,6 +105,20 @@ impl LiveApp {
                 cx.notify();
             }
         });
+        // The server's containers (ADR-0005): the buttons come from the cached list until it is read again.
+        let containers = view
+            .server_info
+            .as_ref()
+            .is_some_and(|i| ServerInfo::from(i).water_containers);
+        let was = self.stores.containers.read(cx).supported;
+        self.stores
+            .containers
+            .update(cx, |c, cx| c.set_supported(containers, cx));
+        if containers && !was {
+            self.refresh_containers(cx);
+        }
+        // «Сообщить о проблеме» (ADR-0006): the service, the contact, the shake.
+        self.feedback_server(view.server_info.as_ref(), cx);
     }
 
     pub(super) fn server_intent(&mut self, intent: ServerIntent, cx: &mut Context<Self>) {
@@ -173,6 +187,12 @@ impl LiveApp {
                     a.stores
                         .server
                         .update(cx, |s, cx| s.connected(Ok(server), cx));
+                    // A server without a sign-in answers `Me` inside the switch: that view may have come before the
+                    // clearing above, so it is applied again (else the account and the device stay empty).
+                    let now = core.session.view();
+                    if now.state.me().is_some() {
+                        a.on_session(now, cx);
+                    }
                 }
                 Err(e) => {
                     log::warn!("live: the server did not change: {e}");
@@ -241,14 +261,18 @@ impl LiveApp {
             Gate::Restoring => self.pending_link = Some(hz_core::Link::Join(join)),
             _ => {
                 let text = if same {
-                    "Ты уже вошёл на этот сервер: приглашение нужно для другого телефона."
-                        .to_string()
+                    t!(
+                        "Ты уже вошёл на этот сервер: приглашение нужно для другого телефона.",
+                        "You're already signed in to this server: the invite is for another phone."
+                    )
+                    .to_string()
                 } else {
                     let host = ServerAddr::parse(&join.server)
                         .map(|a| a.host())
                         .unwrap_or_else(|_| join.server.clone());
-                    format!(
-                        "Приглашение на сервер {host}: чтобы войти по нему, сначала выйди — «Настройки», «Сервер»."
+                    tf!(
+                        "Приглашение на сервер {host}: чтобы войти по нему, сначала выйди — «Настройки», «Сервер».",
+                        "An invite to the server {host}: to use it, sign out first — Settings, Server."
                     )
                 };
                 self.info(Ic::Info, text, cx);
@@ -298,7 +322,11 @@ impl LiveApp {
                 if id == 0 {
                     self.stores.account.update(cx, |s, cx| {
                         s.invite_created(
-                            Err("Не знаю твой аккаунт: обнови экран и попробуй ещё раз.".into()),
+                            Err(t!(
+                                "Не знаю твой аккаунт: обнови экран и попробуй ещё раз.",
+                                "I don't know your account: refresh the screen and try again."
+                            )
+                            .into()),
                             cx,
                         )
                     });
@@ -318,7 +346,11 @@ impl LiveApp {
         self.call(cx, fut, move |a, res, cx| {
             let result = match res {
                 Ok(r) => map::created_invite(&r, now_ms(), &tz).ok_or_else(|| {
-                    "Сервер не прислал код приглашения. Попробуй ещё раз.".to_string()
+                    t!(
+                        "Сервер не прислал код приглашения. Попробуй ещё раз.",
+                        "The server didn't send an invite code. Please try again."
+                    )
+                    .to_string()
                 }),
                 Err(e) => Err(e.message),
             };
@@ -351,7 +383,10 @@ impl LiveApp {
                 log::info!("live: share failed: {e}");
                 let _ = this.update(cx, |a, cx| {
                     a.error(
-                        "Не открылось окно «Поделиться» — скопируй код и отправь его сам.",
+                        t!(
+                            "Не открылось окно «Поделиться» — скопируй код и отправь его сам.",
+                            "The Share sheet didn't open — copy the code and send it yourself."
+                        ),
                         cx,
                     )
                 });

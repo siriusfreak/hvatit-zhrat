@@ -15,7 +15,7 @@ enum SecureOps {
 
     private static func key(_ args: Args) throws -> String {
         let key = try args.string("key")
-        guard !key.isEmpty, key.count <= 128 else { throw BridgeError.invalidArgs("Неверный ключ: «\(key)»") }
+        guard !key.isEmpty, key.count <= 128 else { throw BridgeError.invalidArgs(L10n.tr("Неверный ключ: «\(key)»", "Invalid key: “\(key)”")) }
         return key
     }
 
@@ -36,7 +36,7 @@ enum SecureOps {
         switch status {
         case errSecSuccess:
             guard let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
-                throw BridgeError.internal("Запись связки ключей «\(key)» повреждена")
+                throw BridgeError.internal(L10n.tr("Запись связки ключей «\(key)» повреждена", "The keychain item “\(key)” is damaged"))
             }
             return ["value": value]
         case errSecItemNotFound:
@@ -74,11 +74,11 @@ enum SecureOps {
         switch status {
         case errSecInteractionNotAllowed:
             // Before the first unlock after a reboot the item is not readable yet.
-            return .unavailable("Связка ключей недоступна до первой разблокировки телефона")
+            return .unavailable(L10n.tr("Связка ключей недоступна до первой разблокировки телефона", "The keychain is locked until the phone is first unlocked"))
         case errSecMissingEntitlement:
-            return .unavailable("Нет доступа к связке ключей (подпись приложения): \(text)")
+            return .unavailable(L10n.tr("Нет доступа к связке ключей (подпись приложения): \(text)", "No access to the keychain (app signature): \(text)"))
         default:
-            return .internal("Связка ключей, «\(key)»: \(text) (\(status))")
+            return .internal(L10n.tr("Связка ключей, «\(key)»: \(text) (\(status))", "Keychain, “\(key)”: \(text) (\(status))"))
         }
     }
 }

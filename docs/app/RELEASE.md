@@ -224,9 +224,7 @@ App Store Connect → приложение → версия `X.Y.Z` (номер 
 **App Privacy и манифест.**
 
 - Ответы App Privacy и манифест `app/mobile/ios/PrivacyInfo.xcprivacy` должны совпадать: таблица — в
-  [store/app-privacy.md](store/app-privacy.md). В манифесте пока нет `NSPrivacyCollectedDataTypePurchaseHistory`
-  (журнал покупок из чеков) и лишний `NSPrivacyCollectedDataTypeAudioData`: запись не хранится, а по
-  определению Apple это не «сбор».
+  [store/app-privacy.md](store/app-privacy.md). Манифест и ответы совпадают (27.12.2026): история покупок есть, аудио нет — запись не хранится.
 - Причины API в манифесте уже есть: FileTimestamp `C617.1`, SystemBootTime `35F9.1`, DiskSpace `E174.1`,
   UserDefaults `CA92.1`. После первой загрузки проверить почту: письмо ITMS-91053 назовёт недостающую
   категорию.
@@ -381,7 +379,8 @@ API Google Play не умеет создавать приложение: пер�
 | Сервисы переднего плана | не используются: общее разрешение `FOREGROUND_SERVICE` в собранном манифесте приносит WorkManager, типов FGS (`FOREGROUND_SERVICE_*`) нет, декларация не нужна |
 
 **Health Connect.** Разрешения в манифесте: запись `Nutrition` и `Hydration`; чтение `Weight`, `Exercise`,
-`Steps`, `ActiveCaloriesBurned`, `Distance`; фонового чтения нет. Обоснования: питание и вода —
+`Steps`, `ActiveCaloriesBurned`, `Distance`; фоновое чтение (`READ_HEALTH_DATA_IN_BACKGROUND`) — для синхронизации
+тренировок, шагов и веса, пока приложение закрыто (нормы дня и банк калорий). Обоснования: питание и вода —
 подтверждённые приёмы пищи и выпитая вода из дневника; вес — обновление нормы калорий и график прогресса;
 тренировки, дистанция и активные калории — уменьшение калорийного «долга» за день; шаги — показ дневной
 активности. Экран обоснования с политикой — `HealthRationaleActivity`. Подать до первого закрытого теста:
@@ -427,7 +426,8 @@ HZ_BUILD_NUMBER=<следующий> app/mobile/release-ios.sh --upload xcode
 # Android (JDK 17+, Android SDK, NDK 29, cargo install --locked cargo-ndk --version 4.1.2):
 # HZ_UPLOAD_KEYSTORE_BASE64, HZ_UPLOAD_KEYSTORE_PASSWORD, HZ_PLAY_SERVICE_ACCOUNT_JSON, HZ_SERVER
 HZ_BUILD_NUMBER=<следующий> app/mobile/release-android.sh --flavor play
-# APK для установки мимо магазина (flavor auto):
+# flavor auto (автопоиск; тексты и декларация: store/play-auto.md), с APK для проверки на телефоне. Поиск проверяйте
+# именно на этом APK: отладочная сборка не сжимается R8 и не покажет, что он вырезал нужное ML Kit:
 HZ_BUILD_NUMBER=<следующий> app/mobile/release-android.sh --flavor auto --apk
 ```
 

@@ -72,8 +72,9 @@ type Account struct {
 	Access      domain.Access
 	IsAdmin     bool
 	Timezone    string
-	Consent     bool // the AI consent is given (users.ai_consent_at), for the provider of Policy.AIProvider
-	Created     bool // this call created the account (first sight of the subject)
+	Locale      string // users.locale: "ru" | "en", "" = never set (Russian)
+	Consent     bool   // the AI consent is given (users.ai_consent_at), for the provider of Policy.AIProvider
+	Created     bool   // this call created the account (first sight of the subject)
 }
 
 // Newcomer is what the administrators are told about a new account that waits for approval. Name and
@@ -257,6 +258,7 @@ func (s *Service) accountOf(row postgres.AccountRow, isAdmin, created bool) Acco
 		Access:      row.Access,
 		IsAdmin:     isAdmin,
 		Timezone:    row.Timezone,
+		Locale:      row.Locale,
 		Consent:     !row.ConsentAt.IsZero() && postgres.ConsentCovers(row.ConsentProvider, s.policy.AIProvider),
 		Created:     created,
 	}

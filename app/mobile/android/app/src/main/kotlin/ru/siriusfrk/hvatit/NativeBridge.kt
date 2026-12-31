@@ -108,6 +108,30 @@ object NativeBridge {
         }
     }
 
+    /** Kotlin → Rust: the person switched the system's animations off (hz-ui then moves nothing). */
+    fun system(reduceMotion: Boolean) {
+        if (!loaded) return
+        try {
+            nativeSystem(reduceMotion)
+        } catch (t: Throwable) {
+            Log.e(TAG, "nativeSystem failed", t)
+        }
+    }
+
+    /**
+     * Java → Rust: the IME event that follows is the keyboard's Return. gpui-mobile has one key for it and for Back;
+     * hz-ui presses Enter for the first and goes back for the second.
+     */
+    @JvmStatic
+    fun returnPressed() {
+        if (!loaded) return
+        try {
+            nativeReturn()
+        } catch (t: Throwable) {
+            Log.e(TAG, "nativeReturn failed", t)
+        }
+    }
+
     /**
      * Kotlin → Rust: MainActivity has the window focus again, so Rust checks that gpui knows its window is active.
      * Dropped when the library is not loaded.
@@ -126,10 +150,10 @@ object NativeBridge {
      * finishes or [deadlineMs] (epoch milliseconds) passes. Returns Rust's JSON report or an error object.
      */
     fun backgroundRun(context: Context, reason: String, deadlineMs: Long): JSONObject {
-        if (!init(context)) return BridgeJson.error("unavailable", "Нет нативной библиотеки")
+        if (!init(context)) return BridgeJson.error("unavailable", L10n.tr("Нет нативной библиотеки", "No native library"))
         return try {
             val out = nativeBackgroundRun(context.applicationContext, reason, deadlineMs)
-            if (out.isNullOrBlank()) BridgeJson.error("internal", "Пустой ответ фонового запуска") else JSONObject(out)
+            if (out.isNullOrBlank()) BridgeJson.error("internal", L10n.tr("Пустой ответ фонового запуска", "Empty answer from the background run")) else JSONObject(out)
         } catch (t: Throwable) {
             Log.e(TAG, "background run '$reason' failed", t)
             BridgeJson.fromThrowable(t)
@@ -152,6 +176,12 @@ object NativeBridge {
     external fun nativeWindowFocused()
 
     @JvmStatic
+    external fun nativeSystem(reduceMotion: Boolean)
+
+    @JvmStatic
+    external fun nativeReturn()
+
+    @JvmStatic
     external fun nativeBackgroundRun(context: Context, reason: String, deadlineMs: Long): String?
 }
 
@@ -159,15 +189,20 @@ object NativeBridge {
 internal object Ops {
     suspend fun dispatch(context: Context, op: String, a: JSONObject): JSONObject = when (op) {
         "app.info" -> AppBridge.info(context)
+        "app.languages" -> AppBridge.languages()
+        "app.set_language" -> L10n.set(context, a)
         "app.open_settings" -> AppBridge.openSettings(context)
         "app.open_url" -> AppBridge.openUrl(context, a)
         "app.share_text" -> AppBridge.shareText(context, a)
         "app.haptic" -> AppBridge.haptic(context, a)
+        "app.status_bar" -> AppBridge.statusBar(a)
         // Rust shows and hides the keyboard itself through gpui-mobile; nothing to do here.
         "app.keyboard" -> JSONObject()
-        // Android only, not in BRIDGE.md yet: Back reaches gpui as the `escape` key and never leaves the app, so
-        // the UI's root screen sends the app to the background itself.
+        // Back reaches gpui as the `escape` key; on «Сегодня» hz-ui sends the app to the background with this.
         "app.move_to_back" -> AppBridge.moveToBack()
+        // «Сообщить о проблеме» (ADR-0006).
+        "app.shake" -> ShakeBridge.setEnabled(context, a)
+        "app.screenshot" -> ShakeBridge.screenshot(context, a)
 
         "auth.start" -> AuthBridge.start(a)
 
@@ -180,6 +215,7 @@ internal object Ops {
         "photos.manage_limited" -> PhotosBridge.manageLimited(context)
         "photos.scan" -> PhotosBridge.scan(context, a)
         "photos.export" -> PhotosBridge.export(context, a)
+        "photos.delete" -> PhotosBridge.delete(context, a)
         "photos.pick" -> PhotosBridge.pick(context, a)
         "camera.capture" -> PhotosBridge.capture(context)
 
@@ -197,7 +233,7 @@ internal object Ops {
         // diary sync wrote.
         "health.read_meals" ->
             if (BuildConfig.DEBUG) HealthBridge.readOwnMeals(context, a)
-            else throw BridgeError.unavailable("Операция $op есть только в отладочной сборке")
+            else throw BridgeError.unavailable(L10n.tr("Операция $op есть только в отладочной сборке", "Operation $op exists only in a debug build"))
 
         "notify.status" -> NotifyBridge.status(context)
         "notify.request" -> NotifyBridge.request(context)
@@ -214,6 +250,6 @@ internal object Ops {
         "audio.cancel" -> AudioBridge.cancel()
         "audio.level" -> AudioBridge.level()
 
-        else -> throw BridgeError.unavailable("Операция $op не поддерживается на Android")
+        else -> throw BridgeError.unavailable(L10n.tr("Операция $op не поддерживается на Android", "Operation $op isn't supported on Android"))
     }
 }

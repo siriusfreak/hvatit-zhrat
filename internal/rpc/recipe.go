@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,6 +10,7 @@ import (
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/agent"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
 )
@@ -125,11 +125,11 @@ func (s *recipeServer) SuggestRecipe(ctx context.Context, req *hzv1.SuggestRecip
 	previous := strings.TrimSpace(req.GetPrevious())
 	switch {
 	case utf8.RuneCountInString(pantry) > maxPantryLen:
-		return nil, diaryInvalid("Слишком длинный список продуктов: не больше " + views.IntString(maxPantryLen) + " символов.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Слишком длинный список продуктов: не больше %s символов.", "The product list is too long: %s characters at most.", i18n.From(ctx).Int(maxPantryLen)))
 	case utf8.RuneCountInString(followUp) > maxFollowUpLen:
-		return nil, diaryInvalid("Слишком длинное уточнение: не больше " + views.IntString(maxFollowUpLen) + " символов.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Слишком длинное уточнение: не больше %s символов.", "The follow-up is too long: %s characters at most.", i18n.From(ctx).Int(maxFollowUpLen)))
 	case utf8.RuneCountInString(previous) > maxPreviousRecipe:
-		return nil, diaryInvalid("Предыдущий рецепт слишком длинный.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Предыдущий рецепт слишком длинный.", "The previous recipe is too long."))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *recipeServer) SuggestRecipe(ctx context.Context, req *hzv1.SuggestRecip
 		return nil, err
 	}
 	if s.ai == nil {
-		return nil, aiUnavailable()
+		return nil, aiUnavailable(ctx)
 	}
 	u, err := dc.user(ctx, s.d)
 	if err != nil {
@@ -158,10 +158,10 @@ func (s *recipeServer) SuggestRecipe(ctx context.Context, req *hzv1.SuggestRecip
 		return nil, err
 	}
 	if b.remaining.Kcal <= 0 {
-		msg := "Дневная норма на сегодня уже исчерпана — на сегодня лучше остановиться 🙂"
+		msg := i18n.Tr(ctx, "Дневная норма на сегодня уже исчерпана — на сегодня лучше остановиться 🙂", "Today's target is already used up — better to stop for today 🙂")
 		if b.remaining.Kcal < 0 {
-			msg = fmt.Sprintf("Дневная норма на сегодня уже исчерпана (перебор %s) — на сегодня лучше остановиться 🙂",
-				views.KcalString(-b.remaining.Kcal))
+			msg = i18n.Trf(ctx, "Дневная норма на сегодня уже исчерпана (перебор %s) — на сегодня лучше остановиться 🙂", "Today's target is already used up (%s over) — better to stop for today 🙂",
+				i18n.From(ctx).Unit(-b.remaining.Kcal, "ккал", "kcal"))
 		}
 		return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_UNSPECIFIED, msg)
 	}
@@ -172,7 +172,7 @@ func (s *recipeServer) SuggestRecipe(ctx context.Context, req *hzv1.SuggestRecip
 	if pantry == "" && req.GetUsePurchases() {
 		if len(purchases) == 0 {
 			return nil, StatusReason(ctx, codes.FailedPrecondition, hzv1.Reason_REASON_UNSPECIFIED,
-				"В чеках за неделю ничего съедобного не нашёл — напишите, что есть дома.")
+				i18n.Tr(ctx, "В чеках за неделю ничего съедобного не нашёл — напишите, что есть дома.", "Found nothing edible in this week's receipts — write what you have at home."))
 		}
 		pantry = strings.Join(purchases, ", ")
 	}
@@ -194,7 +194,7 @@ func (s *recipeServer) SuggestRecipe(ctx context.Context, req *hzv1.SuggestRecip
 		// answer, the reply to it.
 		turns = append(turns, agent.RecipeTurn{Role: "model", Text: previous}, agent.RecipeTurn{Role: "user", Text: followUp})
 	case followUp != "":
-		turns[0].Text += "\nПожелание пользователя: " + followUp
+		turns[0].Text += i18n.Tr(ctx, "\nПожелание пользователя: ", "\nThe person's wish: ") + followUp
 	}
 	rctx, cancel := context.WithTimeout(ctx, recipeTimeout)
 	defer cancel()

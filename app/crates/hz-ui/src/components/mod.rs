@@ -11,6 +11,8 @@ pub mod field;
 pub mod meters;
 pub mod overlay;
 pub mod plate;
+pub mod pull;
+pub mod ring;
 pub mod surface;
 pub mod thread;
 
@@ -23,7 +25,7 @@ use gpui::{
 use gpui_component::Icon;
 
 use crate::{
-    design::{Look, OVERLINE, Role},
+    design::{CAPTION, Look, Role, SECTION, sentence},
     icons::{Ic, icon},
 };
 
@@ -60,21 +62,77 @@ pub fn line(l: &Look, role: Role, color: Hsla, s: impl Into<SharedString>) -> Di
         .text_ellipsis()
 }
 
-/// Overline: Vollkorn SemiBold small caps in `ink3`, source text lower case («обед · 13:05–13:20 · 3 фото»).
-pub fn overline(l: &Look, s: &str) -> Div {
-    let r = l.resolve(OVERLINE);
-    crate::design::apply(div(), &r)
+/// The line over a title: `CAPTION` in `ink3`, sentence case («Обед · 13:05–13:20 · 3 фото»; the models give it in
+/// lower case).
+pub fn dateline(l: &Look, s: &str) -> Div {
+    l.role(div(), CAPTION)
         .min_w_0()
         .whitespace_nowrap()
         .overflow_hidden()
         .text_ellipsis()
         .text_color(l.p.ink3)
-        .child(l.overline_text(s))
+        .child(sentence(s))
 }
 
-/// A 1 px hairline.
-pub fn hairline(l: &Look) -> Div {
-    div().w_full().h(px(1.)).flex_none().bg(l.p.line)
+/// A dateline that keeps its whole width in a wrapping row (`flex_wrap`): a tag next to it moves to the next
+/// line instead of cutting the dateline to «обе…»; alone it still ends with an ellipsis at the row's width.
+pub fn dateline_full(l: &Look, s: &str) -> Div {
+    l.role(div(), CAPTION)
+        .flex_none()
+        .max_w_full()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .text_color(l.p.ink3)
+        .child(sentence(s))
+}
+
+/// A dateline that wraps onto a second line instead of an ellipsis (heads next to a photo).
+pub fn dateline_wrap(l: &Look, s: &str) -> Div {
+    l.role(div(), CAPTION)
+        .min_w_0()
+        .text_color(l.p.ink3)
+        .child(sentence(s))
+}
+
+/// The round place of a photo when a meal has none (typed or said): white enamel with the rim and `utensils`, as big
+/// as [`PhotoTile::round`](crate::photo::PhotoTile::round) of the same size with its rim outside the box.
+pub fn meal_plate(l: &Look, size: f32) -> gpui::AnyElement {
+    use crate::design::{RIM_GAP, RIM_PIC};
+    let p = l.p;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(
+            div()
+                .absolute()
+                .inset(px(-(RIM_GAP + RIM_PIC)))
+                .rounded_full()
+                .bg(p.surface)
+                .border(px(RIM_PIC))
+                .border_color(p.rim)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Ic::Utensils, (size * 0.42).round(), p.ink3)),
+        )
+        .into_any_element()
+}
+
+/// Text that keeps its intrinsic width on one line (numbers, short labels next to a flexible column): never
+/// squeezed to a column one letter wide.
+pub fn nowrap(l: &Look, role: Role, color: Hsla, s: impl Into<SharedString>) -> Div {
+    l.role(div(), role)
+        .flex_none()
+        .whitespace_nowrap()
+        .text_color(color)
+        .child(s.into())
+}
+
+/// A section header («Вчера», «Напоминания»): `SECTION` in `ink2`, sentence case.
+pub fn section_title(l: &Look, s: &str) -> Div {
+    text(l, SECTION, l.p.ink2, sentence(s))
 }
 
 /// Pads the hit box of an element shorter than 44 px without taking more layout space (§5: every touch target

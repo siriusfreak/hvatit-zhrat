@@ -21,15 +21,15 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use hz_core::platform::KeyboardKind;
 
 use super::{
-    parts::{HeaderEnd, sheet_header},
+    parts::{HeaderEnd, mic_body, mic_title, sheet_header},
     store::VoicePhase,
 };
 use crate::{
     components::{Action, Btn, BtnKind, BtnSize, col, row, text},
     design::{BODY, CAPTION, LABEL, Look, R_LG, look},
     icons::{Ic, icon, icon_w},
+    keyboard::SoftField as _,
     marks,
-    platform::{keyboard, keyboard_down_on_release},
     shell::{Env, routes::Sheet},
     stores::VoiceFor,
 };
@@ -42,8 +42,6 @@ const TRANSCRIPT_LINES: f32 = 6.;
 pub struct VoiceSheet {
     env: Env,
     editor: Entity<TextareaState>,
-    /// The transcript editor has the focus (and raised the keyboard).
-    editor_focused: bool,
     editing_shown: bool,
     sending: bool,
     /// The live transcript's scroll, kept at its end while the recording runs.
@@ -56,7 +54,7 @@ impl VoiceSheet {
     pub fn new(env: Env, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Что съел и сколько")
+                .placeholder(t!("Что съел и сколько", "What you ate and how much"))
                 .auto_grow(2, 6)
         });
         let capture = env.stores.capture.clone();
@@ -80,20 +78,12 @@ impl VoiceSheet {
             cx.subscribe_in(
                 &editor,
                 window,
-                move |this, input, ev: &InputEvent, _, cx| match ev {
+                move |_, input, ev: &InputEvent, _, cx| match ev {
                     InputEvent::Change => {
                         let v = input.read(cx).value().to_string();
                         capture.update(cx, |c, cx| c.edit_transcript(v, cx));
                     }
-                    InputEvent::Focus => {
-                        this.editor_focused = true;
-                        keyboard(cx, true, KeyboardKind::Default);
-                    }
-                    InputEvent::Blur => {
-                        this.editor_focused = false;
-                        keyboard(cx, false, KeyboardKind::Default);
-                    }
-                    InputEvent::PressEnter { .. } => {}
+                    InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. } => {}
                 },
             ),
         ];
@@ -101,11 +91,9 @@ impl VoiceSheet {
         env.stores
             .capture
             .update(cx, |c, cx| c.open_new_draft_voice(cx));
-        keyboard_down_on_release(cx, |this: &Self| this.editor_focused);
         Self {
             env,
             editor,
-            editor_focused: false,
             editing_shown: false,
             sending: false,
             transcript_scroll: ScrollHandle::new(),
@@ -201,7 +189,7 @@ impl Render for VoiceSheet {
             &l,
             "S20",
             Sheet::Voice.title(),
-            HeaderEnd::Text("Отмена", cancel.clone()),
+            HeaderEnd::Text(t!("Отмена", "Cancel"), cancel.clone()),
             8.,
         ));
         let Some(v) = voice else {
@@ -220,14 +208,9 @@ impl Render for VoiceSheet {
                             row()
                                 .gap(px(8.))
                                 .child(icon(Ic::Mic, 18., p.accent_ink))
-                                .child(text(&l, LABEL, p.ink, "Нужен микрофон")),
+                                .child(text(&l, LABEL, p.ink, mic_title())),
                         )
-                        .child(text(
-                            &l,
-                            BODY,
-                            p.ink2,
-                            "Нужен микрофон, чтобы наговорить еду. Запись уходит на сервер для расшифровки и не хранится.",
-                        )),
+                        .child(text(&l, BODY, p.ink2, mic_body())),
                 )
                 .child(
                     row()
@@ -235,13 +218,13 @@ impl Render for VoiceSheet {
                         .gap(px(10.))
                         .child(
                             Btn::new("S20-later", BtnKind::Secondary, BtnSize::L)
-                                .label("Не сейчас")
+                                .label(t!("Не сейчас", "Not now"))
                                 .mark("S20-later")
                                 .on_click(move |_, w, cx| cancel(w, cx)),
                         )
                         .child(
                             Btn::new("S20-allow", BtnKind::Primary, BtnSize::L)
-                                .label("Разрешить")
+                                .label(t!("Разрешить", "Allow"))
                                 .icon(Ic::Mic)
                                 .grow()
                                 .mark("S20-allow")
@@ -266,7 +249,7 @@ impl Render for VoiceSheet {
             .rounded(px(R_LG))
             .bg(p.subtle)
             .role(Role::TextInput)
-            .aria_label("Расшифровка");
+            .aria_label(t!("Расшифровка", "Transcript"));
         let max_text_h = f32::from(l.line(BODY)) * TRANSCRIPT_LINES;
         if editing {
             panel = panel.child(
@@ -275,6 +258,7 @@ impl Render for VoiceSheet {
                     .py_0()
                     .text_color(p.ink),
             );
+            panel = panel.soft_field(&self.editor, KeyboardKind::Default);
         } else {
             let caret = div()
                 .w(px(2.))
@@ -311,7 +295,10 @@ impl Render for VoiceSheet {
                     &l,
                     CAPTION,
                     p.ink3,
-                    "расшифровываю на сервере, текст можно поправить",
+                    t!(
+                        "расшифровываю на сервере, текст можно поправить",
+                        "transcribing on the server, you can edit the text"
+                    ),
                 )
                 .mt(px(6.)),
             )
@@ -329,7 +316,7 @@ impl Render for VoiceSheet {
                     .child(text(&l, CAPTION, p.bad_ink, msg.clone()).flex_1())
                     .child(
                         Btn::new("S20-write", BtnKind::Tertiary, BtnSize::S)
-                            .label("Написать текстом")
+                            .label(t!("Написать текстом", "Type instead"))
                             .color(p.accent_ink)
                             .pad_x(6.)
                             .mark("S20-write")
@@ -357,7 +344,7 @@ impl Render for VoiceSheet {
                     )
                     .child(level_bars(&l, &v.levels, recording))
                     .role(Role::Timer)
-                    .aria_label(format!("Запись {}", v.clock())),
+                    .aria_label(tf!("Запись {}", "Recording {}", v.clock())),
             );
         }
         sheet = sheet.child(
@@ -369,7 +356,10 @@ impl Render for VoiceSheet {
                     &l,
                     CAPTION,
                     p.ink3,
-                    "Можно назвать время: «вчера в восемь вечера».",
+                    t!(
+                        "Можно назвать время: «вчера в восемь вечера».",
+                        "You can say when: “yesterday at eight pm”."
+                    ),
                 )),
         );
         let restart = capture.clone();
@@ -377,13 +367,13 @@ impl Render for VoiceSheet {
         // A recording kept after a failed upload goes again.
         let can_send = !sending && (!v.transcript.trim().is_empty() || recording || v.kept);
         let restart_btn = Btn::new("S20-restart", BtnKind::Secondary, BtnSize::L)
-            .label("Заново")
+            .label(t!("Заново", "Start over"))
             .icon(Ic::RotateCcw)
             .disabled(sending)
             .mark("S20-restart")
             .on_click(move |_, _, cx| restart.update(cx, |c, cx| c.restart_voice(cx)));
         let send_btn = Btn::new("S20-send", BtnKind::Primary, BtnSize::L)
-            .label("Отправить")
+            .label(t!("Отправить", "Send"))
             .icon(Ic::ArrowUp)
             .busy(sending)
             .disabled(!can_send && !sending)

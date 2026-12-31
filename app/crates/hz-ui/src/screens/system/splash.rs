@@ -1,5 +1,5 @@
 //! S40 · Заставка (DESIGN.md §15): the plate mark 168 pt on `bg`, no text, no animation; in the dark theme the
-//! plate of the dark icon (warmer porcelain, a black shadow). It sits where the native launch screen puts it
+//! plate is a shade cooler and casts a black shadow. It sits where the native launch screen puts it
 //! (centred under the status bar, a little above the middle), so the hand-over to gpui's first frame does not
 //! jump; it covers the moments the stored session is still being restored.
 
@@ -19,14 +19,13 @@ const MARK: &str = include_str!("../../../../../icon/splash-mark.svg");
 pub const MARK_PT: f32 = 168.;
 const BOTTOM_ROOM: f32 = 60.;
 
-/// The light plate → the dark icon's plate (`tools/icon.py` THEMES["dark"]); the herb arc stays.
-const DARK: [(&str, &str); 6] = [
-    ("#FFFCF7", "#F6EEE3"),
-    ("#EFE2CF", "#DCCDB8"),
-    ("#D6E9E1", "#C9E0D6"),
-    ("#F1E5D4", "#E6D8C4"),
-    ("#E0CFB7", "#CDBBA2"),
-    ("#5A1806", "#000000"),
+/// The light plate → the evening's: still white enamel, dimmed (the Android splash draws one plate for both).
+const DARK: [(&str, &str); 5] = [
+    ("#FFFFFF", "#EDF1FA"),
+    ("#EEF3F8", "#CDD7E6"),
+    ("#D9E2EB", "#C3CFDF"),
+    ("#F1F5F9", "#DAE2EE"),
+    ("#121B33", "#000000"),
 ];
 
 /// The mark as an SVG: served at 252 (gpui draws SVG pictures at twice their size: 504 px, crisp at 3×).
@@ -100,11 +99,14 @@ mod tests {
     fn the_dark_mark_is_the_dark_plate() {
         let light = mark_svg(false);
         assert!(light.contains("width=\"252\" height=\"252\""));
-        assert!(light.contains("#FFFCF7") && !light.contains("#F6EEE3"));
+        assert!(light.contains("#EEF3F8") && !light.contains("#CDD7E6"));
         let dark = mark_svg(true);
         for (from, to) in DARK {
             assert!(!dark.contains(from) && dark.contains(to), "{from} → {to}");
         }
-        assert!(dark.contains("#2F8463"), "the herb arc stays");
+        assert!(
+            dark.contains("#298C61") && dark.contains("#223E94"),
+            "the herb arc and the rim stay"
+        );
     }
 }

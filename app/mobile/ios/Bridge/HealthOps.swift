@@ -40,7 +40,7 @@ enum HealthOps {
         switch scope {
         case "nutrition": return nutrients.map { HKQuantityType($0.0) }
         case "water": return [HKQuantityType(.dietaryWater)]
-        default: throw BridgeError.invalidArgs("Неизвестный тип записи в Здоровье: \(scope)")
+        default: throw BridgeError.invalidArgs(L10n.tr("Неизвестный тип записи в Здоровье: \(scope)", "Unknown kind of Health write: \(scope)"))
         }
     }
 
@@ -51,7 +51,7 @@ enum HealthOps {
             return [HKObjectType.workoutType(), HKQuantityType(.activeEnergyBurned)] + distanceTypes.map { HKQuantityType($0) }
         case "steps": return [HKQuantityType(.stepCount)]
         case "active_energy": return [HKQuantityType(.activeEnergyBurned)]
-        default: throw BridgeError.invalidArgs("Неизвестный тип чтения из Здоровья: \(scope)")
+        default: throw BridgeError.invalidArgs(L10n.tr("Неизвестный тип чтения из Здоровья: \(scope)", "Unknown kind of Health read: \(scope)"))
         }
     }
 
@@ -71,7 +71,7 @@ enum HealthOps {
 
     static func available() throws {
         guard HKHealthStore.isHealthDataAvailable() else {
-            throw BridgeError.unavailable("Приложение «Здоровье» недоступно на этом устройстве")
+            throw BridgeError.unavailable(L10n.tr("Приложение «Здоровье» недоступно на этом устройстве", "The Health app isn't available on this device"))
         }
     }
 
@@ -100,7 +100,7 @@ enum HealthOps {
         for scope in write { share.formUnion(try shareTypes(scope)) }
         var readSet = Set<HKObjectType>()
         for scope in read { readSet.formUnion(try readTypes(scope)) }
-        guard !share.isEmpty || !readSet.isEmpty else { throw BridgeError.invalidArgs("Нечего запрашивать") }
+        guard !share.isEmpty || !readSet.isEmpty else { throw BridgeError.invalidArgs(L10n.tr("Нечего запрашивать", "Nothing to request")) }
         do {
             try await store.requestAuthorization(toShare: share, read: readSet)
         } catch {
@@ -140,7 +140,7 @@ enum HealthOps {
 
     private static func correlation(_ meal: Args) throws -> (correlation: HKCorrelation, absent: [(HKQuantityTypeIdentifier, String)]) {
         let syncID = try meal.string("sync_id")
-        guard !syncID.isEmpty else { throw BridgeError.invalidArgs("Пустой sync_id") }
+        guard !syncID.isEmpty else { throw BridgeError.invalidArgs(L10n.tr("Пустой sync_id", "Empty sync_id")) }
         let version = NSNumber(value: try meal.int64("version"))
         let at = Date(ms: try meal.int64("at_ms"))
         let name = meal.optionalString("name") ?? ""
@@ -178,7 +178,7 @@ enum HealthOps {
         let samples: [HKObject] = try items.map { item in
             let syncID = try item.string("sync_id")
             let ml = try item.double("ml")
-            guard ml > 0 else { throw BridgeError.invalidArgs("Объём воды должен быть больше нуля") }
+            guard ml > 0 else { throw BridgeError.invalidArgs(L10n.tr("Объём воды должен быть больше нуля", "The amount of water must be above zero")) }
             let at = Date(ms: try item.int64("at_ms"))
             let metadata: [String: Any] = [
                 HKMetadataKeySyncIdentifier: syncID,
@@ -302,7 +302,7 @@ enum HealthOps {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         guard let start = calendar.date(byAdding: .day, value: -(days - 1), to: today) else {
-            throw BridgeError.invalidArgs("Неверное число дней")
+            throw BridgeError.invalidArgs(L10n.tr("Неверное число дней", "Invalid number of days"))
         }
         let steps = try await dailySums(.stepCount, unit: .count(), from: start, anchor: today)
         let energy = try await dailySums(.activeEnergyBurned, unit: .kilocalorie(), from: start, anchor: today)
@@ -353,7 +353,7 @@ enum HealthOps {
         if let settings = URL(string: UIApplication.openSettingsURLString), await UIApplication.shared.open(settings) {
             return [:]
         }
-        throw BridgeError.unavailable("Не удалось открыть «Здоровье»")
+        throw BridgeError.unavailable(L10n.tr("Не удалось открыть «Здоровье»", "Couldn't open Health"))
     }
 
     // MARK: errors
@@ -362,19 +362,19 @@ enum HealthOps {
         guard let error = error as? HKError else { return error }
         switch error.code {
         case .errorHealthDataUnavailable:
-            return BridgeError.unavailable("«Здоровье» недоступно на этом устройстве")
+            return BridgeError.unavailable(L10n.tr("«Здоровье» недоступно на этом устройстве", "Health isn't available on this device"))
         case .errorHealthDataRestricted:
-            return BridgeError.denied("«Здоровье» запрещено ограничениями устройства")
+            return BridgeError.denied(L10n.tr("«Здоровье» запрещено ограничениями устройства", "Health is blocked by the device's restrictions"))
         case .errorAuthorizationDenied, .errorAuthorizationNotDetermined, .errorRequiredAuthorizationDenied:
-            return BridgeError.denied("Нет доступа к «Здоровью»: его можно включить в настройках")
+            return BridgeError.denied(L10n.tr("Нет доступа к «Здоровью»: его можно включить в настройках", "No access to Health: you can turn it on in Settings"))
         case .errorDatabaseInaccessible:
-            return BridgeError.unavailable("Данные «Здоровья» закрыты, пока телефон заблокирован")
+            return BridgeError.unavailable(L10n.tr("Данные «Здоровья» закрыты, пока телефон заблокирован", "Health data is locked while the phone is locked"))
         case .errorInvalidArgument:
             return BridgeError.invalidArgs(error.localizedDescription)
         case .errorUserCanceled:
-            return BridgeError.cancelled("Запрос доступа к «Здоровью» отменён")
+            return BridgeError.cancelled(L10n.tr("Запрос доступа к «Здоровью» отменён", "The Health access request was cancelled"))
         case .errorNoData:
-            return BridgeError.notFound("Нет данных")
+            return BridgeError.notFound(L10n.tr("Нет данных", "No data"))
         default:
             return BridgeError.internal("HealthKit: \(error.localizedDescription) (\(error.code.rawValue))")
         }

@@ -672,9 +672,9 @@ fn manual_pick_submits_one_draft_and_survives_a_network_error() {
     })
     .unwrap()
     .unwrap();
-    assert_eq!(d.origin, pb::DraftOrigin::Gallery as i32);
-    assert_eq!(d.caption, "обед");
-    assert_eq!(d.photos.len(), 2);
+    assert_eq!(d.draft.origin, pb::DraftOrigin::Gallery as i32);
+    assert_eq!(d.draft.caption, "обед");
+    assert_eq!(d.draft.photos.len(), 2);
     let (uploads, submit) = r.backend.with(|s| {
         (
             s.upload_requests.clone(),
@@ -746,7 +746,7 @@ fn share_sends_the_shared_files() {
         async move { p.share(vec![f], String::new()).await }
     })
     .unwrap();
-    assert_eq!(d.origin, pb::DraftOrigin::Share as i32);
+    assert_eq!(d.draft.origin, pb::DraftOrigin::Share as i32);
     let u = r.backend.with(|s| s.upload_requests[0].clone());
     assert_eq!(u.mime, "image/png");
     assert!(!shared.exists());
@@ -995,7 +995,11 @@ fn one_refused_image_does_not_block_a_manual_submission() {
     })
     .unwrap()
     .unwrap();
-    assert_eq!(d.photos.len(), 1, "the other image still became the draft");
+    assert_eq!(
+        d.draft.photos.len(),
+        1,
+        "the other image still became the draft"
+    );
     assert!(r.store.load::<PhotoQueue>().manual.is_empty());
     assert_eq!(
         std::fs::read_dir(r.dir.path().join("cache/export"))
@@ -1265,4 +1269,88 @@ fn draft_notes_write_the_group_map_only_when_it_changes() {
         std::fs::metadata(&path).unwrap().modified().unwrap(),
         closed
     );
+}
+
+#[test]
+fn photos_by_hand_with_a_capture_time_join_the_draft_of_their_meal() {
+    let r = Rig::new();
+    r.store
+        .update::<Settings, _>(|s| s.auto_import.enabled = false)
+        .unwrap();
+    // A shared file without EXIF has no capture time: it never asks to join.
+    let shared = r.dir.path().join("shared.png");
+    image::ImageBuffer::from_pixel(10, 10, image::Rgb([1u8, 2, 3]))
+        .save(&shared)
+        .unwrap();
+    let first = block_on({
+        let (p, f) = (r.pipe.clone(), shared.clone());
+        async move { p.share(vec![f], String::new()).await }
+    })
+    .unwrap();
+    assert!(!first.joined);
+    assert!(!r.backend.with(|s| s.submits.last().unwrap().join_nearby));
+
+    // A lunch draft with a photo of 13:05; the camera's shot of 13:20 joins it.
+    let at = |h: i8, m: i8| {
+        jiff::civil::date(2026, 12, 26)
+            .at(h, m, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    };
+    r.backend.with(|s| {
+        s.drafts.insert(
+            7,
+            pb::Draft {
+                id: 7,
+                version: 3,
+                status: pb::DraftStatus::Ready as i32,
+                photos: vec![pb::Photo {
+                    key: "lunch".into(),
+                    taken_at: Some(crate::time::to_proto(at(13, 5))),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+    });
+    let images = |ms: Option<i64>| {
+        let f = r.dir.path().join(format!("cam-{}.jpg", ms.unwrap_or(0)));
+        write_jpeg(&f, 40, 30);
+        vec![ExportedImage {
+            path: f,
+            width: 40,
+            height: 30,
+            bytes: 0,
+            taken_ms: ms,
+        }]
+    };
+    let sent = block_on({
+        let (p, im) = (r.pipe.clone(), images(Some(at(13, 20))));
+        async move {
+            p.submit_images(im, pb::DraftOrigin::Camera, String::new())
+                .await
+        }
+    })
+    .unwrap();
+    assert!(sent.joined);
+    assert_eq!(sent.draft.id, 7);
+    assert_eq!(sent.draft.joins.len(), 1);
+    assert_eq!(sent.draft.joins[0].client_group_id, sent.group_id);
+    assert!(r.backend.with(|s| s.submits.last().unwrap().join_nearby));
+
+    // A picked photo without its library date never asks; one of 16:00 is too far and makes its own draft.
+    assert!(!joins_nearby(pb::DraftOrigin::Gallery, &images(None)));
+    assert!(!joins_nearby(pb::DraftOrigin::Auto, &images(Some(1))));
+    let far = block_on({
+        let (p, im) = (r.pipe.clone(), images(Some(at(16, 0))));
+        async move {
+            p.submit_images(im, pb::DraftOrigin::Gallery, String::new())
+                .await
+        }
+    })
+    .unwrap();
+    assert!(!far.joined);
+    assert_ne!(far.draft.id, 7);
 }

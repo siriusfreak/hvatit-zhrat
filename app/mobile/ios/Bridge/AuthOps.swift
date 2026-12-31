@@ -12,11 +12,11 @@ enum AuthOps {
     static func start(_ args: Args) async throws -> JSONObject {
         let text = try args.string("url")
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            throw BridgeError.invalidArgs("Неверный адрес входа: \(text)")
+            throw BridgeError.invalidArgs(L10n.tr("Неверный адрес входа: \(text)", "Invalid sign-in address: \(text)"))
         }
         let callback = args.optionalString("callback_scheme") ?? "ru.siriusfrk.hvatit"
         guard !callback.isEmpty, !callback.contains(":") else {
-            throw BridgeError.invalidArgs("Неверная схема возврата: \(callback)")
+            throw BridgeError.invalidArgs(L10n.tr("Неверная схема возврата: \(callback)", "Invalid return scheme: \(callback)"))
         }
         let redirect = try await AuthSession.shared.run(url: url, callbackScheme: callback, ephemeral: args.bool("ephemeral", default: false))
         return ["redirect_url": redirect.absoluteString]
@@ -62,11 +62,11 @@ final class AuthSession: NSObject, ASWebAuthenticationPresentationContextProvidi
         let mine = generation
         let replaced = continuation != nil
         let previousDepth = depth
-        finish(.failure(BridgeError.cancelled("Начат новый вход")))
+        finish(.failure(BridgeError.cancelled(L10n.tr("Начат новый вход", "A new sign-in has started"))))
         // The cancelled (or just closed) sheet animates away for a moment, and UIKit refuses to present from a
         // controller that is being dismissed: the new session would neither appear nor ever answer.
         let settled = await Presenter.settle(depth: replaced ? previousDepth : Int.max, timeout: Self.dismissTimeout)
-        guard generation == mine else { throw BridgeError.cancelled("Начат новый вход") }
+        guard generation == mine else { throw BridgeError.cancelled(L10n.tr("Начат новый вход", "A new sign-in has started")) }
         if !settled {
             Log.bridge.warning("auth.start: the previous login sheet is still on screen, presenting anyway")
         }
@@ -96,7 +96,7 @@ final class AuthSession: NSObject, ASWebAuthenticationPresentationContextProvidi
             session.prefersEphemeralWebBrowserSession = ephemeral
             self.session = session
             if !session.start() {
-                finish(.failure(BridgeError.unavailable("Не удалось открыть страницу входа")))
+                finish(.failure(BridgeError.unavailable(L10n.tr("Не удалось открыть страницу входа", "Couldn't open the sign-in page"))))
                 return
             }
             // A shared-cookie session first asks «“Hvatit” Wants to Use … to Sign In» in another process: the app's
@@ -122,7 +122,7 @@ final class AuthSession: NSObject, ASWebAuthenticationPresentationContextProvidi
             }
             guard let self, self.generation == mine, self.continuation != nil else { return }
             Log.bridge.error("auth.start: the login page did not appear in \(Self.presentTimeout, privacy: .public) s")
-            self.finish(.failure(BridgeError.unavailable("Страница входа не открылась — попробуйте ещё раз")))
+            self.finish(.failure(BridgeError.unavailable(L10n.tr("Страница входа не открылась — попробуйте ещё раз", "The sign-in page didn't open — try again"))))
         }
     }
 
@@ -152,13 +152,13 @@ final class AuthSession: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
 
     private static func map(_ error: Error?) -> Error {
-        guard let error else { return BridgeError.internal("Вход завершился без адреса возврата") }
+        guard let error else { return BridgeError.internal(L10n.tr("Вход завершился без адреса возврата", "Sign-in ended without a return address")) }
         let ns = error as NSError
         guard ns.domain == ASWebAuthenticationSessionErrorDomain else { return error }
         switch ASWebAuthenticationSessionError.Code(rawValue: ns.code) {
-        case .canceledLogin: return BridgeError.cancelled("Вход отменён")
+        case .canceledLogin: return BridgeError.cancelled(L10n.tr("Вход отменён", "Sign-in cancelled"))
         case .presentationContextNotProvided, .presentationContextInvalid:
-            return BridgeError.unavailable("Нет окна для страницы входа")
+            return BridgeError.unavailable(L10n.tr("Нет окна для страницы входа", "No window for the sign-in page"))
         default: return error
         }
     }

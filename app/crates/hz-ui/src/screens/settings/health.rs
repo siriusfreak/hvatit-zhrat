@@ -89,23 +89,26 @@ impl Render for HealthSettingsScreen {
         let to = rows(
             &l,
             vec![
-                SRow::new("health-meals", "Еда")
+                SRow::new("health-meals", t!("Еда", "Food"))
                     .icon(Ic::Utensils)
-                    .subtitle("ккал, Б/Ж/У, клетчатка — каждый приём")
+                    .subtitle(t!(
+                        "ккал, Б/Ж/У, клетчатка — каждый приём",
+                        "kcal, protein, fat, carbs, fiber: every meal",
+                    ))
                     .trailing(self.switch(
                         &l,
                         "health-meals",
-                        "Еда в Здоровье",
+                        t!("Еда в Здоровье", "Food to Health"),
                         h.write_meals,
                         off,
                         |h, _, on| h.write_meals = on,
                     )),
-                SRow::new("health-water", "Вода")
+                SRow::new("health-water", t!("Вода", "Water"))
                     .icon(Ic::GlassWater)
                     .trailing(self.switch(
                         &l,
                         "health-water",
-                        "Вода в Здоровье",
+                        t!("Вода в Здоровье", "Water to Health"),
                         h.write_water,
                         off,
                         |h, _, on| h.write_water = on,
@@ -115,12 +118,12 @@ impl Render for HealthSettingsScreen {
         let from = rows(
             &l,
             vec![
-                SRow::new("health-weight", "Вес")
+                SRow::new("health-weight", t!("Вес", "Weight"))
                     .icon(Ic::Scale)
                     .trailing(self.switch(
                         &l,
                         "health-weight",
-                        "Вес из Здоровья",
+                        t!("Вес из Здоровья", "Weight from Health"),
                         h.read_weight,
                         off,
                         |h, w, on| {
@@ -130,64 +133,84 @@ impl Render for HealthSettingsScreen {
                             }
                         },
                     )),
-                SRow::new("health-workouts", "Тренировки")
+                SRow::new("health-workouts", t!("Тренировки", "Workouts"))
                     .icon(Ic::Activity)
-                    .subtitle("гасят долг в банке сами: 85\u{00A0}% активной энергии")
+                    .subtitle(t!(
+                        "гасят долг в банке сами: 85\u{00A0}% активной энергии",
+                        "pay off bank debt automatically: 85% of active energy",
+                    ))
                     .trailing(self.switch(
                         &l,
                         "health-workouts",
-                        "Тренировки из Здоровья",
+                        t!("Тренировки из Здоровья", "Workouts from Health"),
                         h.read_workouts,
                         off,
                         |h, _, on| h.read_workouts = on,
                     )),
-                SRow::new("health-activity", "Шаги и активная энергия")
-                    .icon(Ic::Footprints)
-                    .subtitle("только показать: норму движение не поднимает")
-                    .trailing(self.switch(
-                        &l,
-                        "health-activity",
-                        "Шаги из Здоровья",
-                        h.read_activity,
-                        off,
-                        |h, _, on| h.read_activity = on,
-                    )),
+                SRow::new(
+                    "health-activity",
+                    t!("Шаги и активная энергия", "Steps and active energy"),
+                )
+                .icon(Ic::Footprints)
+                .subtitle(t!(
+                    "только показать: норму движение не поднимает",
+                    "display only: activity doesn't raise your target",
+                ))
+                .trailing(self.switch(
+                    &l,
+                    "health-activity",
+                    t!("Шаги из Здоровья", "Steps from Health"),
+                    h.read_activity,
+                    off,
+                    |h, _, on| h.read_activity = on,
+                )),
             ],
         );
         let weight_row = rows(
             &l,
             vec![
-                SRow::new("health-profile-weight", "Брать вес из Здоровья")
-                    .icon(Ic::HeartPulse)
-                    .subtitle("норма пересчитается сама после взвешивания")
-                    .trailing(self.switch(
-                        &l,
-                        "health-profile-weight",
-                        "Брать вес из Здоровья",
-                        weight,
-                        off || !h.read_weight,
-                        |_, w, on| *w = on,
-                    )),
+                SRow::new(
+                    "health-profile-weight",
+                    t!("Брать вес из Здоровья", "Take weight from Health"),
+                )
+                .icon(Ic::HeartPulse)
+                .subtitle(t!(
+                    "норма пересчитается сама после взвешивания",
+                    "your target updates itself after a weigh-in",
+                ))
+                .trailing(self.switch(
+                    &l,
+                    "health-profile-weight",
+                    t!("Брать вес из Здоровья", "Take weight from Health"),
+                    weight,
+                    off || !h.read_weight,
+                    |_, w, on| *w = on,
+                )),
             ],
         );
         let body = col()
             .px(px(16.))
             .pb(px(list_end(cx, 40.)))
             .gap(px(8.))
-            .child(text(&l, H1, p.ink, "Здоровье").px(px(4.)).pb(px(4.)))
-            .child(sectioned(&l, "запишу туда", None, to))
-            .child(sectioned(&l, "возьму оттуда", None, from))
+            .child(
+                text(&l, H1, p.ink, Route::HealthSettings.title())
+                    .px(px(4.))
+                    .pb(px(4.)),
+            )
+            .child(sectioned(&l, t!("запишу туда", "To Health"), None, to))
+            .child(sectioned(
+                &l,
+                t!("возьму оттуда", "From Health"),
+                None,
+                from,
+            ))
             .child(div().pt(px(6.)).child(weight_row))
             .child(
                 text(
                     &l,
                     CAPTION,
                     p.ink3,
-                    if off {
-                        "Здоровье на этом телефоне недоступно. На Android — Health Connect."
-                    } else {
-                        "В окне системы каждое разрешение — свой переключатель. На Android — Health Connect."
-                    },
+                    kit::health_words(self.account.read(cx).device.os, !off),
                 )
                 .px(px(4.)),
             );

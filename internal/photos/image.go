@@ -110,6 +110,32 @@ func render(data []byte, orient, edge int) ([]byte, int, int, error) {
 	return renderFitting(data, orient, []encodeStep{{edge, JPEGQuality}}, 0)
 }
 
+// renderCrop is render of a part of the photo: crop is in shares of the upright picture (x, y, w, h in 0..1),
+// the part is cut out after turning it upright and then scaled to fit edge.
+func renderCrop(data []byte, orient int, crop [4]float64, edge int) ([]byte, int, int, error) {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, errorf(KindInvalid, err, msgBroken)
+	}
+	full := image.NewRGBA(image.Rect(0, 0, src.Bounds().Dx(), src.Bounds().Dy()))
+	if !opaque(src) {
+		draw.Draw(full, full.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+		draw.Draw(full, full.Bounds(), src, src.Bounds().Min, draw.Over)
+	} else {
+		draw.Draw(full, full.Bounds(), src, src.Bounds().Min, draw.Src)
+	}
+	up := orientRGBA(full, orient)
+	w, h := up.Bounds().Dx(), up.Bounds().Dy()
+	x0 := int(math.Floor(crop[0] * float64(w)))
+	y0 := int(math.Floor(crop[1] * float64(h)))
+	x1 := int(math.Ceil((crop[0] + crop[2]) * float64(w)))
+	y1 := int(math.Ceil((crop[1] + crop[3]) * float64(h)))
+	x0, y0 = min(max(x0, 0), w-1), min(max(y0, 0), h-1)
+	x1, y1 = min(max(x1, x0+1), w), min(max(y1, y0+1), h)
+	part := up.SubImage(image.Rect(x0, y0, x1, y1)).(*image.RGBA)
+	return encodeUpright(part, 1, edge, JPEGQuality)
+}
+
 // renderFitting is render over a ladder of sizes and qualities, decoding
 // once: the first JPEG of at most maxBytes wins (maxBytes 0: the first step).
 // None fitting is KindTooLarge.

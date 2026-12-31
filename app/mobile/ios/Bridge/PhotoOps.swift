@@ -1,5 +1,6 @@
-// photos.* — library access (read-write authorization, including limited), the scan for new meal photos and
-// the export of one photo as a JPEG for upload. Classification lives in PhotoClassifier.swift.
+// photos.* — library access (read-write authorization, including limited), the scan for new meal photos, the
+// export of one photo as a JPEG for upload, and the deletion of a batch of confirmed meals' photos (one system
+// confirmation, into Recently Deleted). Classification lives in PhotoClassifier.swift.
 
 import ImageIO
 import Photos
@@ -13,6 +14,7 @@ enum PhotoOps {
         table["photos.manage_limited"] = { _ in try await manageLimited() }
         table["photos.scan"] = { args in try await scan(args) }
         table["photos.export"] = { args in try await export(args) }
+        table["photos.delete"] = { args in try await delete(args) }
     }
 
     static func name(_ status: PHAuthorizationStatus) -> String {
@@ -29,20 +31,21 @@ enum PhotoOps {
     static func status() -> JSONObject {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         LibraryObserver.shared.startIfAllowed(status)
-        // iOS can always scan the library itself once allowed: no picker-only build like Android's `play`.
-        return ["status": name(status), "auto_supported": true]
+        // iOS can always scan the library itself once allowed: no picker-only build like Android's `play`. And it
+        // deletes any number of assets behind one system confirmation.
+        return ["status": name(status), "auto_supported": true, "delete_supported": true]
     }
 
     static func request() async -> JSONObject {
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         LibraryObserver.shared.startIfAllowed(status)
-        return ["status": name(status), "auto_supported": true]
+        return ["status": name(status), "auto_supported": true, "delete_supported": true]
     }
 
     @MainActor
     static func manageLimited() async throws -> JSONObject {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .limited else {
-            throw BridgeError.unavailable("Доступ к фото не ограничен выбором: менять нечего")
+            throw BridgeError.unavailable(L10n.tr("Доступ к фото не ограничен выбором: менять нечего", "Photo access isn't limited to a selection: nothing to change"))
         }
         let top = try Presenter.topViewController()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -54,9 +57,9 @@ enum PhotoOps {
     static func allowed() throws {
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .authorized, .limited: return
-        case .notDetermined: throw BridgeError.denied("Доступ к фото ещё не запрошен")
-        case .restricted: throw BridgeError.denied("Доступ к фото запрещён ограничениями устройства")
-        default: throw BridgeError.denied("Нет доступа к фото: его можно включить в настройках")
+        case .notDetermined: throw BridgeError.denied(L10n.tr("Доступ к фото ещё не запрошен", "Photo access hasn't been requested yet"))
+        case .restricted: throw BridgeError.denied(L10n.tr("Доступ к фото запрещён ограничениями устройства", "Photo access is blocked by the device's restrictions"))
+        default: throw BridgeError.denied(L10n.tr("Нет доступа к фото: его можно включить в настройках", "No access to photos: you can turn it on in Settings"))
         }
     }
 
@@ -75,12 +78,96 @@ enum PhotoOps {
         let quality = min(max(try args.double("quality", default: 0.85), 0.1), 1.0)
         return try await Work.run {
             guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
-                throw BridgeError.notFound("Фото не найдено: возможно, его удалили")
+                throw BridgeError.notFound(L10n.tr("Фото не найдено: возможно, его удалили", "Photo not found: it may have been deleted"))
             }
             let data = try PhotoScanner.originalData(of: asset)
             let file = try ImageFiles.writeJPEG(data: data, maxEdge: maxEdge, quality: quality, folder: "export")
             return file.json
         }
+    }
+}
+
+extension PhotoOps {
+    /// `photos.delete`: the assets go to Recently Deleted (30 days) after ONE system alert for all of them. Rust calls
+    /// it only with photos of confirmed meals, only in the foreground; this side checks again what only it can see:
+    /// - an id the library no longer has, or whose creation time is not the scan's `taken_ms` any more (the
+    ///   fingerprint), is `missing`;
+    /// - a photo the person kept for something else is `kept` and left alone: a favourite, an edited one
+    ///   (`hasAdjustments`), one in any album;
+    /// - the app not on screen: `not_shown`, nothing asked;
+    /// - «Не разрешать» is `cancelled`; any other error after the alert could have been shown makes the photos
+    ///   still there `failed` (never asked about again), those gone `deleted`.
+    /// Not detectable through PhotoKit: who contributed a photo to an iCloud Shared Library (deleting it removes it
+    /// for every participant); DESIGN.md S32 says so next to the switch.
+    static func delete(_ args: Args) async throws -> JSONObject {
+        try allowed()
+        let ids = try args.strings("ids")
+        let times = (args.raw["taken_ms"] as? [Any] ?? []).map { ($0 as? NSNumber)?.int64Value ?? 0 }
+        var expected: [String: Int64] = [:]
+        for (i, id) in ids.enumerated() where !id.isEmpty {
+            expected[id] = i < times.count ? times[i] : 0
+        }
+        if expected.isEmpty { return ["deleted": [String](), "missing": [String]()] }
+        let onScreen = await MainActor.run { UIApplication.shared.applicationState == .active }
+        if !onScreen { return ["deleted": [String](), "missing": [String](), "not_shown": true] }
+        let unique = Array(expected.keys)
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: unique, options: nil)
+        var targets: [PHAsset] = []
+        var missing: [String] = []
+        var kept: [String] = []
+        var seen = Set<String>()
+        fetched.enumerateObjects { asset, _, _ in
+            let id = asset.localIdentifier
+            seen.insert(id)
+            // Fail closed: no fingerprint, or another time than the scan saw, is not this photo.
+            guard let want = expected[id], want > 0, let created = asset.creationDate, created.ms == want else {
+                missing.append(id)
+                return
+            }
+            if keptForSomethingElse(asset) {
+                kept.append(id)
+            } else {
+                targets.append(asset)
+            }
+        }
+        missing += unique.filter { !seen.contains($0) }
+        if targets.isEmpty { return ["deleted": [String](), "missing": missing, "kept": kept] }
+        let asked = targets.map(\.localIdentifier)
+        let doomed = targets as NSArray
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(doomed)
+            }
+        } catch {
+            let ns = error as NSError
+            // «Не разрешать»: PHPhotosError.userCancelled; older systems answered NSCocoaErrorDomain -1.
+            if (ns.domain == PHPhotosErrorDomain && ns.code == PHPhotosError.userCancelled.rawValue)
+                || (ns.domain == NSCocoaErrorDomain && ns.code == -1) {
+                throw BridgeError.cancelled(L10n.tr("Фото не удалены: удаление отменено", "Photos not deleted: the deletion was cancelled"))
+            }
+            if ns.domain == PHPhotosErrorDomain, ns.code == PHPhotosError.accessUserDenied.rawValue {
+                throw BridgeError.denied(L10n.tr("Нет доступа к фото на изменение", "No permission to change photos"))
+            }
+            // The alert may have been shown: never a second one for these. What is gone was deleted, the rest failed.
+            NSLog("photos.delete: %@", ns.description)
+            var still = Set<String>()
+            PHAsset.fetchAssets(withLocalIdentifiers: asked, options: nil).enumerateObjects { asset, _, _ in
+                still.insert(asset.localIdentifier)
+            }
+            return [
+                "deleted": asked.filter { !still.contains($0) },
+                "missing": missing,
+                "kept": kept,
+                "failed": asked.filter { still.contains($0) },
+            ]
+        }
+        return ["deleted": asked, "missing": missing, "kept": kept]
+    }
+
+    /// The person kept it for something else: a favourite, edited, or in any album of the library.
+    private static func keptForSomethingElse(_ asset: PHAsset) -> Bool {
+        if asset.isFavorite || asset.hasAdjustments { return true }
+        return PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil).count > 0
     }
 }
 
@@ -104,7 +191,7 @@ struct ScanCursor {
               object["v"] as? Int == 1,
               let bitsText = object["t"] as? String, let bits = UInt64(bitsText, radix: 16),
               let ids = object["ids"] as? [String] else {
-            throw BridgeError.invalidArgs("Неверный курсор сканирования")
+            throw BridgeError.invalidArgs(L10n.tr("Неверный курсор сканирования", "Invalid scan cursor"))
         }
         date = Date(timeIntervalSince1970: Double(bitPattern: bits))
         self.ids = ids
@@ -186,10 +273,10 @@ enum PhotoScanner {
         }
         if let data { return data }
         if let error = info?[PHImageErrorKey] as? Error {
-            throw BridgeError.unavailable("Не удалось прочитать фото: \(error.localizedDescription)")
+            throw BridgeError.unavailable(L10n.tr("Не удалось прочитать фото: \(error.localizedDescription)", "Couldn't read the photo: \(error.localizedDescription)"))
         }
         if (info?[PHImageCancelledKey] as? Bool) == true { throw BridgeError.cancelled() }
-        throw BridgeError.unavailable("Фото недоступно (не загрузилось из iCloud?)")
+        throw BridgeError.unavailable(L10n.tr("Фото недоступно (не загрузилось из iCloud?)", "The photo is unavailable (not downloaded from iCloud?)"))
     }
 
     /// A small upright bitmap for on-device classification. First from the original bytes on the phone, through

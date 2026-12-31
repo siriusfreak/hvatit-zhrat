@@ -1,7 +1,7 @@
 //! The sheet of one receipt line (S30 → `EditReceiptItem`): the readable name, the figures per 100 g (kcal,
 //! protein, fat, carbs) and «Не еда». The server's rule is checked before it goes out: kcal in (0, 900],
 //! protein + fat + carbs ≤ 105 g. Each problem shows where it is: under the field that is not a number, under
-//! the kcal, or under the three macros for their sum; editing a field takes its message away.
+//! the kcal, or over «Сохранить» for the sum of the three macros; editing a field takes its message away.
 
 use std::rc::Rc;
 
@@ -21,6 +21,8 @@ use crate::{
     },
     design::{BODY, CAPTION, LABEL, look},
     fmt::{self, NBSP},
+    keyboard::pinned_sheet,
+    marks,
     screens::capture::parts::{HeaderEnd, sheet_header},
     shell::Env,
 };
@@ -46,16 +48,22 @@ pub enum Wrong {
 impl Wrong {
     pub fn message(self) -> String {
         match self {
-            Wrong::Kcal => format!("Ккал на 100{NBSP}г — от 1 до 900."),
-            Wrong::Sum => {
-                format!("Белки, жиры и углеводы вместе — не больше 105{NBSP}г на 100{NBSP}г.")
-            }
+            Wrong::Kcal => tf!(
+                "Ккал на 100{NBSP}г — от 1 до 900.",
+                "Kcal per 100{NBSP}g: from 1 to 900."
+            ),
+            Wrong::Sum => tf!(
+                "Белки, жиры и углеводы вместе — не больше 105{NBSP}г на 100{NBSP}г.",
+                "Protein, fat and carbs together: at most 105{NBSP}g per 100{NBSP}g."
+            ),
         }
     }
 }
 
 /// A field holds something that is not a number.
-const NOT_A_NUMBER: &str = "Нужно число, например 12,5.";
+fn not_a_number() -> &'static str {
+    t!("Нужно число, например 12,5.", "Enter a number, like 12.5.")
+}
 
 /// The server's rule for figures per 100 g.
 pub fn check(p: &Per100g) -> Result<(), Wrong> {
@@ -124,7 +132,7 @@ impl LineSheet {
         };
         let name_v = line.as_ref().map(|l| l.name.clone()).unwrap_or_default();
         let name = field(
-            "Название по-русски",
+            t!("Название по-русски", "Readable name"),
             "",
             name_v,
             KeyboardKind::Default,
@@ -133,7 +141,7 @@ impl LineSheet {
         );
         let kcal = field(
             "0",
-            "ккал",
+            fmt::units::kcal(),
             value(per.kcal),
             KeyboardKind::Decimal,
             window,
@@ -141,16 +149,23 @@ impl LineSheet {
         );
         let protein = field(
             "0",
-            "г",
+            fmt::units::g(),
             value(per.protein),
             KeyboardKind::Decimal,
             window,
             cx,
         );
-        let fat = field("0", "г", value(per.fat), KeyboardKind::Decimal, window, cx);
+        let fat = field(
+            "0",
+            fmt::units::g(),
+            value(per.fat),
+            KeyboardKind::Decimal,
+            window,
+            cx,
+        );
         let carbs = field(
             "0",
-            "г",
+            fmt::units::g(),
             value(per.carbs),
             KeyboardKind::Decimal,
             window,
@@ -165,6 +180,9 @@ impl LineSheet {
                 if matches!(ev, FieldEvent::Changed(_)) {
                     field.update(cx, |f, cx| f.set_note(FieldNote::None, cx));
                     if macro_field && this.sum_error.take().is_some() {
+                        for f in [&this.protein, &this.fat, &this.carbs] {
+                            f.update(cx, |f, cx| f.set_note(FieldNote::None, cx));
+                        }
                         cx.notify();
                     }
                 }
@@ -196,13 +214,13 @@ impl LineSheet {
         let v = parse(&field.read(cx).value(cx));
         if v.is_none() {
             field.update(cx, |f, cx| {
-                f.set_note(FieldNote::Error(NOT_A_NUMBER.into()), cx)
+                f.set_note(FieldNote::Error(not_a_number().into()), cx)
             });
         }
         v
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value(cx).trim().to_string();
         let per_100g = if self.not_food {
             None
@@ -215,7 +233,10 @@ impl LineSheet {
             ];
             let figures: Vec<Option<f64>> = fields.iter().map(|f| Self::figure(f, cx)).collect();
             let [Some(kcal), Some(protein), Some(fat), Some(carbs)] = figures[..] else {
-                cx.notify();
+                // «Сохранить» stays in place while the fields scroll: the first wrong one comes to the person.
+                if let Some(i) = figures.iter().position(Option::is_none) {
+                    fields[i].update(cx, |f, cx| f.show(window, cx));
+                }
                 return;
             };
             let per = Per100g {
@@ -228,11 +249,19 @@ impl LineSheet {
                 Ok(()) => Some(per),
                 Err(Wrong::Kcal) => {
                     let note = FieldNote::Error(Wrong::Kcal.message().into());
-                    self.kcal.update(cx, |f, cx| f.set_note(note, cx));
+                    self.kcal.update(cx, |f, cx| {
+                        f.set_note(note, cx);
+                        f.show(window, cx)
+                    });
                     return;
                 }
                 Err(Wrong::Sum) => {
+                    // The three together: their edges, and the words over the button.
                     self.sum_error = Some(Wrong::Sum.message());
+                    for f in &fields[1..] {
+                        f.update(cx, |f, cx| f.set_note(FieldNote::Error("".into()), cx));
+                    }
+                    self.protein.update(cx, |f, cx| f.show(window, cx));
                     cx.notify();
                     return;
                 }
@@ -253,7 +282,7 @@ impl LineSheet {
 }
 
 impl Render for LineSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let p = l.p;
         let me = cx.entity().downgrade();
@@ -273,9 +302,14 @@ impl Render for LineSheet {
             })
             .unwrap_or_default();
         let label = |s: &str| text(&l, LABEL, p.ink2, s.to_string()).mb(px(6.));
-        let cell = |s: &str, f: &Entity<TextField>| {
-            col().flex_1().min_w_0().child(label(s)).child(f.clone())
+        let cell = |s: &str, f: &Entity<TextField>, mark: &str| {
+            col()
+                .flex_1()
+                .min_w_0()
+                .child(label(s))
+                .child(marks::marked(format!("S30-line-{mark}"), f.clone()))
         };
+        let [protein, fat, carbs, _] = fmt::macro_names();
         let toggle_me = me.clone();
         let save = me.clone();
         let figures = col()
@@ -284,34 +318,37 @@ impl Render for LineSheet {
                 row()
                     .items_start()
                     .gap(px(10.))
-                    .child(cell("Ккал", &self.kcal))
-                    .child(cell("Белки", &self.protein)),
+                    .child(cell(t!("Ккал", "Kcal"), &self.kcal, "kcal"))
+                    .child(cell(protein, &self.protein, "protein")),
             )
             .child(
                 row()
                     .items_start()
                     .gap(px(10.))
-                    .child(cell("Жиры", &self.fat))
-                    .child(cell("Углеводы", &self.carbs)),
-            )
-            .children(
-                self.sum_error
-                    .clone()
-                    .map(|e| text(&l, LABEL, p.bad_ink, e).mt(px(-4.))),
+                    .child(cell(fat, &self.fat, "fat"))
+                    .child(cell(carbs, &self.carbs, "carbs")),
             );
-        col()
-            .child(sheet_header(
-                &l,
-                "S30-line",
-                "Строка чека",
-                HeaderEnd::Close(close),
-                2.,
-            ))
-            .child(text(&l, CAPTION, p.ink3, format!("на чеке: «{raw}»")).px(px(4.)))
+        let header = sheet_header(
+            &l,
+            "S30-line",
+            t!("Строка чека", "Receipt line"),
+            HeaderEnd::Close(close),
+            2.,
+        );
+        let body = col()
+            .child(
+                text(
+                    &l,
+                    CAPTION,
+                    p.ink3,
+                    tf!("на чеке: «{raw}»", "on the receipt: “{raw}”"),
+                )
+                .px(px(4.)),
+            )
             .child(
                 div()
                     .mt(px(14.))
-                    .child(label("Название"))
+                    .child(label(t!("Название", "Name")))
                     .child(self.name.clone()),
             )
             .child(
@@ -322,18 +359,26 @@ impl Render for LineSheet {
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(text(&l, BODY.sized(15., 20.), p.ink, "Не еда"))
+                            .child(text(
+                                &l,
+                                BODY.sized(15., 20.),
+                                p.ink,
+                                t!("Не еда", "Not food"),
+                            ))
                             .child(text(
                                 &l,
                                 CAPTION,
                                 p.ink3,
-                                "пакет, бытовая химия: в подсказки не идёт",
+                                t!(
+                                    "пакет, бытовая химия: в подсказки не идёт",
+                                    "a bag, cleaning supplies: left out of suggestions",
+                                ),
                             )),
                     )
                     .child(toggle(
                         &l,
                         "S30-line-notfood",
-                        "Не еда",
+                        t!("Не еда", "Not food"),
                         self.not_food,
                         false,
                         move |_, _, cx| {
@@ -347,26 +392,43 @@ impl Render for LineSheet {
             .children((!self.not_food).then(|| {
                 col()
                     .mt(px(14.))
-                    .child(text(&l, LABEL, p.ink, format!("На 100{NBSP}г")).mb(px(8.)))
+                    .child(
+                        text(&l, LABEL, p.ink, tf!("На 100{NBSP}г", "Per 100{NBSP}g")).mb(px(8.)),
+                    )
                     .child(figures)
-            }))
-            .child(
-                div().mt(px(16.)).child(
-                    Btn::new("S30-line-save", BtnKind::Primary, BtnSize::L)
-                        .label("Сохранить")
-                        .block()
-                        .mark("S30-line-save")
-                        .on_click(move |_, _, cx| {
-                            let _ = save.update(cx, |s, cx| s.save(cx));
-                        }),
-                ),
+            }));
+        let save_btn = Btn::new("S30-line-save", BtnKind::Primary, BtnSize::L)
+            .label(t!("Сохранить", "Save"))
+            .block()
+            .mark("S30-line-save")
+            .on_click(move |_, window, cx| {
+                let _ = save.update(cx, |s, cx| s.save(window, cx));
+            });
+        let action = col()
+            .mt(px(16.))
+            .gap(px(8.))
+            .children(
+                self.sum_error
+                    .clone()
+                    .map(|e| text(&l, LABEL, p.bad_ink, e)),
             )
+            .child(save_btn);
+        pinned_sheet(
+            &l,
+            "S30-line-body",
+            Some(header.into_any_element()),
+            body,
+            action,
+            window,
+            cx,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
 
     #[test]
     fn figures_follow_the_servers_rule() {
@@ -411,6 +473,20 @@ mod tests {
         assert_eq!(parse(""), Some(0.), "an empty macro is 0");
         assert_eq!(parse("-3"), None);
         assert_eq!(parse("1O"), None, "a letter O is not a zero");
-        assert_eq!(Wrong::Kcal.message(), "Ккал на 100\u{00A0}г — от 1 до 900.");
+        with_locale(Locale::Ru, || {
+            assert_eq!(Wrong::Kcal.message(), "Ккал на 100\u{00A0}г — от 1 до 900.");
+            assert_eq!(not_a_number(), "Нужно число, например 12,5.");
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(
+                Wrong::Kcal.message(),
+                "Kcal per 100\u{00A0}g: from 1 to 900."
+            );
+            assert_eq!(
+                Wrong::Sum.message(),
+                "Protein, fat and carbs together: at most 105\u{00A0}g per 100\u{00A0}g."
+            );
+            assert_eq!(parse("12.5"), Some(12.5));
+        });
     }
 }

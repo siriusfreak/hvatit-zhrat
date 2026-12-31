@@ -11,15 +11,15 @@ use gpui::{
 };
 
 use crate::{
-    components::{Btn, BtnKind, BtnSize, col, overline, row, surface::card, text},
+    components::{Btn, BtnKind, BtnSize, col, row, section_title, surface::card, text},
     design::{BODY, H1, look, sh2},
     icons::{Ic, icon},
     screens::{
         onboarding::{
             flow,
             kit::{
-                self, Brand, app_icon, bottom, brand_tile, centred, dots, note, promise, screen,
-                top,
+                self, Brand, app_icon, bottom, brand_tile, centred, dots, note_at, promise,
+                screen_with, top,
             },
         },
         settings::account::{AccountEvent, AccountStore, Busy, HealthAvail, Step},
@@ -39,7 +39,9 @@ impl HealthScreen {
         let subs = vec![
             cx.observe(&account, |_, _, cx| cx.notify()),
             cx.subscribe(&account, |this, _, ev: &AccountEvent, cx| {
-                if *ev == AccountEvent::HealthAnswered {
+                if *ev == AccountEvent::HealthAnswered
+                    && flow::on_top(&this.env, &Route::Health, cx)
+                {
                     this.next(cx);
                 }
             }),
@@ -105,11 +107,12 @@ impl Render for HealthScreen {
                 .when(!large, |d| d.flex_1())
                 .min_w_0()
                 .gap(px(6.))
-                .child(overline(&l, title))
+                // Wraps rather than «запишу т…» in a half of a narrow card.
+                .child(section_title(&l, title))
                 .children(lines.iter().map(|s| text(&l, BODY, p.ink, s.to_string())))
         };
         // Two columns with a hairline between them as on the board; with large text one under the other, so
-        // neither overline is cut and «Б/Ж/У» stays whole.
+        // neither header is cut and «Б/Ж/У» stays whole.
         let both = card(&l)
             .when(!large, |d| d.flex_row())
             .mt(px(16.))
@@ -117,8 +120,11 @@ impl Render for HealthScreen {
             .py(px(14.))
             .gap(px(if large { 12. } else { 16. }))
             .child(column(
-                "запишу туда",
-                &["Еду: ккал, Б/Ж/У, клетчатку", "Воду"],
+                t!("запишу туда", "To Health"),
+                &[
+                    t!("Еду: ккал, Б/Ж/У, клетчатку", "Food: kcal, macros, fiber"),
+                    t!("Воду", "Water"),
+                ],
             ))
             .child(if large {
                 div().h(px(1.)).w_full().flex_none().bg(p.line)
@@ -126,22 +132,27 @@ impl Render for HealthScreen {
                 div().w(px(1.)).flex_none().bg(p.line)
             })
             .child(column(
-                "возьму оттуда",
-                &["Вес", "Тренировки", "Шаги и активную энергию"],
+                t!("возьму оттуда", "From Health"),
+                &[
+                    t!("Вес", "Weight"),
+                    t!("Тренировки", "Workouts"),
+                    t!("Шаги и активную энергию", "Steps and active energy"),
+                ],
             ));
         let account = self.account.clone();
         let label = if avail == HealthAvail::NeedsInstall {
-            "Установить Health Connect"
+            t!("Установить Health Connect", "Install Health Connect")
         } else {
-            "Подключить Здоровье"
+            t!("Подключить Здоровье", "Connect Health")
         };
+        let words = kit::health_words(self.account.read(cx).device.os, true);
         let later = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.next(cx));
         let body = col()
             .flex_1()
             .px(px(20.))
             .pt(px(8.))
             .child(icons)
-            .child(text(&l, H1, p.ink, "Подружимся со Здоровьем").mt(px(18.)))
+            .child(text(&l, H1, p.ink, t!("Подружимся со Здоровьем", "Let's connect Health")).mt(px(18.)))
             .child(both)
             .child(
                 col()
@@ -150,41 +161,46 @@ impl Render for HealthScreen {
                     .child(promise(
                         &l,
                         Ic::PiggyBank,
-                        "Тренировки гасят долг в банке сами",
-                        Some("засчитываю 85\u{00A0}% активной энергии"),
+                        t!(
+                            "Тренировки гасят долг в банке сами",
+                            "Workouts pay off bank debt on their own"
+                        ),
+                        Some(&{
+                            let share = crate::fmt::percent(85.);
+                            tf!(
+                                "засчитываю {share} активной энергии",
+                                "I count {share} of active energy"
+                            )
+                        }),
                     ))
                     .child(promise(
                         &l,
                         Ic::Footprints,
-                        "Шаги — только показать",
-                        Some(
+                        t!("Шаги — только показать", "Steps are display-only"),
+                        Some(t!(
                             "норму движение не поднимает: обычная активность уже в ней, но в расчёт веса войдёт",
-                        ),
-                    )),
-            )
-            .child(
-                bottom(cx, 20., 40.)
-                    .child(
-                        Btn::new("health-connect", BtnKind::Primary, BtnSize::L)
-                            .label(label)
-                            .block()
-                            .busy(busy)
-                            .mark("health-connect")
-                            .on_click(move |_, _, cx| {
-                                account.update(cx, |a, cx| a.request_health(cx))
-                            }),
-                    )
-                    .child(centred(
-                        Btn::new("health-later", BtnKind::Tertiary, BtnSize::M)
-                            .label("Не сейчас")
-                            .mark("health-later")
-                            .on_click(later),
-                    ))
-                    .child(note(
-                        &l,
-                        "В окне системы каждое разрешение — свой переключатель. На Android — Health Connect.",
+                            "they don't raise your target (everyday activity is already in it), but they count \
+                             toward the weight estimate"
+                        )),
                     )),
             );
-        screen("health", &l, top_bar, body, cx)
+        let body = body.children(note_at(&l, words, false).map(|n| n.mt(px(20.))));
+        let foot = bottom(cx, 20., 40.)
+            .child(
+                Btn::new("health-connect", BtnKind::Primary, BtnSize::L)
+                    .label(label)
+                    .block()
+                    .busy(busy)
+                    .mark("health-connect")
+                    .on_click(move |_, _, cx| account.update(cx, |a, cx| a.request_health(cx))),
+            )
+            .child(centred(
+                Btn::new("health-later", BtnKind::Tertiary, BtnSize::M)
+                    .label(t!("Не сейчас", "Not now"))
+                    .mark("health-later")
+                    .on_click(later),
+            ))
+            .children(note_at(&l, words, true));
+        screen_with("health", &l, top_bar, body, foot, cx)
     }
 }

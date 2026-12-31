@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -11,10 +12,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"google.golang.org/adk/tool"
 	"google.golang.org/adk/tool/functiontool"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/nutrition/openfoodfacts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/profile"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
@@ -58,6 +61,8 @@ type toolDeps struct {
 	// proposedRefinements are up to 3 short "what I'm unsure about" options
 	// the agent offers; the bot turns them into tap-to-correct buttons.
 	proposedRefinements []string
+	// proposedRefinementPatches are the corrections of those options (app only, ADR-0004), parallel to them.
+	proposedRefinementPatches []domain.Patch
 	// proposedSplitDays > 1 means "spread this meal evenly over N days".
 	proposedSplitDays int
 	// asked is set by ask_user: a clarifying question the bot renders with
@@ -96,6 +101,14 @@ type toolDeps struct {
 	notFood string
 	// proposedQuestion is the question asked inside propose_meal_entry.
 	proposedQuestion *Question
+
+	// containers are the person's live water containers this turn sees (ADR-0005; default first, ≤ 20);
+	// containerPhoto loads a container's reference photo for match_container (nil = no such tool), and
+	// matchCalls counts its calls. lang is the person's language (the app's; Russian for the bot).
+	containers     []postgres.Container
+	containerPhoto func(ctx context.Context, key string, crop postgres.Rect) (domain.ImageBlob, error)
+	matchCalls     int
+	lang           i18n.Lang
 }
 
 // pick returns the Telegram or the app wording of a text the model reads.
@@ -118,6 +131,19 @@ func (d *toolDeps) toolAllowed(name string) bool {
 		return !d.unattended && (!d.draftOnly || len(d.allowedMealIDs) > 0)
 	case "delete_meal_entry", "move_meal_to_day", "log_water", "log_activity":
 		return !d.unattended && !d.draftOnly
+	case "propose_water_entry":
+		// The app's drafts of a new entry; an edit of a saved meal stays an edit.
+		return d.channel == ChannelApp && len(d.allowedMealIDs) == 0
+	case "match_container":
+		if d.containerPhoto == nil || len(d.images) == 0 {
+			return false
+		}
+		for _, c := range d.containers {
+			if c.PhotoKey != "" {
+				return true
+			}
+		}
+		return false
 	}
 	return true
 }
@@ -163,11 +189,21 @@ func buildTools(d *toolDeps) ([]tool.Tool, error) {
 		return nil, fmt.Errorf("search_off_product tool: %w", err)
 	}
 
+	proposeSch, err := proposeSchema(d.channel)
+	if err != nil {
+		return nil, fmt.Errorf("propose_meal_entry schema: %w", err)
+	}
+	updateSchema, err := mealSchema[UpdateMealInput]()
+	if err != nil {
+		return nil, fmt.Errorf("update_meal_entry schema: %w", err)
+	}
+
 	proposeMeal, err := functiontool.New(functiontool.Config{
-		Name: "propose_meal_entry",
+		InputSchema: proposeSch,
+		Name:        "propose_meal_entry",
 		Description: d.pick(
 			"Подготовить НОВУЮ запись приёма пищи (не сохраняет — пользователь подтвердит кнопкой). Зови ровно один раз, когда определил состав. items — массив компонентов с КБЖУ на КОНКРЕТНУЮ массу (не на 100 г). После вызова твой текст-ответ НЕ нужен: бот сам покажет пользователю расклад и кнопки. Если еда куплена/приготовлена на несколько дней («это на 3 дня») — передай split_days=N и считай КБЖУ на ВЕСЬ объём: бот сам разложит поровну по дням. water_ml — вклад приёма в норму воды (мл): любой безалкогольный напиток (вода, кофе, чай, молоко, сок, газировка) и лёгкое пиво ≤4% — полный объём; суп/бульон — ~80% объёма; твёрдая еда — 0; вино/крепкий алкоголь — 0. У каждого item указывай fiber_g (клетчатка, г): с этикетки (Ballaststoffe/Fibre) или по справочным значениям на данную массу.",
-			"Подготовить НОВУЮ запись приёма пищи (не сохраняет — человек подтвердит её в приложении). Зови ровно один раз, когда определил состав. items — массив компонентов с КБЖУ на КОНКРЕТНУЮ массу (не на 100 г). После вызова твой текст-ответ НЕ нужен: приложение само покажет черновик. Если еда куплена/приготовлена на несколько дней («это на 3 дня») — передай split_days=N и считай КБЖУ на ВЕСЬ объём: приложение само разложит поровну по дням. water_ml — вклад приёма в норму воды (мл): любой безалкогольный напиток (вода, кофе, чай, молоко, сок, газировка) и лёгкое пиво ≤4% — полный объём; суп/бульон — ~80% объёма; твёрдая еда — 0; вино/крепкий алкоголь — 0. У каждого item указывай fiber_g (клетчатка, г): с этикетки (Ballaststoffe/Fibre) или по справочным значениям на данную массу. Если оценить можно, но одна вещь заметно меняет цифры, — задай вопрос прямо в черновике: question и question_options."),
+			"Подготовить НОВУЮ запись приёма пищи (не сохраняет — человек подтвердит её в приложении). Зови ровно один раз, когда определил состав. items — массив компонентов с КБЖУ на КОНКРЕТНУЮ массу (не на 100 г). После вызова твой текст-ответ НЕ нужен: приложение само покажет черновик. Если еда куплена/приготовлена на несколько дней («это на 3 дня») — передай split_days=N и считай КБЖУ на ВЕСЬ объём: приложение само разложит поровну по дням. water_ml — вклад приёма в норму воды (мл): любой безалкогольный напиток (вода, кофе, чай, молоко, сок, газировка) и лёгкое пиво ≤4% — полный объём; суп/бульон — ~80% объёма; твёрдая еда — 0; вино/крепкий алкоголь — 0. У каждого item указывай fiber_g (клетчатка, г): с этикетки (Ballaststoffe/Fibre) или по справочным значениям на данную массу. Если оценить можно, но одна вещь заметно меняет цифры, — задай вопрос прямо в черновике: question и question_options. Каждое уточнение в refinements и каждый вариант в question_options — объект: label и готовая поправка (set_grams, scale_all, scale_items, remove_items, add_items, replace_items, water_ml, confidence после поправки; позиции — индексы в items этого вызова), приложение применит её по нажатию без тебя."),
 	}, makeProposeMealHandler(d))
 	if err != nil {
 		return nil, fmt.Errorf("propose_meal_entry tool: %w", err)
@@ -175,6 +211,7 @@ func buildTools(d *toolDeps) ([]tool.Tool, error) {
 
 	// In DraftOnly mode an edit is prepared, not saved: the person confirms it.
 	updateCfg := functiontool.Config{
+		InputSchema: updateSchema,
 		Name:        "update_meal_entry",
 		Description: "Обновить СУЩЕСТВУЮЩИЙ приём пищи в режиме редактирования. Полностью заменяет description/items (передавай ПОЛНЫЙ новый состав, не дельту). meal_id берётся из контекста — НЕ передавай его параметром.",
 	}
@@ -229,9 +266,13 @@ func buildTools(d *toolDeps) ([]tool.Tool, error) {
 	//     агент должен сам найти meal_id через get_recent_meals и
 	//     передать его явно — это разблокирует случай "перенеси
 	//     завтрак на вчера" без reply на запись.
+	logWaterDesc := "Записать выпитую ВОДУ (не еду и не калорийные напитки) в мл. Стакан ≈ 250, кружка ≈ 300, бутылка ≈ 500, литр = 1000. Возвращает итог за сегодня и дневную цель."
+	if len(d.containers) > 0 {
+		logWaterDesc += " Вода из ёмкости человека (список в сообщении) — container_id и fraction (1 — целая, 0.5 — половина), ml тогда можно не передавать."
+	}
 	logWater, err := functiontool.New(functiontool.Config{
 		Name:        "log_water",
-		Description: "Записать выпитую ВОДУ (не еду и не калорийные напитки) в мл. Стакан ≈ 250, кружка ≈ 300, бутылка ≈ 500, литр = 1000. Возвращает итог за сегодня и дневную цель.",
+		Description: logWaterDesc,
 	}, makeLogWaterHandler(d))
 	if err != nil {
 		return nil, fmt.Errorf("log_water tool: %w", err)
@@ -273,10 +314,25 @@ func buildTools(d *toolDeps) ([]tool.Tool, error) {
 		return nil, fmt.Errorf("log_activity tool: %w", err)
 	}
 
+	proposeWater, err := functiontool.New(functiontool.Config{
+		Name:        "propose_water_entry",
+		Description: "Подготовить черновик ТОЛЬКО ВОДЫ (не сохраняет — человек подтвердит в приложении): «выпил бутылку», «стакан воды», фото своей бутылки или стакана без еды. container_id — ёмкость из списка «Ёмкости человека» (#12 → 12) и fraction (1 — целая, 0.5 — половина, 2 — две; мл посчитает сервер); без ёмкости — ml (10–5000). Вода к еде — это propose_meal_entry с water_container_id, а не этот инструмент; калорийный напиток (сок, латте, какао) — тоже propose_meal_entry. confidence — уверенность в объёме. refinements — до 3 поправок, каждая label и set_water ({container_id, fraction} или {ml}): «Половина · 375 мл», «Две · 1,5 л», «Это «Синий стакан» · 300 мл». После вызова текст не нужен.",
+	}, makeProposeWaterHandler(d))
+	if err != nil {
+		return nil, fmt.Errorf("propose_water_entry tool: %w", err)
+	}
+	matchContainer, err := functiontool.New(functiontool.Config{
+		Name:        "match_container",
+		Description: "Сравнить фото этого хода с эталонными фото ёмкостей человека (у которых в списке «есть эталонное фото»), когда на фото бутылка, стакан или кружка и неясно, его ли это ёмкость. image_id — индекс фото хода, container_ids — 1–3 кандидата. Возвращает по каждому yes / no / unsure и насколько полна ёмкость на фото. Не больше двух вызовов за ход.",
+	}, makeMatchContainerHandler(d))
+	if err != nil {
+		return nil, fmt.Errorf("match_container tool: %w", err)
+	}
+
 	// The bot's order is kept (the model sees the tools in this order); the
 	// app's modes only leave some out.
-	all := []tool.Tool{analyze, recent, similar, barcode, search, today, profile, updateMeal, deleteMeal, moveMeal, logWater, askUser, saveReceipt, findPurchases, logActivity}
-	tools := make([]tool.Tool, 0, len(all)+3)
+	all := []tool.Tool{analyze, recent, similar, barcode, search, today, profile, updateMeal, deleteMeal, moveMeal, logWater, askUser, saveReceipt, findPurchases, logActivity, matchContainer}
+	tools := make([]tool.Tool, 0, len(all)+4)
 	for _, t := range all {
 		if d.toolAllowed(t.Name()) {
 			tools = append(tools, t)
@@ -284,6 +340,9 @@ func buildTools(d *toolDeps) ([]tool.Tool, error) {
 	}
 	if len(d.allowedMealIDs) == 0 {
 		tools = append(tools, proposeMeal)
+	}
+	if d.toolAllowed("propose_water_entry") {
+		tools = append(tools, proposeWater)
 	}
 	if d.unattended {
 		notFood, err := functiontool.New(functiontool.Config{
@@ -309,6 +368,25 @@ func buildTools(d *toolDeps) ([]tool.Tool, error) {
 		tools = append(tools, searchNutrition)
 	}
 	return tools, nil
+}
+
+// mealSchema is the input schema of a meal tool with confidence limited to
+// the scale: the model is offered the three values, not a free string (it
+// used to leave the field out, and the server filled in "medium").
+func mealSchema[T any]() (*jsonschema.Schema, error) {
+	s, err := jsonschema.For[T](nil)
+	if err != nil {
+		return nil, err
+	}
+	p := s.Properties["confidence"]
+	if p == nil {
+		return nil, errors.New("no confidence property")
+	}
+	p.Enum = make([]any, 0, len(domain.Confidences))
+	for _, c := range domain.Confidences {
+		p.Enum = append(p.Enum, string(c))
+	}
+	return s, nil
 }
 
 // --- analyze_images ---
@@ -372,7 +450,7 @@ func makeAnalyzeImagesHandler(d *toolDeps) func(tool.Context, AnalyzeImagesInput
 		// Always prepend the vision policy: the vision model must not turn
 		// packaging artwork or ingredient lists into "food", regardless of how
 		// the reasoning model phrased its prompt.
-		prompt := visionPolicy + strings.TrimSpace(in.Prompt)
+		prompt := visionPolicy + strings.TrimSpace(in.Prompt) + visionContainersLine(d.containers)
 
 		// Recognise photos IN PARALLEL, one vision call per image: a single call
 		// over many images is slow and timeout-prone, and separate calls let us
@@ -563,15 +641,19 @@ type SaveMealInput struct {
 	EatenAt     string         `json:"eaten_at,omitempty"`
 	Description string         `json:"description"`
 	Items       []SaveMealItem `json:"items"`
-	// "high" | "medium" | "low"
-	Confidence string `json:"confidence,omitempty"`
+	// "high" | "medium" | "low", required: the model reads the scale here
+	// (and in the prompt's «Уверенность»); mealSchema limits it to the enum.
+	Confidence string `json:"confidence" jsonschema:"обязательно: уверенность в оценке КБЖУ по самому слабому звену (масса и состав). high — масса известна (весы, масса нетто съеденной целиком упаковки, граммы или штуки назвал человек) и КБЖУ известны (этикетка, штрихкод/OFF, покупка из чека, его прошлая такая же запись, простой продукт со стабильным составом), неточность до ~10%; medium — масса на глаз по референсу (тарелка, ложка, рука, стандартная порция) или в блюде угаданы масло, соус, жирность, неточность ~20%; low — нет референса, порция и состав угаданы"`
 	// "photo" | "text" | "barcode"
 	Source string `json:"source,omitempty"`
 	// Refinements: up to 3 SHORT alternative-assumption options the agent is
 	// unsure about (e.g. "На сливочном масле", "Порция 300 г", "Молоко 3.2%").
 	// The bot renders them as tap-to-correct buttons under the proposal. Omit
 	// when fully confident.
-	Refinements []string `json:"refinements,omitempty"`
+	//
+	// In the app (ADR-0004) each one is an object: the label plus the correction it makes, which the
+	// server applies without the AI when tapped (PatchInput; a plain string is still accepted).
+	Refinements []PatchInput `json:"refinements,omitempty" jsonschema:"необязательно: до 3 готовых поправок, в которых ты сомневаешься; каждая — label (≤40 символов, итог с цифрами) и что именно меняется (scale_all, replace_items, set_grams, scale_items, remove_items, add_items, water_ml) плюс confidence после поправки; позиции — индексы в items этого вызова (с 0)"`
 	// SplitDays: when the user bought/cooked food to eat over several days
 	// ("это на 3 дня"), set N (2..14). items must then describe the WHOLE
 	// amount; the bot splits it evenly into N daily entries starting today.
@@ -580,10 +662,14 @@ type SaveMealInput struct {
 	// non-alcoholic drink and light beer ≤4% count 1:1, soups ~80% of volume,
 	// solid food 0, wine/spirits 0). Logged into the water diary on save.
 	WaterML int `json:"water_ml,omitempty"`
+	// WaterContainerID / WaterFraction (ADR-0005): the meal's water came from one of the person's containers;
+	// water_ml is then round(volume × fraction).
+	WaterContainerID int64   `json:"water_container_id,omitempty" jsonschema:"необязательно: вода к еде из ёмкости человека (#12 → 12 из списка «Ёмкости человека»); water_ml тогда посчитает сервер"`
+	WaterFraction    float64 `json:"water_fraction,omitempty" jsonschema:"необязательно: доля этой ёмкости (1 — целая, 0.5 — половина); по умолчанию 1"`
 	// Question / QuestionOptions: one doubt asked inside the draft itself
 	// (the draft can still be saved as is). Returned as ProcessResult.Question.
-	Question        string   `json:"question,omitempty" jsonschema:"необязательно: один уточняющий вопрос прямо в черновике, когда оценить можно, но ответ заметно меняет КБЖУ (черновик всё равно можно сохранить как есть)"`
-	QuestionOptions []string `json:"question_options,omitempty" jsonschema:"необязательно: 2–4 коротких варианта ответа на question, конкретные альтернативы с цифрами; ПЕРВЫМ ставь тот вариант, из которого посчитан этот черновик (приложение покажет его выбранным)"`
+	Question        string       `json:"question,omitempty" jsonschema:"необязательно: один уточняющий вопрос прямо в черновике, когда оценить можно, но ответ заметно меняет КБЖУ (черновик всё равно можно сохранить как есть)"`
+	QuestionOptions []PatchInput `json:"question_options,omitempty" jsonschema:"необязательно: 2–4 варианта ответа на question, каждый — label (≤48 символов, конкретная альтернатива с цифрами) и поправка, которую он делает (как у refinements); ПЕРВЫМ ставь тот вариант, из которого посчитан этот черновик: поправки у него нет, только confidence"`
 }
 
 // clampWaterML bounds the agent-supplied hydration contribution.
@@ -614,6 +700,9 @@ type SaveMealOutput struct {
 	TotalProteinG float64 `json:"total_protein_g"`
 	TotalFatG     float64 `json:"total_fat_g"`
 	TotalCarbsG   float64 `json:"total_carbs_g"`
+	// Warnings name the chips whose correction could not be used (ADR-0004): they still show, but ask the
+	// AI again when tapped. Not an error: the proposal stands.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func makeProposeMealHandler(d *toolDeps) func(tool.Context, SaveMealInput) (SaveMealOutput, error) {
@@ -625,14 +714,43 @@ func makeProposeMealHandler(d *toolDeps) func(tool.Context, SaveMealInput) (Save
 		// Capture for the bot — DO NOT persist; the user confirms via button.
 		copy := entry
 		copy.WaterML = clampWaterML(in.WaterML)
+		if in.WaterContainerID != 0 {
+			c, ok := findContainer(d.containers, in.WaterContainerID)
+			if !ok {
+				return SaveMealOutput{}, fmt.Errorf("water_container_id %d: нет такой ёмкости (%s)", in.WaterContainerID, containerIDs(d.containers))
+			}
+			f := in.WaterFraction
+			if f == 0 {
+				f = 1
+			}
+			ml := domain.PourML(c.VolumeML, f)
+			if ml == 0 {
+				return SaveMealOutput{}, fmt.Errorf("water_fraction %v: нужна доля от 0.05 до 5", in.WaterFraction)
+			}
+			copy.WaterML = ml
+			copy.Water = &domain.MealWater{ContainerID: c.ID, Name: c.Name, Fraction: f}
+		}
 		d.proposed = &copy
-		d.proposedRefinements = sanitizeRefinements(in.Refinements)
+		refs := sanitizeChips(in.Refinements, 40, 3, false)
+		d.proposedRefinements = labels(refs)
+		d.proposedRefinementPatches = nil
 		d.proposedSplitDays = clampSplitDays(in.SplitDays)
 		// A later proposal in the same turn replaces the earlier one, its
 		// question included.
 		d.proposedQuestion = nil
+		opts := sanitizeChips(in.QuestionOptions, 48, 4, true)
 		if q := strings.TrimSpace(in.Question); q != "" {
-			d.proposedQuestion = &Question{Text: truncateRunes(q, 300), Options: sanitizeOptions(in.QuestionOptions)}
+			d.proposedQuestion = &Question{Text: truncateRunes(q, 300), Options: labels(opts)}
+		}
+		var warnings []string
+		if d.channel == ChannelApp {
+			// The chips carry their corrections (ADR-0004); the bot only shows the labels.
+			var w []string
+			d.proposedRefinementPatches, warnings = chipPatches(copy, refs, "refinement", -1, d.containers)
+			if d.proposedQuestion != nil {
+				d.proposedQuestion.OptionPatches, w = chipPatches(copy, opts, "question option", 0, d.containers)
+				warnings = append(warnings, w...)
+			}
 		}
 		// Return 0 id so the agent doesn't think it has a saved record.
 		return SaveMealOutput{
@@ -640,6 +758,7 @@ func makeProposeMealHandler(d *toolDeps) func(tool.Context, SaveMealInput) (Save
 			TotalProteinG: entry.TotalProteinG,
 			TotalFatG:     entry.TotalFatG,
 			TotalCarbsG:   entry.TotalCarbsG,
+			Warnings:      warnings,
 		}, nil
 	}
 }
@@ -676,7 +795,7 @@ func buildEntryFromInput(d *toolDeps, in SaveMealInput) domain.MealEntry {
 		TGUserID:    d.userID,
 		EatenAt:     eatenAt,
 		Description: in.Description,
-		Confidence:  domain.Confidence(in.Confidence),
+		Confidence:  domain.ParseConfidence(in.Confidence),
 		Source:      domain.Source(in.Source),
 		Items:       make([]domain.MealItem, 0, len(in.Items)),
 		ImageKeys:   append([]string(nil), d.imageKeys...),
@@ -689,6 +808,10 @@ func buildEntryFromInput(d *toolDeps, in SaveMealInput) domain.MealEntry {
 		}
 	}
 	if entry.Confidence == "" {
+		// The schema requires it; a model that still leaves it out (or
+		// writes something off the scale) gets the middle, and a line in the
+		// log, so a missing field shows up instead of hiding as "medium".
+		slog.Warn("agent: meal proposal without a valid confidence, using medium", "got", in.Confidence, "user_id", d.userID)
 		entry.Confidence = domain.ConfidenceMedium
 	}
 	for _, it := range in.Items {
@@ -709,26 +832,6 @@ func buildEntryFromInput(d *toolDeps, in SaveMealInput) domain.MealEntry {
 	}
 	entry.SumTotals()
 	return entry
-}
-
-// sanitizeRefinements trims, drops empties, caps each to a button-friendly
-// length and keeps at most 3.
-func sanitizeRefinements(in []string) []string {
-	out := make([]string, 0, 3)
-	for _, s := range in {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
-		if len([]rune(s)) > 40 {
-			s = string([]rune(s)[:40])
-		}
-		out = append(out, s)
-		if len(out) == 3 {
-			break
-		}
-	}
-	return out
 }
 
 func markSaved(d *toolDeps, mealID int64) {
@@ -755,7 +858,7 @@ type UpdateMealInput struct {
 	EatenAt     string         `json:"eaten_at,omitempty"`
 	Description string         `json:"description"`
 	Items       []SaveMealItem `json:"items"`
-	Confidence  string         `json:"confidence,omitempty"`
+	Confidence  string         `json:"confidence" jsonschema:"обязательно: уверенность в НОВОЙ оценке по тем же правилам, что у propose_meal_entry (high — масса и КБЖУ известны, medium — масса или состав оценены, low — угаданы); правка с точными граммами или весами повышает её, не копируй прежнюю"`
 	Source      string         `json:"source,omitempty"`
 }
 
@@ -840,6 +943,7 @@ func makeProposeEditHandler(d *toolDeps) func(tool.Context, UpdateMealInput) (Up
 		proposal := entry
 		d.proposed = &proposal
 		d.proposedRefinements = nil
+		d.proposedRefinementPatches = nil
 		d.proposedSplitDays = 0
 		d.proposedQuestion = nil
 		return UpdateMealOutput{
@@ -1173,30 +1277,35 @@ func makeGetTodayHandler(d *toolDeps) func(tool.Context, GetTodayInput) (GetToda
 // --- log_water ---
 
 type LogWaterInput struct {
-	ML int `json:"ml"`
+	ML          int     `json:"ml,omitempty" jsonschema:"сколько мл (10–5000); с container_id можно не передавать"`
+	ContainerID int64   `json:"container_id,omitempty" jsonschema:"необязательно: ёмкость человека (#12 → 12 из списка «Ёмкости человека»)"`
+	Fraction    float64 `json:"fraction,omitempty" jsonschema:"необязательно: доля ёмкости (1 — целая, 0.5 — половина, 2 — две); по умолчанию 1"`
 }
 
 type LogWaterOutput struct {
-	AddedML int `json:"added_ml"`
-	TodayML int `json:"today_ml"`
-	GoalML  int `json:"goal_ml"`
+	AddedML       int    `json:"added_ml"`
+	TodayML       int    `json:"today_ml"`
+	GoalML        int    `json:"goal_ml"`
+	ContainerName string `json:"container_name,omitempty"`
 }
 
 func makeLogWaterHandler(d *toolDeps) func(tool.Context, LogWaterInput) (LogWaterOutput, error) {
 	return func(ctx tool.Context, in LogWaterInput) (LogWaterOutput, error) {
-		if in.ML < 10 || in.ML > 5000 {
-			return LogWaterOutput{}, fmt.Errorf("ml должно быть от 10 до 5000, получено %d", in.ML)
-		}
-		stdCtx := asCtx(ctx)
-		if _, err := d.store.AddWater(stdCtx, d.userID, in.ML); err != nil {
+		ml, from, name, err := d.pour(in.ContainerID, in.Fraction, in.ML)
+		if err != nil {
 			return LogWaterOutput{}, err
 		}
+		stdCtx := asCtx(ctx)
+		if _, _, err := d.store.AddWaterFrom(stdCtx, d.userID, ml, time.Now(), "manual", "", from); err != nil {
+			return LogWaterOutput{}, err
+		}
+		in.ML = ml
 		total, _, _ := d.store.WaterForDay(stdCtx, d.userID, 0)
 		goal := 2000
 		if u, err := d.store.GetUser(stdCtx, d.userID); err == nil {
 			goal = profile.WaterGoalML(u.Profile.WeightKG)
 		}
-		return LogWaterOutput{AddedML: in.ML, TodayML: total, GoalML: goal}, nil
+		return LogWaterOutput{AddedML: in.ML, TodayML: total, GoalML: goal, ContainerName: name}, nil
 	}
 }
 
@@ -1208,6 +1317,9 @@ func makeLogWaterHandler(d *toolDeps) func(tool.Context, LogWaterInput) (LogWate
 type Question struct {
 	Text    string
 	Options []string
+	// OptionPatches (the app's propose_meal_entry question, ADR-0004) are the corrections the options make,
+	// parallel to Options; the first is the default option (only a confidence). Empty for ask_user.
+	OptionPatches []domain.Patch
 }
 
 type AskUserInput struct {

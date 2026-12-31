@@ -246,19 +246,19 @@ func TestUploadValidation(t *testing.T) {
 		kind Kind
 		msg  string
 	}{
-		{"HEIC is refused with a hint to convert", heic, KindInvalid, msgHEIC},
-		{"AVIF too", append([]byte{0, 0, 0, 0x1c}, []byte("ftypavif\x00\x00\x00\x00avifmif1")...), KindInvalid, msgHEIC},
-		{"GIF is not a photo format here", gifBuf.Bytes(), KindInvalid, msgFormat},
-		{"text", []byte("definitely not an image"), KindInvalid, msgFormat},
-		{"a broken JPEG", append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, bytes.Repeat([]byte{7}, 64)...), KindInvalid, msgBroken},
-		{"empty", nil, KindInvalid, msgEmpty},
-		{"over 8 MiB", append(jpegOf(t, 8, 8, color.White), make([]byte, MaxBytes)...), KindTooLarge, msgTooBig},
-		{"a decompression bomb", pngHeader(6000, 5000), KindTooLarge, msgTooManyPx},
+		{"HEIC is refused with a hint to convert", heic, KindInvalid, msgHEIC.RU},
+		{"AVIF too", append([]byte{0, 0, 0, 0x1c}, []byte("ftypavif\x00\x00\x00\x00avifmif1")...), KindInvalid, msgHEIC.RU},
+		{"GIF is not a photo format here", gifBuf.Bytes(), KindInvalid, msgFormat.RU},
+		{"text", []byte("definitely not an image"), KindInvalid, msgFormat.RU},
+		{"a broken JPEG", append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, bytes.Repeat([]byte{7}, 64)...), KindInvalid, msgBroken.RU},
+		{"empty", nil, KindInvalid, msgEmpty.RU},
+		{"over 8 MiB", append(jpegOf(t, 8, 8, color.White), make([]byte, MaxBytes)...), KindTooLarge, msgTooBig.RU},
+		{"a decompression bomb", pngHeader(6000, 5000), KindTooLarge, msgTooManyPx.RU},
 	}
 	for i, c := range cases {
 		_, _, err := svc.Upload(ctx, user, UploadInput{ClientPhotoID: fmt.Sprintf("bad-%d", i), Data: c.data, Mime: "image/jpeg"})
 		var pe *Error
-		if !errors.As(err, &pe) || pe.Kind != c.kind || pe.Msg != c.msg {
+		if !errors.As(err, &pe) || pe.Kind != c.kind || pe.Msg.RU != c.msg {
 			t.Errorf("%s: got %v, want kind %d %q", c.name, err, c.kind, c.msg)
 		}
 	}

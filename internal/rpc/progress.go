@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/progress"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
@@ -79,7 +79,7 @@ func protoWeights(list []postgres.WeightEntry) []*hzv1.WeightPoint {
 func (s *progressServer) GetReport(ctx context.Context, req *hzv1.GetReportRequest) (*hzv1.GetReportResponse, error) {
 	period, ok := progressPeriod(req.GetPeriod())
 	if !ok {
-		return nil, diaryInvalid("Неизвестный период.")
+		return nil, diaryInvalid(i18n.Tr(ctx, "Неизвестный период.", "Unknown period."))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -158,8 +158,9 @@ func validWeight(kg float64) bool {
 func recomputeTargets(p domain.Profile) domain.DailyTargets { return views.DeriveTargets(p).Targets }
 
 // weightRangeMsg is the refusal of a weight outside the wizard's range.
-func weightRangeMsg() string {
-	return fmt.Sprintf("Вес — от %s до %s.", views.IntString(int(views.MinWeightKG)), views.UnitString(int(views.MaxWeightKG), "кг"))
+func weightRangeMsg(ctx context.Context) string {
+	l := i18n.From(ctx)
+	return i18n.Trf(ctx, "Вес — от %s до %s.", "Weight is %s to %s.", l.Int(int(views.MinWeightKG)), l.Unit(int(views.MaxWeightKG), "кг", "kg"))
 }
 
 // AddWeight records a weighing typed in; with update_profile it also becomes the profile weight and
@@ -167,7 +168,7 @@ func weightRangeMsg() string {
 // behind a newer one goes into the history only.
 func (s *progressServer) AddWeight(ctx context.Context, req *hzv1.AddWeightRequest) (*hzv1.AddWeightResponse, error) {
 	if !validWeight(req.GetKg()) {
-		return nil, diaryInvalid(weightRangeMsg())
+		return nil, diaryInvalid(weightRangeMsg(ctx))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -197,16 +198,16 @@ func (s *progressServer) AddWeight(ctx context.Context, req *hzv1.AddWeightReque
 func (s *progressServer) ReportWeights(ctx context.Context, req *hzv1.ReportWeightsRequest) (*hzv1.ReportWeightsResponse, error) {
 	samples := req.GetSamples()
 	if len(samples) > maxWeightSamples {
-		return nil, diaryInvalid(fmt.Sprintf("Не больше %s взвешиваний за раз.", views.IntString(maxWeightSamples)))
+		return nil, diaryInvalid(i18n.Trf(ctx, "Не больше %s взвешиваний за раз.", "No more than %s weigh-ins at once.", i18n.From(ctx).Int(maxWeightSamples)))
 	}
 	for _, w := range samples {
 		switch {
 		case strings.TrimSpace(w.GetExternalId()) == "" || utf8.RuneCountInString(w.GetExternalId()) > maxExternalIDLen:
-			return nil, diaryInvalid("У каждого взвешивания нужен его идентификатор из Здоровья.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "У каждого взвешивания нужен его идентификатор из Здоровья.", "Every weigh-in needs its ID from Health."))
 		case !isHealthSource(w.GetSource()):
-			return nil, diaryInvalid("Взвешивания импортируются только из Apple Health или Health Connect.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "Взвешивания импортируются только из Apple Health или Health Connect.", "Weigh-ins are imported only from Apple Health or Health Connect."))
 		case w.GetMeasuredAt() == nil || w.GetMeasuredAt().CheckValid() != nil:
-			return nil, diaryInvalid("У каждого взвешивания нужно время.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "У каждого взвешивания нужно время.", "Every weigh-in needs a time."))
 		}
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
@@ -256,7 +257,7 @@ func (s *progressServer) ReportWeights(ctx context.Context, req *hzv1.ReportWeig
 // hold back the others on every sync; only a malformed batch is refused.
 func (s *progressServer) ReportDailyActivity(ctx context.Context, req *hzv1.ReportDailyActivityRequest) (*hzv1.ReportDailyActivityResponse, error) {
 	if len(req.GetDays()) > diaryMaxRangeDays {
-		return nil, diaryInvalid("Не больше " + views.DaysString(diaryMaxRangeDays) + " за раз.")
+		return nil, diaryInvalid(i18n.Trf(ctx, "Не больше %s за раз.", "No more than %s at once.", i18n.From(ctx).Days(diaryMaxRangeDays)))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {
@@ -265,7 +266,7 @@ func (s *progressServer) ReportDailyActivity(ctx context.Context, req *hzv1.Repo
 	days := make([]postgres.DailyActivity, 0, len(req.GetDays()))
 	for _, a := range req.GetDays() {
 		if a.GetDate() == nil {
-			return nil, diaryInvalid("У каждого дня нужна дата.")
+			return nil, diaryInvalid(i18n.Tr(ctx, "У каждого дня нужна дата.", "Every day needs a date."))
 		}
 		day, err := dc.date(a.GetDate())
 		if err != nil {

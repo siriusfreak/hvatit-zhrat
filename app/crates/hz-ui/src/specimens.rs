@@ -14,29 +14,29 @@ use crate::{
     components::{
         Btn, BtnKind, BtnSize,
         button::{add_key, icon_button},
-        charts::{calories_chart, calories_legend, calories_table, weight_chart},
+        charts::{calories_chart, calories_legend, weight_chart},
         chips::{
             Confidence, TagKind, answer_chip, confidence, option_chip, refinement_chip, tag,
             voice_chip,
         },
         col,
-        controls::{radio_row, segmented, stepper, toggle},
-        draft::{OnDraft, day_draft_row, draft_card},
+        controls::{segmented, stepper, toggle},
+        draft::{DayDraftRow, OnDraft, draft_card},
         field::{Composer, FieldNote, TextField, normalize_key},
-        meters::{bank_day, macro_card, macro_rows, movement_card, water_card},
+        meters::{WaterStrip, bank_day, macro_row, movement_row},
         overlay::{dialog, toast},
-        plate::{SHEET, mini_ring, plate},
+        plate::{PlateView, SHEET, TODAY, mini_ring},
         row,
-        surface::{BannerKind, ListRow, Trailing, banner, card, empty_state, group, section},
+        surface::{BannerKind, banner, card, empty_state, group, section},
         text,
-        thread::{ItemLine, ai_bubble, footnote, item_row, my_bubble},
+        thread::{ai_bubble, footnote, my_bubble},
     },
-    design::{CAPTION, H2, H3, LABEL, Look, look},
+    design::{CAPTION, H2, H3, Look, look},
     fmt,
     icons::Ic,
     mock,
     model::{
-        day::{DayDraft, MacroKind, MacroMeter, Plate},
+        day::{DayDraft, Key, MacroKind, MacroMeter, Pick, Plate, Slice, SliceKind},
         draft::{Draft, Item, Status},
     },
 };
@@ -52,10 +52,18 @@ pub enum Page {
     Drafts,
     /// The calories and weight charts with the table twin, a dialog.
     Charts,
+    /// The plate of «Сегодня» at its own size in the states a day can bring, picks included.
+    Plates,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Controls, Page::Day, Page::Drafts, Page::Charts];
+    pub const ALL: [Page; 5] = [
+        Page::Controls,
+        Page::Day,
+        Page::Drafts,
+        Page::Charts,
+        Page::Plates,
+    ];
 
     /// «C1».
     pub fn code(self) -> &'static str {
@@ -64,6 +72,7 @@ impl Page {
             Page::Day => "C2",
             Page::Drafts => "C3",
             Page::Charts => "C4",
+            Page::Plates => "C5",
         }
     }
 
@@ -73,16 +82,18 @@ impl Page {
             Page::Day => "day",
             Page::Drafts => "drafts",
             Page::Charts => "charts",
+            Page::Plates => "plates",
         }
     }
 
     /// The height of the page in a 390-wide window.
     pub fn height(self) -> f32 {
         match self {
-            Page::Controls => 1400.,
+            Page::Controls => 1700.,
             Page::Day => 1900.,
             Page::Drafts => 4120.,
             Page::Charts => 1250.,
+            Page::Plates => 5200.,
         }
     }
 
@@ -111,15 +122,18 @@ pub struct Specimens {
 
 impl Specimens {
     pub fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let key = cx
-            .new(|cx| TextField::new("XXXX-XXXX", KeyboardKind::Default, window, cx).numeric(true));
+        let key = cx.new(|cx| TextField::new("XXXX-XXXX", KeyboardKind::Default, window, cx));
         let key_error = cx.new(|cx| {
             let mut f =
-                TextField::new("XXXX-XXXX", KeyboardKind::Default, window, cx).numeric(true);
+                TextField::new("XXXX-XXXX", KeyboardKind::Default, window, cx);
             f.set_value(&normalize_key("7k3mq9px"), window, cx);
             f.set_note(
                 FieldNote::Error(
-                    "Ключ устарел: он живёт 15 минут. Попроси новый — /app в боте.".into(),
+                    t!(
+                        "Ключ устарел: он живёт 15 минут. Попроси новый — /app в боте.",
+                        "The key has expired: it lasts 15 minutes. Get a new one with /app in the bot."
+                    )
+                    .into(),
                 ),
                 cx,
             );
@@ -127,14 +141,15 @@ impl Specimens {
         });
         let weight = cx.new(|cx| {
             let mut f = TextField::new("", KeyboardKind::Decimal, window, cx)
-                .with_unit("кг")
+                .with_unit(fmt::units::kg())
                 .with_height(52.);
             f.set_value("84", window, cx);
             f
         });
-        let composer = cx.new(|cx| Composer::new("Поправить словами…", window, cx));
+        let composer =
+            cx.new(|cx| Composer::new(t!("Поправить словами…", "Fix it in words…"), window, cx));
         let recording = cx.new(|cx| {
-            let mut c = Composer::new("Поправить словами…", window, cx);
+            let mut c = Composer::new(t!("Поправить словами…", "Fix it in words…"), window, cx);
             c.set_recording(
                 Some((
                     4,
@@ -166,7 +181,7 @@ fn noop() -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     |_, _, _| {}
 }
 
-fn controls(this: &Specimens, l: &Look) -> gpui::Div {
+fn controls(this: &Specimens, l: &Look, window: &Window) -> gpui::Div {
     let buttons = col()
         .gap(px(10.))
         .child(
@@ -175,72 +190,95 @@ fn controls(this: &Specimens, l: &Look) -> gpui::Div {
                 .gap(px(8.))
                 .child(
                     Btn::new("b-primary", BtnKind::Primary, BtnSize::S)
-                        .label("Подтвердить")
+                        .label(t!("Записать", "Log"))
                         .icon(Ic::Check),
                 )
                 .child(
                     Btn::new("b-pressed", BtnKind::Primary, BtnSize::S)
-                        .label("Нажата")
+                        .label(t!("Нажата", "Pressed"))
                         .pressed(true),
                 )
                 .child(
                     Btn::new("b-disabled", BtnKind::Primary, BtnSize::S)
-                        .label("Недоступна")
+                        .label(t!("Недоступна", "Unavailable"))
                         .disabled(true),
                 )
                 .child(
                     Btn::new("b-busy", BtnKind::Primary, BtnSize::S)
-                        .label("Ждём")
+                        .label(t!("Ждём", "Waiting"))
                         .busy(true),
                 ),
         )
         .child(
             row()
+                .flex_wrap()
                 .gap(px(8.))
-                .child(Btn::new("b-second", BtnKind::Secondary, BtnSize::S).label("Поправить"))
+                .child(
+                    Btn::new("b-second", BtnKind::Secondary, BtnSize::S)
+                        .label(t!("Поправить", "Fix")),
+                )
                 .child(
                     Btn::new("b-tint", BtnKind::Tint, BtnSize::S)
-                        .label("Вставить")
+                        .label(t!("Вставить", "Paste"))
                         .icon(Ic::ClipboardPaste),
                 )
-                .child(Btn::new("b-tert", BtnKind::Tertiary, BtnSize::S).label("Не еда")),
+                .child(
+                    Btn::new("b-tert", BtnKind::Tertiary, BtnSize::S)
+                        .label(t!("Не еда", "Not food")),
+                ),
         )
         .child(
             row()
+                .flex_wrap()
                 .gap(px(8.))
                 .child(
-                    Btn::new("b-danger", BtnKind::DangerOutline, BtnSize::S).label("Удалить чек"),
+                    Btn::new("b-danger", BtnKind::DangerOutline, BtnSize::S)
+                        .label(t!("Удалить чек", "Delete receipt")),
                 )
-                .child(Btn::new("b-dtext", BtnKind::DangerText, BtnSize::S).label("Удалить"))
+                .child(
+                    Btn::new("b-dtext", BtnKind::DangerText, BtnSize::S)
+                        .label(t!("Удалить", "Delete")),
+                )
                 .child(
                     Btn::new("b-water", BtnKind::Water, BtnSize::S)
-                        .label("+250\u{00A0}мл")
+                        .label(format!("+{}", fmt::ml(250)))
                         .icon(Ic::Plus),
                 ),
         )
         .child(
             row()
                 .gap(px(8.))
-                .child(icon_button(l, "ib-mic", Ic::Mic, true, "Голосом", noop()))
+                .child(icon_button(
+                    l,
+                    "ib-mic",
+                    Ic::Mic,
+                    true,
+                    t!("Голосом", "By voice"),
+                    noop(),
+                ))
                 .child(icon_button(
                     l,
                     "ib-more",
                     Ic::Ellipsis,
                     false,
-                    "Ещё",
+                    t!("Ещё", "More"),
                     noop(),
                 ))
                 .child(add_key(l, noop())),
         )
         .child(
             Btn::new("b-large", BtnKind::Primary, BtnSize::L)
-                .label("Войти")
+                .label(t!("Войти", "Sign in"))
                 .icon(Ic::LogIn)
                 .block(),
         )
         .child(
             Btn::new("b-dock", BtnKind::Primary, BtnSize::Dock)
-                .label("Подтвердить все · 2 · ≈\u{00A0}983\u{00A0}ккал")
+                .label(tf!(
+                    "Записать все · 2 · {}",
+                    "Log all · 2 · {}",
+                    format!("≈\u{00A0}{}", fmt::kcal(983.))
+                ))
                 .icon(Ic::CheckCheck)
                 .block(),
         );
@@ -250,10 +288,35 @@ fn controls(this: &Specimens, l: &Look) -> gpui::Div {
             row()
                 .flex_wrap()
                 .gap(px(6.))
-                .child(answer_chip(l, "c-oil", "На масле", true, noop()))
-                .child(answer_chip(l, "c-oven", "В духовке", false, noop()))
+                .child(answer_chip(
+                    l,
+                    "c-oil",
+                    t!("На масле", "Pan-fried"),
+                    true,
+                    noop(),
+                ))
+                .child(answer_chip(
+                    l,
+                    "c-oven",
+                    t!("В духовке", "Baked"),
+                    false,
+                    noop(),
+                ))
                 .child(voice_chip(l, "c-voice", noop()))
-                .child(refinement_chip(l, "c-more", "порция больше", noop())),
+                .child(refinement_chip(
+                    l,
+                    "c-more",
+                    t!("Порция 300 г", "Portion 300 g"),
+                    crate::components::chips::ChipKind::Instant(Some("+90".into())),
+                    noop(),
+                ))
+                .child(refinement_chip(
+                    l,
+                    "c-ask",
+                    t!("без сметаны", "no sour cream"),
+                    crate::components::chips::ChipKind::Ai,
+                    noop(),
+                )),
         )
         .child(
             row()
@@ -266,52 +329,97 @@ fn controls(this: &Specimens, l: &Look) -> gpui::Div {
                     l,
                     TagKind::Warn,
                     Some(Ic::CircleQuestionMark),
-                    "нужен ответ",
+                    t!("нужен ответ", "needs an answer"),
                 ))
-                .child(tag(l, TagKind::Accent, Some(Ic::Sparkles), "ИИ пересчитал")),
+                .child(tag(
+                    l,
+                    TagKind::Accent,
+                    Some(Ic::Sparkles),
+                    t!("ИИ пересчитал", "AI recounted"),
+                )),
         )
         .child(
             row()
                 .flex_wrap()
                 .gap(px(6.))
-                .child(tag(l, TagKind::Good, Some(Ic::Check), "в норме"))
-                .child(tag(l, TagKind::Warn, Some(Ic::TriangleAlert), "маловато"))
-                .child(tag(l, TagKind::Bad, Some(Ic::TriangleAlert), "перебор 160"))
+                .child(tag(
+                    l,
+                    TagKind::Good,
+                    Some(Ic::Check),
+                    t!("в норме", "within target"),
+                ))
+                .child(tag(
+                    l,
+                    TagKind::Warn,
+                    Some(Ic::TriangleAlert),
+                    t!("маловато", "a bit low"),
+                ))
+                .child(tag(
+                    l,
+                    TagKind::Bad,
+                    Some(Ic::TriangleAlert),
+                    tf!("перебор {}", "{} over", 160),
+                ))
                 .child(tag(
                     l,
                     TagKind::Warn,
                     Some(Ic::PiggyBank),
-                    format!("банк {}", fmt::signed(-128)),
+                    tf!("банк {}", "bank {}", fmt::signed(-128)),
                 ))
                 .child(tag(
                     l,
                     TagKind::Water,
                     Some(Ic::GlassWater),
-                    "1,25\u{00A0}л",
+                    fmt::liters(1250),
                 ))
-                .child(tag(l, TagKind::Plain, None, "в калории не идёт")),
+                .child(tag(
+                    l,
+                    TagKind::Plain,
+                    None,
+                    t!("в калории не идёт", "not counted in calories"),
+                )),
         )
         .child(
             row()
+                .flex_wrap()
                 .gap(px(10.))
-                .child(toggle(l, "t-on", "Включено", true, false, noop()))
-                .child(toggle(l, "t-off", "Выключено", false, false, noop()))
-                .child(toggle(l, "t-dis", "Недоступно", true, true, noop()))
+                .child(toggle(l, "t-on", t!("Включено", "On"), true, false, noop()))
+                .child(toggle(
+                    l,
+                    "t-off",
+                    t!("Выключено", "Off"),
+                    false,
+                    false,
+                    noop(),
+                ))
+                .child(toggle(
+                    l,
+                    "t-dis",
+                    t!("Недоступно", "Unavailable"),
+                    true,
+                    true,
+                    noop(),
+                ))
                 .child(div().flex_1().child(segmented(
                     l,
                     "period",
-                    &["Неделя", "Месяц", "Год"],
+                    &[
+                        t!("Неделя", "Week"),
+                        t!("Месяц", "Month"),
+                        t!("Год", "Year"),
+                    ],
                     1,
                     |_, _, _| {},
                 ))),
         )
         .child(
             row()
+                .flex_wrap()
                 .gap(px(8.))
                 .child(option_chip(
                     l,
                     "o-3",
-                    "3 дня",
+                    &fmt::count(3, fmt::words::DAYS),
                     &fmt::signed(-176),
                     false,
                     noop(),
@@ -319,7 +427,7 @@ fn controls(this: &Specimens, l: &Look) -> gpui::Div {
                 .child(option_chip(
                     l,
                     "o-5",
-                    "5 дней",
+                    &fmt::count(5, fmt::words::DAYS),
                     &fmt::signed(-106),
                     true,
                     noop(),
@@ -327,34 +435,20 @@ fn controls(this: &Specimens, l: &Look) -> gpui::Div {
                 .child(option_chip(
                     l,
                     "o-7",
-                    "7 дней",
+                    &fmt::count(7, fmt::words::DAYS),
                     &fmt::signed(-75),
                     false,
                     noop(),
                 )),
         )
-        .child(stepper(l, "grams", "100", "грамм", noop(), noop()))
-        .child(
-            group(l)
-                .child(radio_row(
-                    l,
-                    "pal-1",
-                    text(l, LABEL, l.p.ink, "Сидячий ×1,2").into_any_element(),
-                    Some("офис, мало хожу"),
-                    false,
-                    true,
-                    noop(),
-                ))
-                .child(radio_row(
-                    l,
-                    "pal-2",
-                    text(l, LABEL, l.p.ink, "Лёгкий ×1,4").into_any_element(),
-                    Some("прогулки, 1–2 тренировки в неделю"),
-                    true,
-                    false,
-                    noop(),
-                )),
-        );
+        .child(stepper(
+            l,
+            "grams",
+            "100",
+            t!("грамм", "grams"),
+            noop(),
+            noop(),
+        ));
     let fields = col()
         .gap(px(10.))
         .child(this.key.clone())
@@ -364,9 +458,34 @@ fn controls(this: &Specimens, l: &Look) -> gpui::Div {
         .child(this.recording.clone());
     col()
         .gap(px(24.))
-        .child(panel(l, "Кнопки", buttons))
-        .child(panel(l, "Чипы, метки, переключатели", chips))
-        .child(panel(l, "Поля и поправка", fields))
+        .child(panel(l, t!("Кнопки", "Buttons"), buttons))
+        .child(panel(
+            l,
+            t!("Чипы, метки, переключатели", "Chips, tags, switches"),
+            chips,
+        ))
+        .child(panel(
+            l,
+            t!("Поля и поправка", "Fields and correction"),
+            fields,
+        ))
+        .child(panel(
+            l,
+            t!("Фото и движение", "Photos and motion"),
+            col()
+                .gap(px(14.))
+                .child(
+                    row()
+                        .gap(px(16.))
+                        .px(px(5.))
+                        .py(px(5.))
+                        .child(crate::photo::PhotoTile::round("mock:borscht", 48.))
+                        .child(crate::photo::PhotoTile::round("mock:oatmeal", 64.))
+                        .child(crate::photo::PhotoTile::round("", 48.))
+                        .child(crate::components::chrome::avatar(l, "А", 44.)),
+                )
+                .child(crate::motion::specimen(l, window)),
+        ))
 }
 
 fn day(l: &Look) -> gpui::Div {
@@ -408,14 +527,15 @@ fn day(l: &Look) -> gpui::Div {
             .gap(px(16.))
             .justify_center()
             .children(plates.iter().enumerate().map(|(i, pl)| {
-                div().py(px(14.)).child(plate(
-                    l,
-                    gpui::ElementId::Name(format!("plate-{i}").into()),
-                    *pl,
-                    SHEET,
-                    String::new(),
-                    Some(Box::new(|_, _, _| {})),
-                ))
+                div().py(px(14.)).child(
+                    PlateView::new(
+                        gpui::ElementId::Name(format!("plate-{i}").into()),
+                        *pl,
+                        SHEET,
+                        String::new(),
+                    )
+                    .set_targets(Box::new(|_, _, _| {})),
+                )
             }));
     let pace = 400. / 900.;
     let meters = vec![
@@ -474,62 +594,76 @@ fn day(l: &Look) -> gpui::Div {
     let bank = group(l)
         .child(bank_day(
             l,
-            "сегодня",
-            text(l, CAPTION, l.p.ink2, "−200 +72 прогулка = 1 972"),
+            t!("сегодня", "today"),
+            text(
+                l,
+                CAPTION,
+                l.p.ink2,
+                tf!(
+                    "{} {} прогулка = {}",
+                    "{} {} walk = {}",
+                    fmt::signed(-200),
+                    fmt::signed(72),
+                    fmt::int(1972)
+                ),
+            ),
             2100,
             1972,
-            "Сегодня: норма 1 972, банк минус 128".into(),
+            tf!(
+                "Сегодня: норма {}, банк минус 128",
+                "Today: target {}, bank minus 128",
+                fmt::int(1972)
+            ),
         ))
         .child(div().border_t_1().border_color(l.p.line).child(bank_day(
             l,
-            "вс, 27 дек",
-            text(l, CAPTION, l.p.ink2, "−200 = 1 900"),
+            t!("вс, 27 дек", "Sun, Dec 27"),
+            text(
+                l,
+                CAPTION,
+                l.p.ink2,
+                format!("{} = {}", fmt::signed(-200), fmt::int(1900)),
+            ),
             2100,
             1900,
-            "Воскресенье, 27 декабря: норма 1 900, банк минус 200".into(),
+            tf!(
+                "Воскресенье, 27 декабря: норма {}, банк минус 200",
+                "Sunday, December 27: target {}, bank minus 200",
+                fmt::int(1900)
+            ),
         )));
-    let mut rows = group(l);
-    let r1 = ListRow {
-        icon: Some(Ic::Bell),
-        subtitle: Some("приёмы пищи, вода, итог дня, черновики".into()),
-        trailing: Trailing::Chevron,
-        first: true,
-        ..ListRow::new("row-1", "Напоминания")
-    };
-    let r2 = ListRow {
-        icon: Some(Ic::KeyRound),
-        trailing: Trailing::ValueChevron("412 приёмов".into()),
-        ..ListRow::new("row-2", "Ключ из Telegram")
-    };
-    let r3 = ListRow {
-        icon: Some(Ic::Trash),
-        danger: true,
-        ..ListRow::new("row-3", "Удалить аккаунт и данные")
-    };
-    rows = rows
-        .child(r1.render(l, None))
-        .child(r2.render(l, None))
-        .child(r3.render(l, None));
     let toasts = col()
         .gap(px(8.))
         .child(toast(
             l,
             Ic::Check,
-            "Записал 2 приёма · 983\u{00A0}ккал",
-            Some(("Отменить".into(), Box::new(|_, _, _| {}))),
-            Some(("t1".into(), crate::design::UNDO_ALL)),
+            tf!(
+                "Записал {} · {}",
+                "Logged {} · {}",
+                fmt::count(2, fmt::words::MEALS),
+                fmt::kcal(983.)
+            ),
+            Some((t!("Отменить", "Undo").into(), Box::new(|_, _, _| {}))),
+            Some((
+                "t1".into(),
+                crate::design::UNDO_ALL,
+                std::time::Instant::now(),
+            )),
         ))
         .child(toast(
             l,
             Ic::TriangleAlert,
-            "Записал 2 · 1 не вышло",
-            Some(("Повторить".into(), Box::new(|_, _, _| {}))),
+            t!("Записал 2 · 1 не вышло", "Logged 2 · 1 failed"),
+            Some((t!("Повторить", "Retry").into(), Box::new(|_, _, _| {}))),
             None,
         ))
         .child(toast(
             l,
             Ic::WifiOff,
-            "Нет связи — фото подождут и уйдут сами",
+            t!(
+                "Нет связи — фото подождут и уйдут сами",
+                "Offline — photos will upload once you're back online"
+            ),
             None,
             None,
         ));
@@ -541,7 +675,11 @@ fn day(l: &Look) -> gpui::Div {
             BannerKind::Quiet,
             Ic::WifiOff,
             None,
-            "Нет связи — показываю сохранённое в 13:40. Фото уйдут сами.",
+            &tf!(
+                "Нет связи — показываю сохранённое в {}. Фото уйдут сами.",
+                "Offline — showing what was saved at {}. Photos will upload once you're back online.",
+                hz_core::format::clock(13, 40)
+            ),
             None,
         ))
         .child(banner(
@@ -550,70 +688,264 @@ fn day(l: &Look) -> gpui::Div {
             BannerKind::Error,
             Ic::ChefHat,
             None,
-            "Повар задумался: сервер не ответил. Фото целы.",
-            Some(("Повторить", Box::new(|_, _, _| {}))),
+            t!(
+                "Повар задумался: сервер не ответил. Фото целы.",
+                "The cook is thinking: the server didn't answer. Photos are safe."
+            ),
+            Some((t!("Повторить", "Retry"), Box::new(|_, _, _| {}))),
         ))
         .child(banner(
             l,
             "bn-3",
             BannerKind::Attention,
             Ic::ScanEye,
-            Some("ИИ не видит фото"),
-            "Нет согласия: снимки ждут на телефоне и не уходят.",
-            Some(("Согласиться", Box::new(|_, _, _| {}))),
+            Some(t!("ИИ не видит фото", "AI can't see photos")),
+            t!(
+                "Нет согласия: снимки ждут на телефоне и не уходят.",
+                "No consent yet: photos stay on your phone."
+            ),
+            Some((t!("Согласиться", "Agree"), Box::new(|_, _, _| {}))),
         ))
         .child(banner(
             l,
             "bn-4",
             BannerKind::Water,
             Ic::HeartPulse,
-            Some("Нужен Health Connect"),
-            "На этом Android его нет или он устарел.",
-            Some(("Установить", Box::new(|_, _, _| {}))),
+            Some(t!("Нужен Health Connect", "Health Connect needed")),
+            t!(
+                "На этом Android его нет или он устарел.",
+                "It's missing or outdated on this phone."
+            ),
+            Some((t!("Установить", "Install"), Box::new(|_, _, _| {}))),
         ));
     let empty = card(l).child(empty_state(
         l,
         Ic::ChartColumn,
         110.,
-        "Пока нет ни одного законченного дня",
-        "Первый столбец появится завтра утром.",
+        t!(
+            "Пока нет ни одного законченного дня",
+            "No finished days yet"
+        ),
+        t!(
+            "Первый столбец появится завтра утром.",
+            "The first bar shows up tomorrow morning."
+        ),
         None,
     ));
     col()
         .gap(px(24.))
-        .child(panel(l, "Тарелка · состояния", plate_grid))
-        .child(panel(l, "Мини-тарелки календаря", rings))
         .child(panel(
             l,
-            "Шкалы БЖУ",
+            t!("Тарелка · состояния", "Plate · states"),
+            plate_grid,
+        ))
+        .child(panel(
+            l,
+            t!("Мини-тарелки календаря", "Calendar mini plates"),
+            rings,
+        ))
+        .child(panel(
+            l,
+            t!("Шкалы БЖУ", "Macro meters"),
+            col().gap(px(10.)).child(macro_row(l, &meters)),
+        ))
+        .child(panel(
+            l,
+            t!("Вода и движение", "Water and movement"),
             col()
                 .gap(px(10.))
-                .child(macro_rows(l, &meters))
-                .child(macro_card(l, &meters)),
+                .child(WaterStrip::new(today.water, 250, String::new(), noop()))
+                .children(today.movement.as_ref().map(|m| movement_row(l, m))),
         ))
+        .child(panel(l, t!("Банк по дням", "Bank by day"), bank))
+        .child(panel(l, t!("Тосты", "Toasts"), toasts))
         .child(panel(
             l,
-            "Вода и движение",
-            row()
-                .items_stretch()
-                .gap(px(10.))
-                .child(water_card(l, today.water, noop()))
-                .children(today.movement.as_ref().map(|m| movement_card(l, m))),
-        ))
-        .child(panel(l, "Банк по дням", bank))
-        .child(panel(l, "Строки списка", rows))
-        .child(panel(l, "Тосты", toasts))
-        .child(panel(
-            l,
-            "Баннеры и пустое",
+            t!("Баннеры и пустое", "Banners and empty state"),
             col().gap(px(10.)).child(banners).child(empty),
+        ))
+}
+
+/// The plate at the size of «Сегодня»: what the ring does with many meals, no photos, too much food, no norm.
+fn plates(l: &Look) -> gpui::Div {
+    use SliceKind::{Draft as D, Meal as M};
+    const PHOTOS: [&str; 4] = [
+        "mock:syrniki",
+        "mock:cappuccino",
+        "mock:borscht",
+        "mock:eclair",
+    ];
+    let share = |i: usize, (kind, kcal, photo): (SliceKind, i64, bool)| {
+        let key = match kind {
+            M => Key::Meal(i as i64),
+            D => Key::Draft(i as i64),
+        };
+        Slice {
+            key,
+            kind,
+            kcal,
+            approximate: kind == D,
+            title: t!("Борщ, бутерброд с сельдью", "Borscht, herring sandwich").into(),
+            sub: t!("13:05, обед", "13:05, lunch").into(),
+            photo: photo.then(|| PHOTOS[i % PHOTOS.len()].into()),
+            open: Some(key),
+        }
+    };
+    type Shares = Vec<(SliceKind, i64, bool)>;
+    let many = [220, 15, 5, 180, 90, 10, 130, 45, 210, 60, 240, 20];
+    let states: Vec<(&str, i64, i64, Shares, Option<Pick>)> = vec![
+        (
+            t!(
+                "Двенадцать приёмов, есть крошечные",
+                "Twelve meals, some tiny"
+            ),
+            2100,
+            1972,
+            many.iter().map(|k| (M, *k, *k > 15)).collect(),
+            None,
+        ),
+        (
+            t!("Без фото", "No photos"),
+            2100,
+            2100,
+            vec![(M, 430, false), (M, 610, false), (M, 95, false)],
+            None,
+        ),
+        (
+            t!("Выбран приём", "A meal is picked"),
+            2100,
+            1972,
+            vec![
+                (M, 430, true),
+                (M, 120, true),
+                (M, 517, true),
+                (D, 290, true),
+            ],
+            Some(Pick::Slice(Key::Meal(2))),
+        ),
+        (
+            t!("Выбран черновик", "A draft is picked"),
+            2100,
+            1972,
+            vec![
+                (M, 430, true),
+                (M, 120, true),
+                (M, 517, true),
+                (D, 290, true),
+            ],
+            Some(Pick::Slice(Key::Draft(3))),
+        ),
+        (
+            t!("Выбран банк", "The bank is picked"),
+            2100,
+            1972,
+            vec![(M, 430, true), (M, 120, true), (M, 517, true)],
+            Some(Pick::Bank),
+        ),
+        (
+            t!("Банк добавляет", "The bank gives"),
+            2100,
+            2340,
+            vec![(M, 430, true), (M, 720, true)],
+            None,
+        ),
+        (
+            t!(
+                "Черновики не помещаются в норму",
+                "Drafts beyond the target"
+            ),
+            2100,
+            1972,
+            vec![
+                (M, 800, true),
+                (M, 700, true),
+                (D, 520, true),
+                (D, 480, false),
+            ],
+            None,
+        ),
+        (
+            t!("Чуть больше нормы", "A little over"),
+            2100,
+            1972,
+            vec![(M, 600, true), (M, 740, true), (M, 690, true)],
+            None,
+        ),
+        (
+            t!("Сильно больше нормы", "Far over"),
+            2100,
+            2100,
+            vec![
+                (M, 500, true),
+                (M, 900, true),
+                (M, 1300, true),
+                (D, 200, true),
+            ],
+            None,
+        ),
+        (
+            t!(
+                "Ничего не съедено, черновик ждёт",
+                "Nothing eaten, a draft waits"
+            ),
+            2100,
+            1900,
+            vec![(D, 350, true)],
+            None,
+        ),
+        (
+            t!("Нормы нет, приёмы есть", "No target, meals logged"),
+            0,
+            0,
+            vec![(M, 430, true), (M, 120, true), (M, 517, true)],
+            None,
+        ),
+        (t!("Нормы нет", "No target"), 0, 0, vec![], None),
+        (
+            t!("Банк забрал весь день", "The bank took the whole day"),
+            1500,
+            0,
+            vec![(M, 180, true)],
+            None,
+        ),
+    ];
+    row()
+        .flex_wrap()
+        .justify_center()
+        .gap(px(20.))
+        .children(states.into_iter().enumerate().map(
+            |(i, (name, base, effective, shares, picked))| {
+                let eaten = shares.iter().filter(|s| s.0 == M).map(|s| s.1).sum();
+                let plate = Plate {
+                    base,
+                    effective,
+                    eaten,
+                };
+                let slices = shares.into_iter().enumerate().map(|(i, s)| share(i, s));
+                panel(l, name, {
+                    PlateView::new(
+                        gpui::ElementId::Name(format!("state-{i}").into()),
+                        plate,
+                        TODAY,
+                        String::new(),
+                    )
+                    .slices(slices.collect())
+                    .picks(picked, |_, _, _| {}, |_, _, _| {})
+                    .set_targets(Box::new(|_, _, _| {}))
+                })
+                .items_center()
+                .pb(px(24.))
+            },
         ))
 }
 
 fn drafts(l: &Look) -> gpui::Div {
     let on: OnDraft = Rc::new(|_, _, _| {});
     let mut lunch = mock::lunch();
-    lunch.refinements = vec!["хлеба больше".into(), "без сметаны".into()];
+    lunch.refinements = vec![
+        t!("хлеба больше", "more bread").into(),
+        t!("без сметаны", "no sour cream").into(),
+    ];
     lunch.auto_confirm_at = Some(crate::fmt::Clock::hm(19, 5));
     let mut queued = mock::eclair_processing();
     queued.id = 120;
@@ -633,8 +965,16 @@ fn drafts(l: &Look) -> gpui::Div {
     stale.added_photos = 1;
     stale.recounted = true;
     stale.proposal = Some(crate::model::draft::Proposal {
-        title: "Эклер, чай и\u{00A0}печенье".into(),
-        items: vec![Item::new("Эклер", 80., 262), Item::new("Печенье", 20., 85)],
+        raw: None,
+        title: t!(
+            "Эклер, чай и\u{00A0}печенье",
+            "Eclair, tea and\u{00A0}cookies"
+        )
+        .into(),
+        items: vec![
+            Item::new(t!("Эклер", "Eclair"), 80., 262),
+            Item::new(t!("Печенье", "Cookies"), 20., 85),
+        ],
         kcal: 375,
         kcal_pm: Some(50),
         macros: crate::model::Macros::new(5., 18., 45., 1.),
@@ -643,10 +983,18 @@ fn drafts(l: &Look) -> gpui::Div {
     let mut edit = mock::lunch();
     edit.id = 122;
     edit.status = Status::Edit {
-        meal_label: "обед 13:05".into(),
-        request: "Борща было меньше, полтарелки".into(),
+        meal_label: tf!("обед {}", "lunch {}", hz_core::format::clock(13, 5)),
+        request: t!(
+            "Борща было меньше, полтарелки",
+            "Less borscht, half a plate"
+        )
+        .into(),
         before_kcal: 517,
-        note: "борщ: 175 г вместо 350".into(),
+        note: tf!(
+            "борщ: {} вместо 350",
+            "borscht: {} instead of 350",
+            fmt::grams(175.)
+        ),
     };
     if let Some(p) = edit.proposal.as_mut() {
         p.kcal = 395;
@@ -654,10 +1002,15 @@ fn drafts(l: &Look) -> gpui::Div {
     let mut partial = mock::syrniki();
     partial.id = 123;
     partial.question = None;
-    partial.confirm_error = Some("Не записалось: черновик изменился, пока ты смотрел.".into());
+    partial.confirm_error = Some(
+        t!(
+            "Не записалось: черновик изменился, пока ты смотрел.",
+            "Not logged: the draft changed while you were looking."
+        )
+        .into(),
+    );
+    let deck: Vec<Draft> = vec![lunch, mock::syrniki(), stale, partial];
     let cards: Vec<Draft> = vec![
-        lunch,
-        mock::syrniki(),
         mock::mug_needs_answer(),
         queued,
         mock::eclair_processing(),
@@ -666,106 +1019,153 @@ fn drafts(l: &Look) -> gpui::Div {
         mock::dinner_failed(),
         mock::receipt(),
         mock::not_food(),
-        stale,
         edit,
-        partial,
     ];
     let rows = col()
         .gap(px(10.))
-        .child(day_draft_row(l, &mock::today().drafts[0], noop(), noop()))
-        .child(day_draft_row(
-            l,
-            &DayDraft {
+        .child(DayDraftRow::new(mock::today().drafts[0].clone(), false))
+        .child(DayDraftRow::new(mock::today().drafts[0].clone(), true))
+        .child(DayDraftRow::new(
+            DayDraft {
                 id: 104,
                 version: 1,
                 meal: crate::model::MealType::Snack,
                 at: crate::fmt::Clock::hm(16, 40),
-                title: "Что в кружке?".into(),
+                title: t!("Что в кружке?", "What's in the mug?").into(),
                 kcal: 0,
                 approximate: false,
                 needs_answer: true,
                 photo: Some(crate::photo::mock_key("mug")),
+                days: 1,
+                macros: Default::default(),
             },
-            noop(),
-            noop(),
+            false,
         ));
-    let items = [
-        ItemLine {
-            name: "Хлеб бородинский".into(),
-            grams: "60\u{00A0}г".into(),
-            kcal: 125,
-            footnote: true,
-            was: None,
-        },
-        ItemLine {
-            name: "Индейка запечённая".into(),
-            grams: "50\u{00A0}г".into(),
-            kcal: 72,
-            footnote: false,
-            was: Some(("сельдь слабосолёная".into(), 108)),
-        },
-        ItemLine {
-            name: "Огурцы и помидоры".into(),
-            grams: "140\u{00A0}г".into(),
-            kcal: 27,
-            footnote: false,
-            was: None,
-        },
-    ];
     let thread = col()
         .gap(px(10.))
-        .child(group(l).children(items.iter().enumerate().map(|(i, it)| item_row(l, it, 42., i == 0))))
-        .child(footnote(l, "по чеку «Mix Markt», 22 дек — «Бородинский», 400\u{00A0}г"))
-        .child(my_bubble(l, "Это была индейка, а не сельдь", Some(3)))
-        .child(ai_bubble(l, "Понял, индейка. Бутерброд теперь 72 вместо 108, весь обед — 517 вместо 553, белка на 4 г больше.", false));
-    // Board 03's right column: what a card turns into (CONFIRMED, REJECTED, a partial «Подтвердить все»), and a
+        .child(footnote(
+            l,
+            &tf!(
+                "по чеку «Mix Markt», 22 дек — «Бородинский», {}",
+                "from the “Mix Markt” receipt, Dec 22 — “Borodinsky”, {}",
+                fmt::grams(400.)
+            ),
+        ))
+        .child(my_bubble(
+            l,
+            t!("Это была индейка, а не сельдь", "It was turkey, not herring"),
+            Some(3),
+        ))
+        .child(ai_bubble(
+            l,
+            &tf!(
+                "Понял, индейка. Бутерброд теперь 72 вместо 108, весь обед — 517 вместо 553, белка на {} больше.",
+                "Got it, turkey. The sandwich is now 72 instead of 108, the whole lunch 517 instead of 553, {} more protein.",
+                fmt::grams(4.)
+            ),
+            false,
+        ));
+    // Board 03's right column: what a card turns into (CONFIRMED, REJECTED, a partial «Записать все»), and a
     // card swiped right past the threshold.
     let outcomes = col()
         .gap(px(8.))
         .child(toast(
             l,
             Ic::Check,
-            "Записал обед · 553\u{00A0}ккал",
-            Some(("Отменить".into(), Box::new(|_, _, _| {}))),
-            Some(("t3-confirmed".into(), crate::design::UNDO_ONE)),
+            tf!("Записал обед · {}", "Logged lunch · {}", fmt::kcal(553.)),
+            Some((t!("Отменить", "Undo").into(), Box::new(|_, _, _| {}))),
+            Some((
+                "t3-confirmed".into(),
+                crate::design::UNDO_ONE,
+                std::time::Instant::now(),
+            )),
         ))
         .child(toast(
             l,
             Ic::Ban,
-            "Не еда — убрал. Это фото больше не загружу",
-            Some(("Вернуть".into(), Box::new(|_, _, _| {}))),
-            Some(("t3-rejected".into(), crate::design::UNDO_ONE)),
+            t!(
+                "Не еда — убрал. Это фото больше не загружу",
+                "Not food — removed. I won't upload this photo again"
+            ),
+            Some((t!("Вернуть", "Undo").into(), Box::new(|_, _, _| {}))),
+            Some((
+                "t3-rejected".into(),
+                crate::design::UNDO_ONE,
+                std::time::Instant::now(),
+            )),
         ))
         .child(toast(
             l,
             Ic::TriangleAlert,
-            "Записал 2 · 1 не вышло",
-            Some(("Повторить".into(), Box::new(|_, _, _| {}))),
+            t!("Записал 2 · 1 не вышло", "Logged 2 · 1 failed"),
+            Some((t!("Повторить", "Retry").into(), Box::new(|_, _, _| {}))),
             None,
         ));
-    let (ground, moving) = crate::screens::inbox::inbox::swipe_frame(
-        l,
-        168.,
-        true,
-        draft_card(l, &mock::lunch(), on.clone()),
-    );
-    let swiped = div()
-        .relative()
-        .overflow_hidden()
-        .rounded(px(20.))
-        .children(ground)
-        .child(moving);
+    // The cards of «Нашлось» as the deck draws them; the last one thrown to the right past the threshold.
+    let still = gpui::ScrollHandle::new();
+    let deck_of = |d: &Draft, offset: f32| {
+        div().relative().h(px(560.)).overflow_hidden().child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(offset))
+                .right(px(-offset))
+                .child(crate::screens::inbox::card::deck_card(
+                    l,
+                    crate::screens::inbox::card::CardArgs {
+                        d,
+                        today: mock::TODAY,
+                        on: &on,
+                        top: false,
+                        photo: 0,
+                        on_photo: std::rc::Rc::new(|_, _, _| {}),
+                        width: 358.,
+                        inset: 0.,
+                        scroll: &still,
+                        offset,
+                        text: 1.,
+                        tight: false,
+                        short: false,
+                        all: true,
+                    },
+                )),
+        )
+    };
+    let swiped = deck_of(&mock::lunch(), 110.);
     col()
         .gap(px(10.))
-        .child(text(l, H2, l.p.ink, "Черновик · все статусы"))
+        .child(text(
+            l,
+            H2,
+            l.p.ink,
+            t!("Карточка стопки", "A card of the stack"),
+        ))
+        .children(deck.iter().map(|d| deck_of(d, 0.)))
+        .child(section(
+            l,
+            t!("в пути и без ответа", "on the way, without an answer"),
+            None,
+        ))
         .children(cards.iter().map(|d| draft_card(l, d, on.clone())))
-        .child(section(l, "в «сегодня»", None))
+        .child(section(l, t!("в «сегодня»", "in “today”"), None))
         .child(rows)
-        .child(section(l, "что становится с карточкой", None))
+        .child(section(
+            l,
+            t!("что становится с карточкой", "what becomes of a card"),
+            None,
+        ))
         .child(outcomes)
-        .child(section(l, "свайп вправо после порога", None))
+        .child(section(
+            l,
+            t!(
+                "свайп вправо после порога",
+                "swipe right past the threshold"
+            ),
+            None,
+        ))
         .child(swiped)
-        .child(section(l, "поправка", None))
+        .child(section(l, t!("поправка", "correction"), None))
         .child(thread)
 }
 
@@ -780,14 +1180,29 @@ fn charts(l: &Look) -> gpui::Div {
         .child(
             row()
                 .justify_between()
-                .child(text(l, H3, l.p.ink, "Калории по дням"))
-                .child(text(l, CAPTION, l.p.ink3, "удержи и веди")),
+                .child(text(
+                    l,
+                    H3,
+                    l.p.ink,
+                    t!("Калории по дням", "Calories by day"),
+                ))
+                .child(text(
+                    l,
+                    CAPTION,
+                    l.p.ink3,
+                    t!("удержи и веди", "hold and drag"),
+                )),
         )
         .child(calories_chart(
             l,
             &month,
             Some(28),
-            "Калории за месяц, 26 дней в счёте, в среднем 2 061".into(),
+            tf!(
+                "Калории за месяц, {} в счёте, в среднем {}",
+                "Calories this month, {} counted, {} on average",
+                fmt::count(26, fmt::words::DAYS),
+                fmt::int(2061)
+            ),
         ))
         .child(calories_legend(l))
         .children(month.not_counted().map(|s| {
@@ -795,7 +1210,10 @@ fn charts(l: &Look) -> gpui::Div {
                 l,
                 CAPTION,
                 l.p.ink3,
-                format!("{s} (меньше половины нормы)."),
+                tf!(
+                    "{s} (меньше половины нормы).",
+                    "{s} (under half the target)."
+                ),
             )
         }));
     let w = card(l)
@@ -803,19 +1221,16 @@ fn charts(l: &Look) -> gpui::Div {
         .pt(px(14.))
         .pb(px(12.))
         .gap(px(10.))
-        .child(text(l, H3, l.p.ink, "Вес"))
-        .child(weight_chart(l, &weight, "Вес по расчёту и на весах".into()));
-    let table: Vec<_> = month
-        .days
-        .iter()
-        .rev()
-        .skip(1)
-        .take(5)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+        .child(text(l, H3, l.p.ink, t!("Вес", "Weight")))
+        .child(weight_chart(
+            l,
+            &weight,
+            t!(
+                "Вес по расчёту и на весах",
+                "Weight, estimated and on the scale"
+            )
+            .into(),
+        ));
     let dlg = div()
         .relative()
         .h(px(260.))
@@ -823,35 +1238,42 @@ fn charts(l: &Look) -> gpui::Div {
         .bg(l.p.overlay.scrim)
         .child(dialog(
             l,
-            "Выйти?",
-            "Фото на телефоне и черновики на сервере останутся.",
+            t!("Выйти?", "Sign out?"),
+            t!(
+                "Фото на телефоне и черновики на сервере останутся.",
+                "Photos on the phone and drafts on the server stay."
+            ),
             vec![
                 Btn::new("d-out", BtnKind::DangerOutline, BtnSize::M)
-                    .label("Выйти")
+                    .label(t!("Выйти", "Sign out"))
                     .icon(Ic::LogOut)
                     .block()
                     .into_any_element(),
                 Btn::new("d-cancel", BtnKind::Tertiary, BtnSize::M)
-                    .label("Отмена")
+                    .label(t!("Отмена", "Cancel"))
                     .block()
                     .into_any_element(),
             ],
         ));
     col()
         .gap(px(24.))
-        .child(panel(l, "Графики", col().gap(px(10.)).child(kcal).child(w)))
-        .child(panel(l, "Таблица", calories_table(l, &table)))
-        .child(panel(l, "Диалог", dlg))
+        .child(panel(
+            l,
+            t!("Графики", "Charts"),
+            col().gap(px(10.)).child(kcal).child(w),
+        ))
+        .child(panel(l, t!("Диалог", "Dialog"), dlg))
 }
 
 impl Render for Specimens {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let body: AnyElement = match self.page {
-            Page::Controls => controls(self, &l).into_any_element(),
+            Page::Controls => controls(self, &l, window).into_any_element(),
             Page::Day => day(&l).into_any_element(),
             Page::Drafts => drafts(&l).into_any_element(),
             Page::Charts => charts(&l).into_any_element(),
+            Page::Plates => plates(&l).into_any_element(),
         };
         div()
             .id("specimens")
@@ -861,5 +1283,99 @@ impl Render for Specimens {
             .text_color(l.p.ink)
             .overflow_y_scroll()
             .child(col().px(px(16.)).py(px(20.)).child(body))
+    }
+}
+
+/// The motion pieces live, for the desktop's film strip (`hvatit --motion <dir>`): `go` changes the number, pours
+/// water and sends a photo.
+#[derive(Default)]
+pub struct MotionDemo {
+    gone: bool,
+    landed: bool,
+}
+
+impl MotionDemo {
+    pub fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.gone = true;
+        let Some(from) = crate::marks::bounds("demo-from") else {
+            return;
+        };
+        let this = cx.entity();
+        crate::motion::fly(
+            crate::motion::Flight {
+                photo: "mock:borscht".into(),
+                from,
+                to: crate::motion::Landing::Mark("demo-to".into()),
+                radius: (18., 20.),
+            },
+            move |_, cx| {
+                this.update(cx, |d, cx| {
+                    d.landed = true;
+                    cx.notify()
+                })
+            },
+            window,
+            cx,
+        );
+    }
+}
+
+impl Render for MotionDemo {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = look(cx);
+        let p = l.p;
+        let k = crate::motion::pop("demo-pop", self.landed as u64, false, window, cx);
+        let flying = crate::motion::flying(window, cx);
+        col()
+            .relative()
+            .size_full()
+            .bg(p.bg)
+            .font_family(crate::design::UI_FONT)
+            .p(px(16.))
+            .gap(px(12.))
+            .child(crate::motion::Odometer::new(
+                "demo-odo",
+                if self.gone { "1\u{202F}067" } else { "905" },
+                crate::design::NUM_PLATE,
+                p.ink,
+            ))
+            .child(
+                row()
+                    .justify_between()
+                    .child(crate::marks::marked(
+                        "demo-from",
+                        crate::photo::PhotoTile::new("mock:borscht", 72.),
+                    ))
+                    .child(crate::marks::marked(
+                        "demo-to",
+                        div()
+                            .size(px(48.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(crate::photo::PhotoTile::round(
+                                if self.landed { "mock:borscht" } else { "" },
+                                40. * k,
+                            )),
+                    )),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(90.))
+                    .rounded(px(20.))
+                    .overflow_hidden()
+                    .bg(p.water_tint)
+                    .child(
+                        crate::motion::Water::new(
+                            "demo-water",
+                            if self.gone { 0.7 } else { 0.3 },
+                            p.water,
+                        )
+                        .radius(20.),
+                    ),
+            )
+            .children(flying)
     }
 }

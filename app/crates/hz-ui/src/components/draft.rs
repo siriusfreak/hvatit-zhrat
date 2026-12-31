@@ -1,32 +1,28 @@
-//! The draft card (DESIGN.md §9.12, board 03) in every status, and the draft row of «Сегодня» (§9.13).
-//!
-//! Container: `surface`, 1 px `line`, radius 20, SH1, padding 12, gap 10. Parts top to bottom: photos (a strip
-//! of 2–3, or a single head), the dateline with the confidence tag, the title, up to three dish lines, totals,
-//! refinement chips, the question panel, the actions, the auto-confirm line.
+//! The small card of a draft (DESIGN.md §9.12): what is on its way in «Нашлось» (unfolded), the state of a draft without
+//! a proposal on S16, a correction on its meal's screen; and the draft row of «Сегодня» (§9.13). The big card a person
+//! decides about is the deck's: `screens::inbox::card`.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Corners, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{
     Btn, BtnKind, BtnSize,
-    chips::{TagKind, answer_chip, confidence, refinement_chip, tag, voice_chip},
-    col, line, overline, row,
+    chips::{TagKind, answer_chip, tag, voice_chip},
+    col, dateline_full, dateline_wrap, nowrap, row,
     surface::skeleton_line,
     text,
 };
 use crate::{
-    design::{
-        ASIDE_S, BODY, BODY_M, CAPTION, CAPTION_M, H3, LABEL, Look, NUM_M, R_CARD, R_LG, sh1,
-    },
+    design::{BODY, BODY_M, CAPTION, DISH, LABEL, Look, NUM_M, R_CARD, R_LG, RIM_GAP, RIM_PIC},
     fmt::{self, NBSP},
     icons::{Ic, icon, icon_w},
     marks,
-    model::draft::{Draft, Item, Status},
+    model::draft::{Draft, DraftWater, Status},
     photo::PhotoTile,
 };
 
@@ -66,8 +62,8 @@ pub enum DraftAction {
 
 pub type OnDraft = Rc<dyn Fn(DraftAction, &mut Window, &mut App)>;
 
-/// Inner width of a card in a 390 frame: 390 − 2·16 − 2·12 − 2.
-pub const CARD_INNER: f32 = 332.;
+/// Inner width of a card in a 390 frame: 390 − 2·16 − 2·12.
+pub const CARD_INNER: f32 = 334.;
 
 fn handler(
     on: &OnDraft,
@@ -83,125 +79,9 @@ fn shell(l: &Look, id: &ElementId) -> gpui::Stateful<Div> {
         .id(id.clone())
         .relative()
         .bg(p.surface)
-        .border_1()
-        .border_color(p.line)
         .rounded(px(R_CARD))
-        .shadow(sh1(&p))
         .p(px(12.))
         .gap(px(10.))
-}
-
-/// 2–3 photos: equal tiles, gap 4, outer radius 14, «+N» on the last when there are more than 3.
-fn strip(d: &Draft, height: f32) -> Div {
-    let shown: Vec<SharedString> = d.photos.iter().take(3).cloned().collect();
-    let n = shown.len();
-    let more = d.photo_count.saturating_sub(3);
-    let r = px(R_LG);
-    let z = px(0.);
-    row()
-        .gap(px(4.))
-        .h(px(height))
-        .children(shown.into_iter().enumerate().map(move |(i, key)| {
-            let corners = Corners {
-                top_left: if i == 0 { r } else { z },
-                bottom_left: if i == 0 { r } else { z },
-                top_right: if i + 1 == n { r } else { z },
-                bottom_right: if i + 1 == n { r } else { z },
-            };
-            let t = PhotoTile::new(key, height).grow(height).corners(corners);
-            if i + 1 == n && more > 0 {
-                t.chip(format!("+{more}"))
-            } else {
-                t
-            }
-        }))
-}
-
-/// The dish lines: name `BODY` 14/20 `ink2` with an ellipsis, grams 13 `ink3`, kcal 14 Medium in 40; with more
-/// than three items the third line is «ещё N · <names>» in `accent_ink`.
-fn dish_lines(l: &Look, items: &[Item], on: &OnDraft, id: &ElementId) -> Div {
-    let p = l.p;
-    // 1,5 between 20 pt lines: the board's lines mix 14 and 13 pt text on one baseline, which makes them 0,3 pt
-    // taller than their line height.
-    let mut lines = col().gap(px(1.5));
-    let shown = if items.len() <= 3 { items.len() } else { 2 };
-    for it in &items[..shown] {
-        lines = lines.child(
-            row()
-                .items_end()
-                .gap(px(8.))
-                .child(line(l, BODY.sized(14., 20.), p.ink2, it.name.clone()).flex_1())
-                .child(
-                    text(l, CAPTION.sized(13., 20.), p.ink3, it.amount_text()).whitespace_nowrap(),
-                )
-                .child(
-                    text(l, LABEL.sized(14., 20.), p.ink, fmt::int(it.kcal))
-                        .w(px(40.))
-                        .text_right(),
-                ),
-        );
-    }
-    if items.len() > 3 {
-        let rest = &items[2..];
-        let names: Vec<String> = rest.iter().map(|i| i.name.to_lowercase()).collect();
-        let kcal: i64 = rest.iter().map(|i| i.kcal).sum();
-        lines = lines.child(
-            row()
-                .id(ElementId::from((id.clone(), "more")))
-                .items_end()
-                .gap(px(8.))
-                .cursor_pointer()
-                .child(
-                    line(
-                        l,
-                        LABEL.sized(14., 20.),
-                        p.accent_ink,
-                        format!("ещё {} · {}", rest.len(), names.join(", ")),
-                    )
-                    .flex_1(),
-                )
-                .child(
-                    text(l, LABEL.sized(14., 20.), p.ink, fmt::int(kcal))
-                        .w(px(40.))
-                        .text_right(),
-                )
-                .on_click(handler(on, DraftAction::Open)),
-        );
-    }
-    lines
-}
-
-/// «≈ 430 ккал ±90 … Б 27 · Ж 22 · У 31 · Кл 3».
-fn totals(l: &Look, d: &Draft) -> Option<Div> {
-    let p = l.p;
-    let pr = d.proposal.as_ref()?;
-    let num = if pr.approximate() {
-        fmt::approx(pr.kcal)
-    } else {
-        fmt::int(pr.kcal)
-    };
-    // Boxes aligned at the bottom put the baselines of NUM_M, LABEL and CAPTION within half a point of each
-    // other; the 14 pt «ккал» inside the 20 pt line makes the line 25 tall, as on the board.
-    Some(
-        row()
-            .items_end()
-            .min_h(px(25.))
-            .gap(px(10.))
-            .child(
-                row()
-                    .items_end()
-                    .child(text(l, NUM_M, p.ink, num))
-                    .child(text(l, LABEL, p.ink2, "ккал").ml(px(4.))),
-            )
-            .when_some(pr.kcal_pm.filter(|_| pr.approximate()), |d, pm| {
-                d.child(text(l, CAPTION, p.ink3, fmt::pm(pm)).ml(px(4.)))
-            })
-            .child(
-                line(l, CAPTION, p.ink3, pr.macros.line())
-                    .flex_1()
-                    .text_right(),
-            ),
-    )
 }
 
 /// The question panel: `warn_tint`, radius 14, padding 12, gap 10, a 3 px `warn` rule on the left; `chef-hat`
@@ -275,16 +155,29 @@ pub fn question_panel(
     )
 }
 
-/// Подтвердить · Поправить · Не еда, 44 tall; Подтвердить grows. From text scale 1,2 it gets its own row.
+/// The words of the three buttons: «Записать», «Поправить» (none: no second button), «Не еда» («Не пил» for
+/// water, ADR-0005).
+struct ActionLabels<'a> {
+    confirm: &'a str,
+    second: Option<&'a str>,
+    not_food: &'a str,
+}
+
+/// Записать · Поправить · Не еда, 44 tall; Записать grows. From text scale 1,2, or when the three do not
+/// fit the width, it gets its own row.
 fn actions(
     l: &Look,
-    confirm: &str,
-    second: Option<&str>,
+    labels: ActionLabels<'_>,
     on: &OnDraft,
     id: &ElementId,
     primary: DraftAction,
     secondary: DraftAction,
 ) -> Div {
+    let ActionLabels {
+        confirm,
+        second,
+        not_food: not_food_label,
+    } = labels;
     let confirm_btn = Btn::new(
         ElementId::from((id.clone(), "confirm")),
         BtnKind::Primary,
@@ -295,6 +188,7 @@ fn actions(
     .height(44.)
     .pad_x(10.)
     .grow()
+    .nowrap()
     .mark(format!("{}-confirm", id_name(id)))
     .on_click(handler(on, primary));
     let second_btn = second.map(|s| {
@@ -306,6 +200,7 @@ fn actions(
         .label(s.to_string())
         .height(44.)
         .pad_x(13.)
+        .nowrap()
         .mark(format!("{}-correct", id_name(id)))
         .on_click(handler(on, secondary))
     });
@@ -314,9 +209,10 @@ fn actions(
         BtnKind::Tertiary,
         BtnSize::S,
     )
-    .label("Не еда")
+    .label(not_food_label.to_string())
     .height(44.)
     .pad_x(9.)
+    .nowrap()
     .mark(format!("{}-notfood", id_name(id)))
     .on_click(handler(on, DraftAction::NotFood));
     if l.large_text() {
@@ -325,11 +221,15 @@ fn actions(
             .child(row().child(confirm_btn))
             .child(row().gap(px(6.)).children(second_btn).child(not_food))
     } else {
-        row()
-            .gap(px(6.))
-            .child(confirm_btn)
-            .children(second_btn)
-            .child(not_food)
+        // On a narrow phone the three do not fit: the primary takes a line of its own, the other two go under it.
+        // The two others wrap as a pair, so the primary is never left with one of them.
+        row().flex_wrap().gap(px(6.)).child(confirm_btn).child(
+            row()
+                .flex_none()
+                .gap(px(6.))
+                .children(second_btn)
+                .child(not_food),
+        )
     }
 }
 
@@ -340,51 +240,29 @@ fn id_name(id: &ElementId) -> String {
     }
 }
 
-/// A head with one photo: the tile on the left, dateline / title / a tag row to its right.
-fn single_head(
-    d: &Draft,
-    l: &Look,
-    size: f32,
-    right: Vec<AnyElement>,
-    title: Option<AnyElement>,
-    opacity: f32,
-) -> Div {
-    let p = l.p;
-    let radius = if size > 60. { R_LG } else { 12. };
+/// The round photo of a small card, with the room its rim needs.
+fn pic(d: &Draft, size: f32, opacity: f32) -> Div {
     let photo = d.photos.first().cloned().unwrap_or_default();
-    row()
-        .items_start()
-        .gap(px(12.))
-        .child(PhotoTile::new(photo, size).radius(radius).opacity(opacity))
-        .child(
-            col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.))
-                .pt(px(2.))
-                .child(overline(l, &d.dateline()))
-                .children(title)
-                .when(!right.is_empty(), |c| {
-                    c.child(row().gap(px(6.)).mt(px(2.)).children(right))
-                })
-                .text_color(p.ink),
-        )
+    div()
+        .flex_none()
+        .p(px(RIM_GAP + RIM_PIC))
+        .child(PhotoTile::round(photo, size).opacity(opacity))
 }
 
-/// The draft card in its status.
+/// The card in the draft's status.
 pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
     let p = l.p;
     let id = ElementId::Name(format!("draft-{}", d.id).into());
     let on = &on;
     match &d.status {
-        Status::Ready | Status::Edit { .. } if d.proposal.is_some() => ready_card(l, d, on, &id),
-        Status::Ready | Status::Edit { .. } => processing_card(l, d, "Смотрю фото…", 40, &id),
+        Status::Ready | Status::Edit { .. } if d.proposal.is_some() => edit_card(l, d, on, &id),
+        Status::Ready | Status::Edit { .. } => processing_card(l, d, t!("Смотрю фото…", "Looking at the photos…"), 40, &id),
         Status::NeedsAnswer => {
             let head = row()
                 .items_center()
                 .gap(px(12.))
                 .child(
-                    PhotoTile::new(d.photos.first().cloned().unwrap_or_default(), 56.).radius(12.),
+                    pic(d, 48., 1.),
                 )
                 .child(
                     col()
@@ -393,37 +271,44 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                         .gap(px(2.))
                         .child(
                             row()
+                                .flex_wrap()
                                 .justify_between()
                                 .gap(px(6.))
-                                .child(overline(l, &d.dateline()))
+                                .child(dateline_full(l, &d.dateline()))
                                 .child(tag(
                                     l,
                                     TagKind::Warn,
                                     Some(Ic::CircleQuestionMark),
-                                    "нужен ответ",
+                                    t!("нужен ответ", "needs an answer"),
                                 )),
                         )
                         .child(
                             row()
                                 .justify_between()
                                 .gap(px(6.))
-                                .child(text(l, H3, p.ink, title_of(d)))
+                                .child(text(l, DISH, p.ink, title_of(d)).flex_1())
                                 .child(
                                     Btn::new(
                                         ElementId::from((id.clone(), "notfood")),
                                         BtnKind::Tertiary,
                                         BtnSize::S,
                                     )
-                                    .label("Не еда")
+                                    .label(t!("Не еда", "Not food"))
                                     .height(36.)
                                     .pad_x(4.)
+                                    .nowrap()
                                     .on_click(handler(on, DraftAction::NotFood)),
                                 ),
                         ),
                 );
             shell(l, &id)
                 .role(Role::Group)
-                .aria_label(format!("{}. {}. Нужен ответ", d.dateline(), title_of(d)))
+                .aria_label(tf!(
+                    "{}. {}. Нужен ответ",
+                    "{}. {}. Needs an answer",
+                    d.dateline(),
+                    title_of(d)
+                ))
                 .child(head)
                 .children(question_panel(l, d, on, &id))
                 .into_any_element()
@@ -434,27 +319,26 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                     .items_center()
                     .gap(px(12.))
                     .child(
-                        PhotoTile::new(d.photos.first().cloned().unwrap_or_default(), 56.)
-                            .radius(12.)
-                            .opacity(0.55),
+                        pic(d, 48., 0.55),
                     )
                     .child(
                         col()
                             .flex_1()
                             .min_w_0()
                             .gap(px(3.))
-                            .child(overline(l, &d.dateline()))
+                            .child(dateline_wrap(l, &d.dateline()))
                             .child(
                                 row()
+                                    .items_start()
                                     .gap(px(6.))
-                                    .child(icon(Ic::Hourglass, 16., p.ink3))
+                                    .child(div().pt(px(2.)).child(icon(Ic::Hourglass, 16., p.ink3)))
                                     // A local group that cannot go yet says why (no AI consent).
                                     .child(text(
                                         l,
-                                        ASIDE_S,
+                                        BODY,
                                         p.ink2,
                                         d.headline.clone().unwrap_or_else(|| {
-                                            "В очереди, начну через минуту…".into()
+                                            t!("В очереди, начну через минуту…", "Queued — starting in a minute…").into()
                                         }),
                                     )),
                             ),
@@ -465,13 +349,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
             processing_card(l, d, status_line, *eta_s, &id)
         }
         Status::Collecting { send_in_min } => {
-            let photo =
-                PhotoTile::new(d.photos.first().cloned().unwrap_or_default(), 48.).radius(10.);
-            let photo = if d.photo_count > 1 {
-                photo.chip(d.photo_count.to_string())
-            } else {
-                photo
-            };
+            let photo = pic(d, 44., 1.);
             col()
                 .id(id.clone())
                 .bg(p.bg)
@@ -491,14 +369,21 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                                 .min_w_0()
                                 .gap(px(1.))
                                 // The four meal words are inanimate masculine: «Собираю ужин».
-                                .child(text(l, BODY_M, p.ink, format!("Собираю {}", d.meal.word())))
+                                .child(text(
+                                    l,
+                                    BODY_M,
+                                    p.ink,
+                                    tf!("Собираю {}", "Gathering {}", d.meal.word()),
+                                ))
                                 .child(text(
                                     l,
                                     CAPTION,
                                     p.ink3,
-                                    format!(
-                                        "{}{NBSP}фото · через {}{NBSP}мин",
-                                        d.photo_count, send_in_min
+                                    tf!(
+                                        "{} · через {}{NBSP}мин",
+                                        "{} · in {}{NBSP}min",
+                                        fmt::count(d.photo_count as i64, fmt::words::PHOTOS),
+                                        send_in_min
                                     ),
                                 )),
                         )
@@ -508,7 +393,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                                 BtnKind::Secondary,
                                 BtnSize::S,
                             )
-                            .label("Отправить")
+                            .label(t!("Отправить", "Send"))
                             .pad_x(12.)
                             .on_click(handler(on, DraftAction::SendNow)),
                         ),
@@ -527,9 +412,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                 row()
                     .gap(px(10.))
                     .child(
-                        PhotoTile::new(d.photos.first().cloned().unwrap_or_default(), 44.)
-                            .radius(10.)
-                            .opacity(0.6),
+                        pic(d, 44., 0.6),
                     )
                     .child(
                         col()
@@ -538,20 +421,25 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             .gap(px(1.))
                             .child(
                                 row()
+                                    .items_start()
                                     .gap(px(6.))
-                                    .child(icon(Ic::WifiOff, 16., p.ink2))
+                                    .child(div().pt(px(2.)).child(icon(Ic::WifiOff, 16., p.ink2)))
                                     .child(text(
                                         l,
                                         BODY_M,
                                         p.ink,
-                                        format!("{}{NBSP}фото ждут сети", d.photo_count),
+                                        tf!(
+                                            "{} ждут сети",
+                                            "{} waiting for a connection",
+                                            fmt::count(d.photo_count as i64, fmt::words::PHOTOS)
+                                        ),
                                     )),
                             )
                             .child(text(
                                 l,
                                 CAPTION,
                                 p.ink3,
-                                "Уйдут сами, как появится связь. На телефоне целы.",
+                                t!("Уйдут сами, как появится связь. На телефоне целы.", "They'll upload once you're back online. They're safe on your phone."),
                             )),
                     )
                     .child(
@@ -560,7 +448,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Tertiary,
                             BtnSize::S,
                         )
-                        .label("Повторить")
+                        .label(t!("Повторить", "Retry"))
                         .color(p.accent_ink)
                         .pad_x(6.)
                         .height(44.)
@@ -574,22 +462,22 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                     .items_start()
                     .gap(px(12.))
                     .child(
-                        PhotoTile::new(d.photos.first().cloned().unwrap_or_default(), 56.)
-                            .radius(12.),
+                        pic(d, 48., 1.),
                     )
                     .child(
                         col()
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(overline(l, &d.dateline()))
+                            .child(dateline_wrap(l, &d.dateline()))
                             .child(
                                 row()
+                                    .items_start()
                                     .gap(px(6.))
-                                    .child(icon_w(Ic::CircleX, 16., 2.2, p.bad_ink))
-                                    .child(text(l, BODY_M, p.bad_ink, "Сервер не ответил")),
+                                    .child(div().pt(px(2.)).child(icon_w(Ic::CircleX, 16., 2.2, p.bad_ink)))
+                                    .child(text(l, BODY_M, p.bad_ink, t!("Сервер не ответил", "The server didn't answer"))),
                             )
-                            .child(text(l, CAPTION, p.ink2, "Три попытки не вышли. Фото целы.")),
+                            .child(text(l, CAPTION, p.ink2, t!("Три попытки не вышли. Фото целы.", "Three tries didn't work. The photos are safe."))),
                     ),
             )
             .child(
@@ -601,7 +489,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Secondary,
                             BtnSize::S,
                         )
-                        .label("Повторить")
+                        .label(t!("Повторить", "Retry"))
                         .icon(Ic::RefreshCw)
                         .height(44.)
                         .grow()
@@ -613,7 +501,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Tertiary,
                             BtnSize::S,
                         )
-                        .label("Не еда")
+                        .label(t!("Не еда", "Not food"))
                         .height(44.)
                         .on_click(handler(on, DraftAction::NotFood)),
                     ),
@@ -639,9 +527,10 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             .gap(px(2.))
                             .child(
                                 row()
+                                    .flex_wrap()
                                     .gap(px(6.))
-                                    .child(text(l, BODY_M, p.ink, "Чек записан"))
-                                    .child(tag(l, TagKind::Plain, None, "в калории не идёт")),
+                                    .child(nowrap(l, BODY_M, p.ink, t!("Чек записан", "Receipt saved")))
+                                    .child(tag(l, TagKind::Plain, None, t!("в калории не идёт", "doesn't count as calories"))),
                             )
                             .child(text(
                                 l,
@@ -656,6 +545,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
             )
             .child(
                 row()
+                    .flex_wrap()
                     .gap(px(6.))
                     .child(
                         Btn::new(
@@ -663,8 +553,9 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Secondary,
                             BtnSize::S,
                         )
-                        .label("Открыть")
+                        .label(t!("Открыть", "Open"))
                         .height(44.)
+                        .nowrap()
                         .on_click(handler(on, DraftAction::OpenReceipt)),
                     )
                     .child(
@@ -673,8 +564,9 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Tertiary,
                             BtnSize::S,
                         )
-                        .label("Понятно")
+                        .label(t!("Понятно", "Got it"))
                         .height(44.)
+                        .nowrap()
                         .on_click(handler(on, DraftAction::Dismiss)),
                     )
                     .child(div().flex_1())
@@ -684,9 +576,10 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::DangerText,
                             BtnSize::S,
                         )
-                        .label("Удалить")
+                        .label(t!("Удалить", "Delete"))
                         .height(44.)
                         .pad_x(6.)
+                        .nowrap()
                         .on_click(handler(on, DraftAction::DeleteReceipt)),
                     ),
             )
@@ -704,8 +597,8 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .child(text(l, BODY_M, p.ink, "Похоже, не еда"))
-                            .child(text(l, CAPTION, p.ink2, format!("«{agent_text}»."))),
+                            .child(text(l, BODY_M, p.ink, t!("Похоже, не еда", "Doesn't look like food")))
+                            .child(text(l, CAPTION, p.ink2, tf!("«{}».", "“{}.”", agent_text.trim_end_matches('.')))),
                     ),
             )
             .child(
@@ -717,7 +610,7 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Secondary,
                             BtnSize::S,
                         )
-                        .label("Скрыть")
+                        .label(t!("Скрыть", "Hide"))
                         .height(44.)
                         .grow()
                         .on_click(handler(on, DraftAction::Hide)),
@@ -728,13 +621,23 @@ pub fn draft_card(l: &Look, d: &Draft, on: OnDraft) -> AnyElement {
                             BtnKind::Tertiary,
                             BtnSize::S,
                         )
-                        .label("Это еда")
+                        .label(t!("Это еда", "It's food"))
                         .color(p.accent_ink)
                         .height(44.)
                         .on_click(handler(on, DraftAction::IsFood)),
                     ),
             )
             .into_any_element(),
+    }
+}
+
+/// «Зелёная бутылка, 750 мл», without a container «Вода, 750 мл»: the head of a water-only draft.
+pub fn water_title(w: &DraftWater) -> String {
+    let ml = fmt::ml(i64::from(w.ml));
+    if w.name.trim().is_empty() {
+        tf!("Вода, {ml}", "Water, {ml}")
+    } else {
+        format!("{}, {ml}", w.name.trim())
     }
 }
 
@@ -754,24 +657,17 @@ fn processing_card(
     id: &ElementId,
 ) -> AnyElement {
     let p = l.p;
-    let tile = PhotoTile::new(d.photos.first().cloned().unwrap_or_default(), 72.)
-        .radius(12.)
-        .opacity(0.55);
-    let tile = if d.photo_count > 1 {
-        tile.chip(d.photo_count.to_string())
-    } else {
-        tile
-    };
+    let tile = pic(d, 64., 0.55);
     shell(l, id)
         .role(Role::Group)
-        .aria_label(format!("{}. ИИ считает", d.dateline()))
+        .aria_label(tf!("{}. ИИ считает", "{}. AI is counting", d.dateline()))
         .child(
             row().items_start().gap(px(12.)).child(tile).child(
                 col()
                     .flex_1()
                     .min_w_0()
                     .gap(px(3.))
-                    .child(overline(l, &d.dateline()))
+                    .child(dateline_wrap(l, &d.dateline()))
                     .child(
                         row()
                             .gap(px(6.))
@@ -781,13 +677,16 @@ fn processing_card(
                                 16.,
                                 p.accent_ink,
                             ))
-                            .child(text(l, ASIDE_S, p.ink2, status_line.to_string())),
+                            .child(text(l, BODY, p.ink2, status_line.to_string())),
                     )
                     .child(text(
                         l,
                         CAPTION,
                         p.ink3,
-                        format!("ИИ считает · ≈{NBSP}{eta_s}{NBSP}с"),
+                        tf!(
+                            "ИИ считает · ≈{NBSP}{eta_s}{NBSP}с",
+                            "AI is counting · ≈{NBSP}{eta_s}{NBSP}s"
+                        ),
                     ))
                     .child(
                         col()
@@ -811,261 +710,305 @@ fn processing_card(
         .into_any_element()
 }
 
-fn ready_card(l: &Look, d: &Draft, on: &OnDraft, id: &ElementId) -> AnyElement {
+/// A correction of a saved meal (EDIT) with its proposal: what was asked, the total before and after, the agent's note
+/// (often two paragraphs) under them.
+fn edit_card(l: &Look, d: &Draft, on: &OnDraft, id: &ElementId) -> AnyElement {
     let p = l.p;
-    let pr = d.proposal.as_ref().expect("ready_card needs a proposal");
-    let multi = d.photos.len() >= 2;
-    let mut tags: Vec<AnyElement> = Vec::new();
-    if d.added_photos > 0 {
-        tags.push(
-            tag(
-                l,
-                TagKind::Accent,
-                Some(Ic::Images),
-                format!("+{}{NBSP}фото", d.added_photos),
-            )
-            .into_any_element(),
-        );
-    }
-    if d.recounted {
-        tags.push(tag(l, TagKind::Plain, Some(Ic::Sparkles), "ИИ пересчитал").into_any_element());
-    }
-    // Change tags («+1 фото», «ИИ пересчитал») take the confidence's place, as on the board; the «≈» of the
-    // total still says how sure the number is.
-    let conf = tags
-        .is_empty()
-        .then(|| confidence(l, pr.confidence).into_any_element());
-    let title = text(l, H3, p.ink, pr.title.clone()).line_clamp(2);
-    let edit = matches!(d.status, Status::Edit { .. });
-    let stale = d.stale_before.is_some();
-    let mut card = shell(l, id)
+    let pr = d.proposal.as_ref().expect("edit_card needs a proposal");
+    let (request, before, note) = match &d.status {
+        Status::Edit {
+            request,
+            before_kcal,
+            note,
+            ..
+        } => (
+            tf!("«{}»", "“{}”", request),
+            Some(*before_kcal),
+            note.trim(),
+        ),
+        _ => (pr.title.clone(), None, ""),
+    };
+    let labels = ActionLabels {
+        confirm: t!("Сохранить правку", "Save the fix"),
+        second: Some(t!("Ещё", "More")),
+        not_food: t!("Не надо", "Never mind"),
+    };
+    shell(l, id)
         .role(Role::Group)
-        .aria_label(format!(
+        .aria_label(tf!(
             "{}. {}. {} ккал. {}",
+            "{}. {}. {} kcal. {}",
             d.dateline(),
             pr.title,
             fmt::int(pr.kcal),
             pr.confidence.word()
         ))
-        .when(stale, |c| c.border_2().border_color(p.warn).p(px(11.)));
-    if stale {
-        card = card.child(
+        .child(
+            row().gap(px(12.)).child(pic(d, 48., 1.)).child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(dateline_wrap(l, &d.dateline()))
+                    .child(text(l, BODY_M, p.ink, request)),
+            ),
+        )
+        .child(
             row()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(12.))
-                .bg(p.warn_tint)
-                .child(icon(Ic::RefreshCw, 16., p.warn_ink))
-                .child(text(l, LABEL, p.warn_ink, "Черновик обновился — проверь").flex_1()),
-        );
-    }
-    if let Status::Edit {
-        request,
-        before_kcal,
-        note,
-        ..
-    } = &d.status
-    {
-        card = card
-            .child(single_head(
-                d,
-                l,
-                56.,
-                vec![],
-                Some(text(l, BODY_M, p.ink, format!("«{request}»")).into_any_element()),
-                1.0,
-            ))
-            .child(
-                row()
-                    .items_end()
-                    .gap(px(10.))
-                    .child(text(l, CAPTION, p.ink3, fmt::int(*before_kcal)).line_through())
-                    .child(
-                        row()
-                            .items_end()
-                            .child(text(l, NUM_M, p.ink, fmt::int(pr.kcal)))
-                            .child(text(l, LABEL, p.ink2, "ккал").ml(px(4.))),
-                    )
-                    .child(text(l, CAPTION, p.ink3, note.clone())),
-            );
-    } else if multi {
-        card = card
-            .child(strip(d, 92.))
-            .child(
-                row()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(overline(l, &d.dateline()))
-                    .child(row().gap(px(6.)).children(tags).children(conf)),
-            )
-            .child(div().mt(px(-4.)).child(title));
-    } else {
-        let mut right = tags;
-        right.extend(conf);
-        card = card.child(single_head(
-            d,
-            l,
-            if stale { 56. } else { 84. },
-            right,
-            Some(title.into_any_element()),
-            1.0,
-        ));
-    }
-    if !edit {
-        if stale {
-            let old = d.stale_before.unwrap_or_default();
-            let approx = pr.approximate();
-            let old_s = if approx {
-                fmt::approx(old)
-            } else {
-                fmt::int(old)
-            };
-            let new_s = if approx {
-                fmt::approx(pr.kcal)
-            } else {
-                fmt::int(pr.kcal)
-            };
-            card = card.child(
-                row()
-                    .items_end()
-                    .gap(px(10.))
-                    .child(text(l, CAPTION, p.ink3, old_s).line_through())
-                    .child(
-                        row()
-                            .items_end()
-                            .px(px(4.))
-                            .rounded(px(6.))
-                            .bg(p.warn_tint)
-                            .child(text(l, NUM_M, p.ink, new_s))
-                            .child(text(l, LABEL, p.ink2, "ккал").ml(px(4.))),
-                    ),
-            );
-        } else {
-            card = card
-                .child(dish_lines(l, &pr.items, on, id))
-                .children(totals(l, d));
-        }
-    }
-    if !d.refinements.is_empty() && !edit {
-        card = card.child(row().flex_wrap().gap(px(6.)).children(
-            d.refinements.iter().take(3).enumerate().map(|(i, r)| {
-                refinement_chip(
-                    l,
-                    ElementId::from((id.clone(), SharedString::from(format!("refine-{i}")))),
-                    r,
-                    handler(on, DraftAction::Refine(i)),
-                )
-                .relative()
-                .child(marks::mark(format!("{}-refine-{i}", id_name(id))))
-            }),
-        ));
-    }
-    card = card.children(question_panel(l, d, on, id));
-    if let Some(err) = &d.confirm_error {
-        card = card.child(
-            row()
-                .items_start()
-                .gap(px(6.))
+                .items_end()
+                .gap(px(10.))
+                .children(before.map(|b| nowrap(l, CAPTION, p.ink3, fmt::int(b)).line_through()))
                 .child(
-                    div()
-                        .pt(px(1.))
-                        .child(icon_w(Ic::CircleX, 16., 2.2, p.bad_ink)),
-                )
-                .child(text(l, CAPTION, p.bad_ink, err.clone()).flex_1()),
-        );
-    }
-    let (confirm, second, secondary) = if edit {
-        ("Сохранить правку", Some("Ещё"), DraftAction::EditMore)
-    } else if d.confirm_error.is_some() {
-        ("Повторить", Some("Поправить"), DraftAction::Correct)
-    } else {
-        ("Подтвердить", Some("Поправить"), DraftAction::Correct)
-    };
-    let primary = if edit {
-        DraftAction::SaveEdit
-    } else {
-        DraftAction::Confirm
-    };
-    card = card.child(actions(l, confirm, second, on, id, primary, secondary));
-    if let Some(at) = d.auto_confirm_at {
-        card = card.child(
-            row()
-                .items_start()
-                .gap(px(6.))
-                .child(div().pt(px(1.)).child(icon(Ic::Clock, 15., p.ink3)))
-                .child(
-                    text(
-                        l,
-                        CAPTION,
-                        p.ink3,
-                        format!(
-                            "Подтвердится само в{NBSP}{} · уверенный черновик",
-                            at.sentence()
-                        ),
-                    )
-                    .flex_1(),
+                    row()
+                        .flex_none()
+                        .items_end()
+                        .child(nowrap(l, NUM_M, p.ink, fmt::int(pr.kcal)))
+                        .child(nowrap(l, LABEL, p.ink2, t!("ккал", "kcal")).ml(px(4.))),
                 ),
-        );
-    }
-    card.child(marks::mark(id_name(id))).into_any_element()
+        )
+        .when(!note.is_empty(), |c| {
+            c.child(text(l, CAPTION, p.ink3, note.to_string()).mt(px(-4.)))
+        })
+        .children(question_panel(l, d, on, id))
+        .when_some(d.confirm_error.clone(), |c, err| {
+            c.child(
+                row()
+                    .items_start()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .pt(px(1.))
+                            .child(icon_w(Ic::CircleX, 16., 2.2, p.bad_ink)),
+                    )
+                    .child(text(l, CAPTION, p.bad_ink, err).flex_1()),
+            )
+        })
+        .child(actions(
+            l,
+            labels,
+            on,
+            id,
+            DraftAction::SaveEdit,
+            DraftAction::EditMore,
+        ))
+        .child(marks::mark(id_name(id)))
+        .into_any_element()
 }
 
-/// The draft row of «Сегодня»: `surface`, 1,5 px dashed `warn` frame, radius 16, padding 8 10; tile 44; the
-/// caption «13:25 · черновик ждёт» in 13 Medium `warn_ink`; the title; «✓ ≈ 290» (tint S) or «Ответить».
-pub fn day_draft_row(
-    l: &Look,
-    d: &crate::model::day::DayDraft,
-    on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    on_open: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> gpui::Stateful<Div> {
-    let p = l.p;
-    let id = ElementId::Name(format!("day-draft-{}", d.id).into());
-    let button = if d.needs_answer {
-        Btn::new(
-            ElementId::from((id.clone(), "answer")),
-            BtnKind::Secondary,
-            BtnSize::S,
-        )
-        .label("Ответить")
-        .pad_x(12.)
-        .mark(format!("today-draft-{}-answer", d.id))
-        .on_click(on_open)
-    } else {
-        Btn::new(
-            ElementId::from((id.clone(), "confirm")),
-            BtnKind::Tint,
-            BtnSize::S,
-        )
-        .label(d.kcal_text())
-        .icon(Ic::Check)
-        .pad_x(12.)
-        .a11y(format!("Подтвердить: {}", d.title))
-        .mark(format!("today-draft-{}-confirm", d.id))
-        .on_click(on_confirm)
-    };
-    // A real 1,5 px border on the board (not an inset shadow): it adds to the padding.
-    row()
-        .id(id)
-        .gap(px(12.))
-        .px(px(10.))
-        .py(px(8.))
-        .bg(p.surface)
-        .border(px(1.5))
-        .border_dashed()
-        .border_color(p.warn)
-        .rounded(px(16.))
-        .child(
-            PhotoTile::new(d.photo.clone().unwrap_or_default(), 44.)
-                .radius(10.)
-                .opacity(0.92),
-        )
-        .child(
-            col()
-                .flex_1()
-                .min_w_0()
-                .child(text(l, CAPTION_M, p.warn_ink, d.caption()))
-                .child(line(l, BODY_M, p.ink, d.title.clone())),
-        )
-        .child(button)
+/// The draft row of «Сегодня» (§9.13): a mustard strip with the round photo, «13:25, черновик ждёт» and the title;
+/// «✓ ≈ 290» confirms it, «Ответить» opens it. Confirmed, the same row turns herb and says «Записано, 290 ккал» with
+/// «Отменить» for the undo window.
+#[derive(IntoElement)]
+pub struct DayDraftRow {
+    draft: crate::model::day::DayDraft,
+    logged: bool,
+    on_confirm: Tap,
+    on_open: Tap,
+    on_undo: Tap,
+}
+
+type Tap = Rc<dyn Fn(&mut Window, &mut App)>;
+
+impl DayDraftRow {
+    pub fn new(draft: crate::model::day::DayDraft, logged: bool) -> Self {
+        let nothing: Tap = Rc::new(|_, _| {});
+        Self {
+            draft,
+            logged,
+            on_confirm: nothing.clone(),
+            on_open: nothing.clone(),
+            on_undo: nothing,
+        }
+    }
+
+    pub fn on_confirm(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_confirm = Rc::new(f);
+        self
+    }
+
+    /// The row itself and «Ответить».
+    pub fn on_open(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Rc::new(f);
+        self
+    }
+
+    pub fn on_undo(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_undo = Rc::new(f);
+        self
+    }
+}
+
+/// `a` turning into `b`.
+fn blend(a: gpui::Hsla, b: gpui::Hsla, k: f32) -> gpui::Hsla {
+    let (a, b) = (gpui::Rgba::from(a), gpui::Rgba::from(b));
+    let mix = |a: f32, b: f32| a + (b - a) * k.clamp(0., 1.);
+    gpui::Rgba {
+        r: mix(a.r, b.r),
+        g: mix(a.g, b.g),
+        b: mix(a.b, b.b),
+        a: mix(a.a, b.a),
+    }
+    .into()
+}
+
+/// A row of «Сегодня» as it was drawn before it was confirmed.
+#[derive(Clone, Copy, Default)]
+struct Waited {
+    row: Pixels,
+    /// The title took one line.
+    one_line: bool,
+}
+
+/// Tells the height of its parent (`.relative()`) once it is laid out.
+fn measured(f: impl FnOnce(Pixels) + 'static) -> impl IntoElement {
+    gpui::canvas(move |b, _, _| f(b.size.height), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+impl gpui::RenderOnce for DayDraftRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let l = crate::design::look(cx);
+        let p = l.p;
+        let d = self.draft;
+        let id = ElementId::Name(format!("day-draft-{}", d.id).into());
+        let mark = format!("today-draft-{}", d.id);
+        let done = crate::motion::spring_to(
+            ElementId::from((id.clone(), "done")),
+            self.logged as u8 as f32,
+            None,
+            crate::design::SCORE,
+            window,
+            cx,
+        );
+        let tap = |f: Tap| {
+            move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                f(w, cx)
+            }
+        };
+        let button = if self.logged {
+            Btn::new(
+                ElementId::from((id.clone(), "undo")),
+                BtnKind::Secondary,
+                BtnSize::S,
+            )
+            .label(t!("Отменить", "Undo"))
+            .a11y(tf!("Отменить: {}", "Undo: {}", d.title))
+            .mark(format!("{mark}-undo"))
+            .on_click(tap(self.on_undo))
+        } else if d.needs_answer {
+            Btn::new(
+                ElementId::from((id.clone(), "answer")),
+                BtnKind::Secondary,
+                BtnSize::S,
+            )
+            .label(t!("Ответить", "Answer"))
+            .mark(format!("{mark}-answer"))
+            .on_click(tap(self.on_open.clone()))
+        } else {
+            Btn::new(
+                ElementId::from((id.clone(), "confirm")),
+                BtnKind::Primary,
+                BtnSize::S,
+            )
+            .label(d.kcal_text())
+            .icon(Ic::Check)
+            .a11y({
+                let kcal = fmt::kcal(d.kcal as f64);
+                tf!("Записать: {}, {kcal}", "Log: {}, {kcal}", d.title)
+            })
+            .mark(format!("{mark}-confirm"))
+            .on_click(tap(self.on_confirm))
+        }
+        .height(44.)
+        // About as wide as «✓ ≈ 290» before it: the title keeps its line.
+        .pad_x(if self.logged { 10. } else { 16. });
+        // The row as it waited: in the undo window it stays as tall, whatever its new words and button need.
+        let was = window
+            .use_keyed_state((id.clone(), "was"), cx, |_, _| Rc::new(Cell::new(None)))
+            .read(cx)
+            .clone();
+        let kept: Option<Waited> = was.get().filter(|_| self.logged);
+        let caption = if self.logged {
+            let kcal = fmt::kcal(d.kcal as f64);
+            tf!("Записано, {kcal}", "Logged, {kcal}")
+        } else {
+            d.caption()
+        };
+        let ink = if self.logged { p.good_ink } else { p.warn_ink };
+        let photo = match d.photo.clone() {
+            Some(key) => PhotoTile::round(key, 44.).into_any_element(),
+            None => super::meal_plate(&l, 44.),
+        };
+        let open = self.on_open;
+        let logged = self.logged;
+        let label = tf!("Открыть: {}", "Open: {}", d.title);
+        let title_line = l.resolve(DISH).line;
+        row()
+            .id(id)
+            .relative()
+            .flex_wrap()
+            .justify_end()
+            .gap_x(px(14.))
+            .gap_y(px(6.))
+            .pl(px(15.))
+            .pr(px(10.))
+            .py(px(10.))
+            .min_h(px(72.))
+            .when_some(kept, |r, k| r.min_h(k.row))
+            .rounded(px(R_CARD))
+            .bg(blend(p.warn_tint, p.good_tint, done))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .size(px(44.))
+                    .child(photo)
+                    .child(marks::mark(format!("{mark}-photo"))),
+            )
+            .child(
+                col()
+                    .flex_1()
+                    // Next to the photo: a narrower one (a large text size on a small phone) sends the button down.
+                    .min_w(px(110.))
+                    .child(
+                        text(&l, CAPTION, ink, caption)
+                            .id("caption")
+                            .role(gpui::Role::Status),
+                    )
+                    .child({
+                        let was = was.clone();
+                        text(&l, DISH, p.ink, fmt::tie(&d.title))
+                            .relative()
+                            .line_clamp(if kept.is_some_and(|k| k.one_line) {
+                                1
+                            } else {
+                                2
+                            })
+                            .text_ellipsis()
+                            .when(!logged, |t| {
+                                t.child(measured(move |h| {
+                                    let k = was.get().unwrap_or_default();
+                                    let one_line = h < title_line * 1.5;
+                                    was.set(Some(Waited { one_line, ..k }));
+                                }))
+                            })
+                    }),
+            )
+            .child(button)
+            .when(!logged, |r| {
+                r.child(measured(move |row| {
+                    let k = was.get().unwrap_or_default();
+                    was.set(Some(Waited { row, ..k }));
+                }))
+            })
+            .child(marks::mark(mark))
+            .when(!logged, |d| {
+                d.cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .on_click(move |_, w, cx| open(w, cx))
+            })
+    }
 }

@@ -12,6 +12,7 @@ import (
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/auth"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 )
 
 const (
@@ -20,7 +21,9 @@ const (
 	//
 	//	2: AuthMode, RedeemInvite, SignOut, the invites of AdminService, the server's own description in
 	//	   GetServerInfo (ADR-0002).
-	apiRevision    = 2
+	//	3: water containers (ADR-0005).
+	//	4: FeedbackService and the reports of AdminService (ADR-0006), GetServerInfoResponse.feedback.
+	apiRevision    = 4
 	minAppRevision = 1
 
 	// defaultInstanceName is what a server calls itself without INSTANCE_NAME.
@@ -28,11 +31,11 @@ const (
 )
 
 // Russian messages of AuthService.RedeemInvite.
-const (
-	msgInviteNotHere  = "На этом сервере входят через учётную запись, приглашения здесь не нужны"
-	msgInviteEmpty    = "Введите код приглашения — он выглядит так: K7QM-3XPV-9DNA"
-	msgInviteInvalid  = "Приглашение не подошло: код неверный, уже использован, отозван или устарел. Попросите у администратора новое."
-	msgInviteTooOften = "Слишком много неверных кодов. Подождите 15 минут и попробуйте снова."
+var (
+	msgInviteNotHere  = i18n.T("На этом сервере входят через учётную запись, приглашения здесь не нужны", "This server signs people in with an account — invites aren't needed here")
+	msgInviteEmpty    = i18n.T("Введите код приглашения — он выглядит так: K7QM-3XPV-9DNA", "Enter the invite code — it looks like this: K7QM-3XPV-9DNA")
+	msgInviteInvalid  = i18n.T("Приглашение не подошло: код неверный, уже использован, отозван или устарел. Попросите у администратора новое.", "The invite didn't work: the code is wrong, already used, revoked or expired. Ask your admin for a new one.")
+	msgInviteTooOften = i18n.T("Слишком много неверных кодов. Подождите 15 минут и попробуйте снова.", "Too many wrong codes. Wait 15 minutes and try again.")
 )
 
 // authServer implements hzv1.AuthServiceServer: what the app needs before it can sign in. No token.
@@ -120,6 +123,10 @@ func (s *authServer) GetServerInfo(ctx context.Context, req *hzv1.GetServerInfoR
 		Contact:      s.d.Site.Contact,
 		Voice:        s.d.System.VoiceEnabled,
 		WebSearch:    s.d.System.WebSearch,
+		// Water containers (ADR-0005): WaterService's container calls, Draft.water, set_water.
+		WaterContainers: true,
+		// Reports from the app (ADR-0006): FeedbackService, AdminService's ListFeedback and the rest.
+		Feedback: true,
 	}, nil
 }
 
@@ -128,10 +135,10 @@ func (s *authServer) GetServerInfo(ctx context.Context, req *hzv1.GetServerInfoR
 // looked at (accounts.RedeemInvite).
 func (s *authServer) RedeemInvite(ctx context.Context, req *hzv1.RedeemInviteRequest) (*hzv1.RedeemInviteResponse, error) {
 	if s.d.Auth.mode() != AuthModeLocal {
-		return nil, status.Error(codes.FailedPrecondition, msgInviteNotHere)
+		return nil, status.Error(codes.FailedPrecondition, say(ctx, msgInviteNotHere))
 	}
 	if strings.TrimSpace(req.GetCode()) == "" {
-		return nil, status.Error(codes.InvalidArgument, msgInviteEmpty)
+		return nil, status.Error(codes.InvalidArgument, say(ctx, msgInviteEmpty))
 	}
 	res, err := s.accounts(ctx).RedeemInvite(ctx, accounts.RedeemRequest{
 		Code:           req.GetCode(),
@@ -143,11 +150,11 @@ func (s *authServer) RedeemInvite(ctx context.Context, req *hzv1.RedeemInviteReq
 	})
 	switch {
 	case errors.Is(err, accounts.ErrInviteLimit):
-		return nil, StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, msgInviteTooOften)
+		return nil, StatusReason(ctx, codes.ResourceExhausted, hzv1.Reason_REASON_LIMIT, say(ctx, msgInviteTooOften))
 	case errors.Is(err, accounts.ErrInviteInvalid):
-		return nil, status.Error(codes.NotFound, msgInviteInvalid)
+		return nil, status.Error(codes.NotFound, say(ctx, msgInviteInvalid))
 	case errors.Is(err, accounts.ErrInviteUserBlocked):
-		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED, msgBlocked)
+		return nil, StatusReason(ctx, codes.PermissionDenied, hzv1.Reason_REASON_BLOCKED, say(ctx, msgBlocked))
 	case err != nil:
 		return nil, s.d.Internal(ctx, "redeem invite", err)
 	}

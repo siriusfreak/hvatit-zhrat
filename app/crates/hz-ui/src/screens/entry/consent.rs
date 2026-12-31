@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::{
+    components::surface::ringed,
     components::{Btn, BtnKind, BtnSize, col, row, text},
     design::{BODY, CAPTION, CAPTION_M, H1, look},
     icons::{Ic, icon},
@@ -23,7 +24,8 @@ use crate::{
         onboarding::{
             flow,
             kit::{
-                self, back_action, back_label, bottom, centred, dots, note, promise, screen, top,
+                self, back_action, back_label, bottom, centred, dots, note_at, promise,
+                screen_with, top,
             },
         },
         settings::account::{AccountEvent, AccountStore, Busy, Step},
@@ -31,11 +33,20 @@ use crate::{
     shell::{Env, routes::Route},
 };
 
-pub const WITHOUT: &str =
-    "Без согласия ИИ не видит ни фото, ни текстов: останутся вода, вес и движение.";
+pub fn without() -> &'static str {
+    t!(
+        "Без согласия ИИ не видит ни фото, ни текстов: останутся вода, вес и движение.",
+        "Without consent the AI sees no photos or texts. You can still log water, weight and activity."
+    )
+}
 
 /// The link to the server's privacy policy (who keeps what, and the AI provider's terms).
-pub const POLICY: &str = "Кто и как хранит данные — в политике сервера";
+pub fn policy() -> &'static str {
+    t!(
+        "Кто и как хранит данные — в политике сервера",
+        "Who keeps your data: the server's privacy policy"
+    )
+}
 
 pub struct ConsentScreen {
     env: Env,
@@ -112,13 +123,13 @@ impl Render for ConsentScreen {
             .mt(px(16. - 13.))
             .cursor_pointer()
             .role(Role::Link)
-            .aria_label(POLICY)
+            .aria_label(policy())
             .child(
                 row()
                     .min_w_0()
                     .items_end()
                     .gap(px(4.))
-                    .child(text(&l, CAPTION_M, p.accent_ink, POLICY))
+                    .child(text(&l, CAPTION_M, p.accent_ink, policy()))
                     .child(div().flex_none().pb(px(1.)).child(icon(
                         Ic::ChevronRight,
                         16.,
@@ -146,12 +157,12 @@ impl Render for ConsentScreen {
                 }))
         });
 
-        let mut actions = bottom(cx, 20., 40.);
+        let mut foot = bottom(cx, 20., 40.);
         let account = self.account.clone();
         if onboarding || !given {
-            actions = actions.child(
+            foot = foot.child(
                 Btn::new("consent-agree", BtnKind::Primary, BtnSize::L)
-                    .label("Согласен")
+                    .label(t!("Согласен", "I agree"))
                     .block()
                     .busy(busy)
                     .mark("consent-agree")
@@ -160,9 +171,9 @@ impl Render for ConsentScreen {
             if onboarding {
                 let env = self.env.clone();
                 let account = self.account.clone();
-                actions = actions.child(centred(
+                foot = foot.child(centred(
                     Btn::new("consent-later", BtnKind::Tertiary, BtnSize::M)
-                        .label("Не сейчас")
+                        .label(t!("Не сейчас", "Not now"))
                         .mark("consent-later")
                         .on_click(move |_, _, cx| {
                             // «Не сейчас» is no consent: a consent given earlier in this onboarding is taken back.
@@ -175,32 +186,39 @@ impl Render for ConsentScreen {
                 ));
             }
         } else {
-            actions = actions.child(
+            foot = foot.child(
                 Btn::new("consent-revoke", BtnKind::Secondary, BtnSize::L)
-                    .label("Отозвать согласие")
+                    .label(t!("Отозвать согласие", "Withdraw consent"))
                     .block()
                     .busy(busy)
                     .mark("consent-revoke")
                     .on_click(move |_, _, cx| account.update(cx, |a, cx| a.set_consent(false, cx))),
             );
         }
-        actions = actions.child(note(&l, WITHOUT));
+        foot = foot.children(note_at(&l, without(), true));
 
         let body = col()
             .flex_1()
             .px(px(20.))
             .pt(px(12.))
             .child(
-                div()
-                    .size(px(56.))
-                    .rounded(px(18.))
-                    .bg(p.accent_tint)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Ic::ScanEye, 28., p.accent_ink)),
+                // The rim lies outside its box.
+                div().p(px(4.5)).child(ringed(
+                    &l,
+                    60.,
+                    p.accent_tint,
+                    icon(Ic::ScanEye, 28., p.accent_ink),
+                )),
             )
-            .child(text(&l, H1, p.ink, "Еду распознаёт ИИ").mt(px(18.)))
+            .child(
+                text(
+                    &l,
+                    H1,
+                    p.ink,
+                    t!("Еду распознаёт ИИ", "AI recognizes your food"),
+                )
+                .mt(px(18.)),
+            )
             .child(text(&l, BODY, p.ink2, server.consent_lead()).mt(px(8.)))
             .child(
                 col()
@@ -209,25 +227,40 @@ impl Render for ConsentScreen {
                     .child(promise(
                         &l,
                         Ic::Camera,
-                        "Фото еды, чеков и весов",
-                        Some("только те, что телефон сам узнал как еду, чек или весы"),
+                        t!(
+                            "Фото еды, чеков и весов",
+                            "Photos of food, receipts and scales"
+                        ),
+                        Some(t!(
+                            "только те, что телефон сам узнал как еду, чек или весы",
+                            "only those the phone itself recognized as food, a receipt or a scale"
+                        )),
                     ))
                     .child(promise(
                         &l,
                         Ic::MessageCircle,
-                        "Твои тексты и расшифровки голосовых",
-                        Some("поправки, ответы на вопросы, «два яйца и тост»"),
+                        t!(
+                            "Твои тексты и расшифровки голосовых",
+                            "Your texts and voice transcripts"
+                        ),
+                        Some(t!(
+                            "поправки, ответы на вопросы, «два яйца и тост»",
+                            "corrections, answers to questions, “two eggs and toast”"
+                        )),
                     ))
                     .child(promise(
                         &l,
                         Ic::Lock,
-                        "Больше ничего",
-                        Some("остальные фото, контакты и место остаются на телефоне"),
+                        t!("Больше ничего", "Nothing else"),
+                        Some(t!(
+                            "остальные фото, контакты и место остаются на телефоне",
+                            "other photos, contacts and location stay on the phone"
+                        )),
                     )),
             )
             .children(facts)
             .children(has_policy.then_some(policy))
-            .child(actions);
-        screen("consent", &l, top_bar, body, cx)
+            .children(note_at(&l, without(), false).map(|n| n.mt(px(20.))));
+        screen_with("consent", &l, top_bar, body, foot, cx)
     }
 }

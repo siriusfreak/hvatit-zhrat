@@ -274,7 +274,7 @@ async fn basic(r: &mut Run) {
     r.step("health.status", json!({})).await;
     let notify = r.step("notify.status", json!({})).await.unwrap_or_default();
     if str_of(&notify, "status") == "authorized" {
-        // A drafts notification now, with its «Подтвердить все» action (→ ConfirmAllWorker → a `confirm_all` run
+        // A drafts notification now, with its «Записать все» action (→ ConfirmAllWorker → a `confirm_all` run
         // with this payload: logcat says how many drafts it names). The ids do not exist: nothing gets confirmed.
         r.step(
             "notify.show",
@@ -282,7 +282,7 @@ async fn basic(r: &mut Run) {
                 "id": "selftest-drafts",
                 "at_ms": now_ms(),
                 "title": "Нашёл 2 приёма пищи",
-                "body": "Борщ и пицца, судя по фото. Подтвердите — или поправьте, если это был не борщ.",
+                "body": "Борщ и пицца, судя по фото. Запишите — или поправьте, если это был не борщ.",
                 "category": "drafts",
                 "payload": "hvatit://inbox?drafts=900001:1,900002:3",
                 "thread": "drafts",

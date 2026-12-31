@@ -16,6 +16,7 @@ class App : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(Foreground)
+        L10n.load(this)
         NotifyBridge.createChannels(this)
         NativeBridge.init(this)
         BackgroundBridge.onProcessStart(this)

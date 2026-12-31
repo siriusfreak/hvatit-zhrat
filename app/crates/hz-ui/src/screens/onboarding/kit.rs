@@ -15,10 +15,10 @@ use gpui::{
 use crate::{
     components::{
         Action, OnClick,
-        chrome::{step_dots, top_bar},
+        chrome::{FADE, fade, step_dots, top_bar},
         col,
         overlay::scrim,
-        overline, row,
+        row, section_title,
         surface::{group, section},
         text,
     },
@@ -27,9 +27,10 @@ use crate::{
         SECTION_ABOVE, SECTION_BELOW,
     },
     icons::{Ic, icon},
+    keyboard::{self, fields_in_view},
     marks,
     platform::insets,
-    screens::settings::account::{AccountStore, Step},
+    screens::settings::account::{AccountStore, Os, Step},
     shell::{Env, routes::Route},
     stores::Gate,
 };
@@ -42,14 +43,15 @@ pub fn account(env: &Env) -> Entity<AccountStore> {
 /// «Настройки», «Люди»: how a screen is named on the back button of the screen above it.
 pub fn short_name(route: &Route) -> &'static str {
     match route {
-        Route::Today => "Сегодня",
-        Route::Inbox => "Нашлось",
-        Route::Charts => "Графики",
-        Route::Bank => "Банк",
-        Route::Settings => "Настройки",
-        Route::AdminUsers => "Люди",
-        Route::Receipts => "Чеки",
-        _ => "Назад",
+        Route::Today => t!("Сегодня", "Today"),
+        Route::Inbox => t!("Нашлось", "Found"),
+        Route::Charts => t!("Графики", "Charts"),
+        Route::Bank => t!("Банк", "Bank"),
+        Route::Settings => t!("Настройки", "Settings"),
+        Route::AdminUsers => t!("Люди", "People"),
+        Route::AdminFeedback => t!("Отзывы", "Reports"),
+        Route::Receipts => t!("Чеки", "Receipts"),
+        _ => t!("Назад", "Back"),
     }
 }
 
@@ -57,7 +59,7 @@ pub fn short_name(route: &Route) -> &'static str {
 /// goes back to the step before it).
 pub fn back_label(env: &Env, me: &Route, cx: &App) -> SharedString {
     if env.stores.account.read(cx).onboarding.active {
-        return "Назад".into();
+        return t!("Назад", "Back").into();
     }
     let nav = env.nav.read(cx);
     let stack = nav.stack();
@@ -112,27 +114,65 @@ pub fn top(
 /// screen while the content is shorter.
 pub fn screen(id: &str, l: &Look, top: Div, body: Div, cx: &App) -> Div {
     let home = insets(cx).bottom;
-    col().size_full().bg(l.p.bg).child(top).child(
-        div()
-            .id(ElementId::Name(format!("{id}-scroll").into()))
-            .flex_1()
-            .min_h_0()
-            .mb(px(-home))
-            .overflow_y_scroll()
-            .child(body.min_h_full()),
-    )
+    let id = ElementId::Name(format!("{id}-scroll").into());
+    col()
+        .size_full()
+        .bg(l.p.bg)
+        .child(top)
+        .child(fields_in_view(
+            id,
+            div()
+                .flex_1()
+                .min_h_0()
+                .mb(px(-home))
+                .child(body.min_h_full()),
+        ))
 }
 
-/// The bottom block of a [`screen`]: the actions and a caption, `pad_b` above the screen's bottom edge as on the
-/// board, never closer to it than the home area + 6; `inset_x` inside the page's own margins.
+/// A [`screen`] whose actions (`foot`, a [`bottom`]) are always in sight: the column scrolls over them and fades into
+/// the ground, however short the phone or large the text.
+pub fn screen_with(id: &str, l: &Look, top: Div, body: Div, foot: Div, cx: &App) -> Div {
+    let home = if keyboard::is_up(cx) {
+        0.
+    } else {
+        insets(cx).bottom
+    };
+    let id = ElementId::Name(format!("{id}-scroll").into());
+    col()
+        .size_full()
+        .bg(l.p.bg)
+        .child(top)
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(fields_in_view(
+                    id,
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(body.flex_none().min_h_full().pb(px(FADE))),
+                ))
+                .child(fade(l.p.bg)),
+        )
+        .child(foot.flex_none().mb(px(-home)))
+}
+
+/// The actions of a [`screen_with`] and a caption, `pad_b` above the screen's bottom edge as on the board, never
+/// closer to it than the home area + 6; a phone without a home area gives less, over the keyboard less still.
 pub fn bottom(cx: &App, inset_x: f32, pad_b: f32) -> Div {
     let home = insets(cx).bottom;
-    col()
-        .mt_auto()
-        .gap(px(8.))
-        .pt(px(12.))
-        .px(px(inset_x))
-        .pb(px(pad_b.max(home + 6.)))
+    let pad_b = if keyboard::is_up(cx) {
+        10.
+    } else if home > 0. {
+        pad_b.max(home + 6.)
+    } else {
+        pad_b.min(24.)
+    };
+    col().gap(px(8.)).pt(px(8.)).px(px(inset_x)).pb(px(pad_b))
 }
 
 /// The bottom padding of a scrolling list on a [`screen`]: the last row clears the home area by `pad_b` (40 on
@@ -146,6 +186,34 @@ pub fn note(l: &Look, s: impl Into<SharedString>) -> Div {
     text(l, CAPTION, l.p.ink3, s).px(px(12.)).text_center()
 }
 
+/// [`note`] where its size lets it be: under the actions, or with large text at the end of the words that scroll
+/// (`foot`: which of the two places asks).
+pub fn note_at(l: &Look, s: impl Into<SharedString>, foot: bool) -> Option<Div> {
+    (foot != l.large_text()).then(|| note(l, s))
+}
+
+/// What the page says about the system's health dialog on this phone, or that there is none.
+pub fn health_words(os: Os, available: bool) -> &'static str {
+    match (os, available) {
+        (Os::Android, true) => t!(
+            "В окне Health Connect каждое разрешение — свой переключатель.",
+            "In the Health Connect dialog each permission has its own switch."
+        ),
+        (Os::Android, false) => t!(
+            "Health Connect на этом телефоне недоступен.",
+            "Health Connect isn't available on this phone."
+        ),
+        (_, true) => t!(
+            "В окне системы каждое разрешение — свой переключатель.",
+            "In the system dialog each permission has its own switch."
+        ),
+        (_, false) => t!(
+            "Здоровье на этом телефоне недоступно.",
+            "Health isn't available on this phone."
+        ),
+    }
+}
+
 /// A tertiary action centred under the primary one («Не сейчас», «Без уведомлений»).
 pub fn centred(el: impl IntoElement) -> Div {
     row().justify_center().child(el)
@@ -156,7 +224,7 @@ pub fn centred(el: impl IntoElement) -> Div {
 pub fn promise(l: &Look, ic: Ic, title: &str, sub: Option<&str>) -> Div {
     let p = l.p;
     row()
-        .items_start()
+        .when(sub.is_some(), |d| d.items_start())
         .gap(px(14.))
         .child(
             div()
@@ -173,7 +241,7 @@ pub fn promise(l: &Look, ic: Ic, title: &str, sub: Option<&str>) -> Div {
             col()
                 .flex_1()
                 .min_w_0()
-                .pt(px(2.))
+                .when(sub.is_some(), |d| d.pt(px(2.)))
                 .child(text(l, BODY, p.ink, title.to_string()))
                 .children(sub.map(|s| text(l, CAPTION, p.ink3, s.to_string()))),
         )
@@ -209,7 +277,7 @@ pub struct SRow {
 }
 
 /// The corner radius of a row's own background at the ends of a group: the group's radius inside its 1 px edge.
-pub const R_ROW_END: f32 = R_GROUP - 1.;
+pub const R_ROW_END: f32 = R_GROUP;
 
 impl SRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
@@ -384,6 +452,7 @@ impl SRow {
         let line = row()
             .gap(px(12.))
             .min_h(px(min_h))
+            .py(px(8.))
             .when_some(self.icon, |d, ic| d.child(icon(ic, 20., fade(icon_c))))
             .children(leading)
             .child(texts)
@@ -435,7 +504,7 @@ impl Ends {
 }
 
 /// A radio row as the board draws it (§9.7 PAL, the time zones): min height 50, padding 0 16, gap 12, a 22 radio
-/// (off: 2 px `field` edge; on: `accent` with a 6 px `accent_tint` ring), the title 15/20, an optional subtitle
+/// (off: 2 px `field` edge; on: a 6 px `accent` ring around `surface`), the title 15/20, an optional subtitle
 /// 13/18 `ink3`; the selected row on `accent_tint`, rounded at the group's ends. `id` is also its e2e mark
 /// («targets-pal-1»).
 pub fn radio(
@@ -452,9 +521,9 @@ pub fn radio(
         div()
             .size(px(22.))
             .rounded(px(11.))
-            .bg(p.accent)
+            .bg(p.surface)
             .border(px(6.))
-            .border_color(p.accent_tint)
+            .border_color(p.accent)
     } else {
         div()
             .size(px(22.))
@@ -467,6 +536,7 @@ pub fn radio(
         .relative()
         .min_h(px(50.))
         .px(px(16.))
+        .when(l.large_text(), |d| d.py(px(8.)))
         .gap(px(12.))
         .when(!ends.first, |d| d.border_t_1().border_color(p.line))
         .when(ends.first, |d| d.rounded_t(px(R_ROW_END)))
@@ -501,8 +571,8 @@ pub fn rows(l: &Look, rows: Vec<SRow>) -> Div {
     )
 }
 
-/// An overline section header and its group in a column with gap 8 (Settings, Reminders): 2 apart as on the board
-/// (14 above the overline, 8 under it).
+/// A section header and its group in a column with gap 8 (Settings, Reminders): 2 apart as on the board
+/// (18 above the header, 8 under it).
 pub fn sectioned(l: &Look, title: &str, right: Option<AnyElement>, body: impl IntoElement) -> Div {
     sectioned_in(l, 8., title, right, body)
 }
@@ -522,7 +592,7 @@ pub fn sectioned_in(
         .child(body)
 }
 
-/// A section whose header carries a note in `CAPTION` `ink3` («если ещё не записано»): at the right of the overline
+/// A section whose header carries a note in `CAPTION` `ink3` («если ещё не записано»): at the right of the header
 /// as on the board; from text scale 1,2 on its own line under it, so neither is cut (§4.4).
 pub fn sectioned_noted(
     l: &Look,
@@ -549,7 +619,7 @@ pub fn sectioned_noted(
                 .pb(px(SECTION_BELOW))
                 .px(px(4.))
                 .gap(px(2.))
-                .child(overline(l, title))
+                .child(section_title(l, title))
                 .child(note_el),
         )
         .child(body)
@@ -575,7 +645,7 @@ pub fn time_chip(
         .when(clickable, |d| {
             d.cursor_pointer()
                 .role(Role::Button)
-                .aria_label(format!("Время: {label}"))
+                .aria_label(tf!("Время: {label}", "Time: {label}"))
         })
         .child(
             l.role(row(), CAPTION_M)
@@ -612,7 +682,8 @@ pub fn modal(
         .w(vp.width)
         .h(vp.height)
         .child(scrim(l, move |_, w, cx| dismiss(w, cx)))
-        .child(card);
+        .child(card)
+        .child(crate::shell::back::layer(on_dismiss));
     let fade = Animation::new(if l.reduce_motion { REDUCED } else { BASE });
     deferred(
         anchored()
@@ -804,9 +875,17 @@ mod tests {
 
     #[test]
     fn short_names_of_parents() {
-        assert_eq!(short_name(&Route::Settings), "Настройки");
-        assert_eq!(short_name(&Route::AdminUsers), "Люди");
-        assert_eq!(short_name(&Route::Today), "Сегодня");
-        assert_eq!(short_name(&Route::Consent), "Назад");
+        use crate::i18n::{Locale, with_locale};
+        with_locale(Locale::Ru, || {
+            assert_eq!(short_name(&Route::Settings), "Настройки");
+            assert_eq!(short_name(&Route::AdminUsers), "Люди");
+            assert_eq!(short_name(&Route::Today), "Сегодня");
+            assert_eq!(short_name(&Route::Consent), "Назад");
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(short_name(&Route::Settings), "Settings");
+            assert_eq!(short_name(&Route::AdminUsers), "People");
+            assert_eq!(short_name(&Route::Consent), "Back");
+        });
     }
 }

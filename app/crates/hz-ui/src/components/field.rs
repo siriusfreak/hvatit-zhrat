@@ -1,27 +1,27 @@
 //! Fields (DESIGN.md §9.8) and the composer (§9.9). Both own a gpui-component `InputState` and draw their own
-//! chrome; on focus they ask the platform for the soft keyboard (`hz_core::platform::System::keyboard`): gpui
-//! inputs do not raise it by themselves on iOS, and Android would always open the text layout.
+//! chrome; the soft keyboard and its layout follow the focus (`crate::keyboard`).
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hz_core::platform::KeyboardKind;
 
 use super::{col, row, text};
 use crate::{
-    design::{BODY, LABEL, Look, NUM_M, R_LG, look},
+    design::{BODY, LABEL, Look, NUM_M, R_LG, look, sh_focus},
     icons::{Ic, icon, icon_w},
-    platform::{keyboard, keyboard_down_on_release},
+    keyboard::{KeepsKeyboard as _, SoftField as _, field_with_note, show_field},
 };
 
 /// What the person sees under a field.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldNote {
     None,
-    /// `circle-x` in the field, a `bad_ink` message under it.
+    /// `circle-x` in the field, a `bad_ink` message under it (empty: the words are elsewhere, over the button).
     Error(SharedString),
     /// `circle-check` 18 + a `good_ink` message under it.
     Success(SharedString),
@@ -36,9 +36,9 @@ pub enum FieldEvent {
 
 type Trailing = Box<dyn Fn(&Look, &mut Window, &mut Context<TextField>) -> gpui::AnyElement>;
 
-/// A text or number field: 56 tall (52 in the wizard), radius 14, `surface`, 1,5 px `field` edge, value in
-/// `NUM_M` for codes and numbers, a unit in `LABEL` `ink3` at the right. Focus: 2 px `focus` + a 4 px
-/// `accent_tint` halo. Error: 2 px `bad`.
+/// A text or number field: 56 tall (52 in the wizard), radius 18, `surface`, 1,5 px `field` edge, value in
+/// `NUM_M` for codes and numbers, a unit in `LABEL` `ink3` at the right. Focus: 2 px `focus` (cobalt)
+/// + a 4 px `rim_tint` halo. Error: 2 px `bad`.
 pub struct TextField {
     pub input: Entity<InputState>,
     kind: KeyboardKind,
@@ -46,7 +46,6 @@ pub struct TextField {
     unit: Option<SharedString>,
     height: f32,
     note: FieldNote,
-    focused: bool,
     trailing: Option<Trailing>,
     _subs: Vec<Subscription>,
 }
@@ -65,17 +64,8 @@ impl TextField {
         let sub = cx.subscribe_in(
             &input,
             window,
-            |this, input, ev: &InputEvent, _window, cx| match ev {
-                InputEvent::Focus => {
-                    this.focused = true;
-                    keyboard(cx, true, this.kind);
-                    cx.notify();
-                }
-                InputEvent::Blur => {
-                    this.focused = false;
-                    keyboard(cx, false, this.kind);
-                    cx.notify();
-                }
+            |_, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Focus | InputEvent::Blur => {}
                 InputEvent::Change => {
                     let v = input.read(cx).value().to_string();
                     cx.emit(FieldEvent::Changed(v));
@@ -84,10 +74,11 @@ impl TextField {
                 InputEvent::PressEnter { .. } => {
                     let v = input.read(cx).value().to_string();
                     cx.emit(FieldEvent::Submit(v));
+                    // Enter of a hardware keyboard or Android's «Готово»: the field is done with.
+                    window.blur(cx);
                 }
             },
         );
-        keyboard_down_on_release(cx, |this: &Self| this.focused);
         Self {
             input,
             kind,
@@ -95,7 +86,6 @@ impl TextField {
             unit: None,
             height: 56.,
             note: FieldNote::None,
-            focused: false,
             trailing: None,
             _subs: vec![sub],
         }
@@ -104,12 +94,6 @@ impl TextField {
     /// «лет», «см», «кг» at the right.
     pub fn with_unit(mut self, unit: &str) -> Self {
         self.unit = Some(unit.to_string().into());
-        self
-    }
-
-    /// The value in `NUM_M` (codes, numbers) instead of `BODY`.
-    pub fn numeric(mut self, on: bool) -> Self {
-        self.numeric_value = on;
         self
     }
 
@@ -135,6 +119,12 @@ impl TextField {
         }
     }
 
+    /// Gives the field the focus and brings it into view with its message: what a failed save calls on the first
+    /// field that is wrong.
+    pub fn show(&self, window: &mut Window, cx: &mut App) {
+        show_field(&self.input, window, cx);
+    }
+
     pub fn value(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()
     }
@@ -149,11 +139,14 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let p = l.p;
-        let (edge_w, edge_c) = match (&self.note, self.focused) {
+        let focus = self.input.read(cx).focus_handle(cx);
+        let focused = focus.is_focused(window);
+        let (edge_w, edge_c) = match (&self.note, focused) {
             (FieldNote::Error(_), _) => (2.0, p.bad),
             (_, true) => (2.0, p.focus),
             _ => (1.5, p.field),
         };
+        let bare = matches!(&self.note, FieldNote::Error(m) if m.is_empty());
         let trailing = self.trailing.as_ref().map(|f| f(&l, window, cx));
         let value_role = if self.numeric_value { NUM_M } else { BODY };
         let field = l
@@ -167,18 +160,9 @@ impl Render for TextField {
             .border(px(edge_w))
             .border_color(edge_c)
             .text_color(p.ink)
-            .when(
-                self.focused && !matches!(self.note, FieldNote::Error(_)),
-                |d| {
-                    d.shadow(vec![gpui::BoxShadow {
-                        color: p.accent_tint,
-                        offset: gpui::point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(4.),
-                        inset: false,
-                    }])
-                },
-            )
+            .when(focused && !matches!(self.note, FieldNote::Error(_)), |d| {
+                d.shadow(sh_focus(&p))
+            })
             // The input's own size presets come first; the role, the colours and no padding override them.
             .child(
                 div().flex_1().min_w_0().child(
@@ -188,15 +172,19 @@ impl Render for TextField {
                         .text_color(p.ink),
                 ),
             )
-            .when_some(self.unit.clone(), |d, u| {
+            // A narrow field marked wrong without words gives the unit's room to the number being fixed.
+            .when_some(self.unit.clone().filter(|_| !bare), |d, u| {
                 d.child(text(&l, LABEL, p.ink3, u).mr(px(8.)))
             })
             .when(matches!(self.note, FieldNote::Error(_)), |d| {
                 d.child(div().mr(px(8.)).child(icon(Ic::CircleX, 20., p.bad_ink)))
             })
-            .children(trailing);
+            .children(trailing)
+            .soft_field(&self.input, self.kind);
         let note = match &self.note {
             FieldNote::None => None,
+            // The edge alone: the words are elsewhere (a rule of several fields).
+            FieldNote::Error(m) if m.is_empty() => None,
             FieldNote::Error(m) => Some(text(&l, LABEL, p.bad_ink, m.clone()).mt(px(6.))),
             FieldNote::Success(m) => Some(
                 row()
@@ -211,7 +199,12 @@ impl Render for TextField {
                     .child(text(&l, LABEL, p.good_ink, m.clone())),
             ),
         };
-        col().w_full().child(field).children(note)
+        col()
+            .relative()
+            .w_full()
+            .child(field)
+            .children(note)
+            .child(field_with_note(&self.input))
     }
 }
 
@@ -266,12 +259,12 @@ pub enum ComposerEvent {
     SendVoice,
 }
 
-/// The correction composer: a pill, min 48, radius 24, `surface`, 1,5 px `field` edge; the placeholder
-/// «Поправить словами…»; a trailing mic that becomes send while typing.
+/// The composer of every screen one writes the AI on: a `subtle` pill, min 48, radius 24, with the placeholder
+/// «Поправить словами…», and the round button (48) at its right: the mic, `accent` with the arrow once there is
+/// something to send.
 pub struct Composer {
     pub input: Entity<InputState>,
     mode: ComposerMode,
-    focused: bool,
     /// The e2e mark of its mic / send button: `<mark>-send`.
     mark: Option<SharedString>,
     _subs: Vec<Subscription>,
@@ -287,16 +280,7 @@ impl Composer {
             &input,
             window,
             |this, input, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Focus => {
-                    this.focused = true;
-                    keyboard(cx, true, KeyboardKind::Default);
-                    cx.notify();
-                }
-                InputEvent::Blur => {
-                    this.focused = false;
-                    keyboard(cx, false, KeyboardKind::Default);
-                    cx.notify();
-                }
+                InputEvent::Focus | InputEvent::Blur => {}
                 InputEvent::Change => {
                     let empty = input.read(cx).value().trim().is_empty();
                     if !matches!(this.mode, ComposerMode::Recording { .. }) {
@@ -311,11 +295,9 @@ impl Composer {
                 InputEvent::PressEnter { .. } => this.send(window, cx),
             },
         );
-        keyboard_down_on_release(cx, |this: &Self| this.focused);
         Self {
             input,
             mode: ComposerMode::Idle,
-            focused: false,
             mark: None,
             _subs: vec![sub],
         }
@@ -366,38 +348,39 @@ impl Composer {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = look(cx);
         let p = l.p;
+        let focus = self.input.read(cx).focus_handle(cx);
         let recording = matches!(self.mode, ComposerMode::Recording { .. });
         let (edge_w, edge_c) = if recording {
             (2.0, p.accent)
-        } else if self.focused {
+        } else if focus.is_focused(window) {
             (2.0, p.focus)
         } else {
             (1.5, p.field)
         };
         let trailing = match self.mode {
             ComposerMode::Idle => div()
-                .size(px(44.))
-                .rounded(px(22.))
+                .size(px(48.))
+                .rounded_full()
+                .bg(p.subtle)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Ic::Mic, 22., p.ink2)),
+                .child(icon(Ic::Mic, 22., p.ink)),
             _ => div()
-                .size(px(40.))
-                .m(px(2.))
-                .rounded(px(20.))
+                .size(px(48.))
+                .rounded_full()
                 .bg(p.accent)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon_w(Ic::ArrowUp, 20., 2.4, p.accent_on)),
+                .child(icon_w(Ic::ArrowUp, 22., 2.4, p.accent_on)),
         };
         let label = match self.mode {
-            ComposerMode::Idle => "Голосом",
-            _ => "Отправить",
+            ComposerMode::Idle => t!("Голосом", "Voice"),
+            _ => t!("Отправить", "Send"),
         };
         let middle = match &self.mode {
             ComposerMode::Recording { seconds, levels } => row()
@@ -429,27 +412,38 @@ impl Render for Composer {
                 )
                 .into_any_element(),
         };
-        row()
+        let button = div()
+            .id("composer-send")
+            .relative()
+            .flex_none()
+            .cursor_pointer()
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .child(trailing)
+            .children(self.mark.clone().map(crate::marks::mark))
+            .keeps_keyboard()
+            .on_click(cx.listener(Self::on_trailing));
+        let pill = row()
             .min_h(px(48.))
             .pl(px(16. - edge_w))
-            .pr(px(4. - edge_w).max(px(0.)))
             .gap(px(8.))
             .rounded(px(24.))
-            .bg(p.surface)
+            .bg(p.subtle)
             .border(px(edge_w))
             .border_color(edge_c)
-            .child(middle)
+            .child(middle);
+        // At rest the pill has no edge of its own.
+        let edge_c = if edge_w < 2. { p.subtle } else { edge_c };
+        row()
+            .gap(px(8.))
             .child(
-                div()
-                    .id("composer-send")
-                    .relative()
-                    .cursor_pointer()
-                    .role(gpui::Role::Button)
-                    .aria_label(label)
-                    .child(trailing)
-                    .children(self.mark.clone().map(crate::marks::mark))
-                    .on_click(cx.listener(Self::on_trailing)),
+                pill.flex_1()
+                    .min_w_0()
+                    .pr(px(16. - edge_w))
+                    .border_color(edge_c)
+                    .soft_field(&self.input, KeyboardKind::Default),
             )
+            .child(button)
     }
 }
 

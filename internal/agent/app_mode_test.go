@@ -447,7 +447,7 @@ func TestProposalQuestionAndNotFood(t *testing.T) {
 	ctx := testToolCtx{ctx: context.Background()}
 	_, err := makeProposeMealHandler(d)(ctx, SaveMealInput{
 		Description: "Сельдь", Items: []SaveMealItem{{Name: "Сельдь", Grams: 190, Kcal: 456}},
-		Question: "  Всю упаковку?  ", QuestionOptions: []string{"Всю (190 г)", "Половину", "Всю (190 г)", " "},
+		Question: "  Всю упаковку?  ", QuestionOptions: chips("Всю (190 г)", "Половину", "Всю (190 г)", " "),
 	})
 	if err != nil {
 		t.Fatal(err)

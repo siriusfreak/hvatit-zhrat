@@ -249,3 +249,66 @@ func TestListChangesHoldsForWritersInFlight(t *testing.T) {
 		t.Errorf("settled %+v %v", settled, err)
 	}
 }
+
+// Rows from before the Health feed (change_seq 0: written with the trigger off, as the bot did before it existed)
+// get a sequence number at the next start, in batches, oldest id first, so the app's feed carries the whole diary,
+// months back. A second start changes nothing.
+func TestMigrateNumbersRowsFromBeforeTheFeed(t *testing.T) {
+	s, _, ctx := feedStore(t)
+	userID := seedAppUser(t, s, ctx, "Europe/Moscow")
+	mustExec(t, s, ctx, `ALTER TABLE meal_entries DISABLE TRIGGER hz_meal_seq`)
+	mustExec(t, s, ctx, `ALTER TABLE water_entries DISABLE TRIGGER hz_water_seq`)
+	var old []int64
+	for i := 0; i < 7; i++ {
+		old = append(old, addMeal(t, s, ctx, userID, time.Now().AddDate(0, -8+i, 0), 300))
+	}
+	mustExec(t, s, ctx, `INSERT INTO water_entries (tg_user_id, ml, drunk_at) VALUES ($1, 250, $2)`, userID, time.Now().AddDate(0, -6, 0))
+	mustExec(t, s, ctx, `ALTER TABLE meal_entries ENABLE TRIGGER hz_meal_seq`)
+	mustExec(t, s, ctx, `ALTER TABLE water_entries ENABLE TRIGGER hz_water_seq`)
+	if n := count(t, s, ctx, `SELECT count(*) FROM meal_entries WHERE tg_user_id = $1 AND change_seq = 0`, userID); n != 7 {
+		t.Fatalf("%d meals without a number before the start, want 7", n)
+	}
+	before, err := s.ListChanges(ctx, userID, 0, 100, 0)
+	if err != nil || len(before.Meals) != 0 {
+		t.Fatalf("rows without a number are not in the feed yet: %+v %v", before, err)
+	}
+
+	batch := syncNumberBatch
+	syncNumberBatch = 3
+	t.Cleanup(func() { syncNumberBatch = batch })
+	if err := migrate(ctx, s.pool); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, ctx, `SELECT count(*) FROM meal_entries WHERE change_seq = 0`) +
+		count(t, s, ctx, `SELECT count(*) FROM water_entries WHERE change_seq = 0`); n != 0 {
+		t.Fatalf("%d rows still without a number", n)
+	}
+	feed, err := s.ListChanges(ctx, userID, 0, 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Meals) != 7 || len(feed.Water) != 1 {
+		t.Fatalf("feed %d meals %d water, want 7 and 1", len(feed.Meals), len(feed.Water))
+	}
+	for i, c := range feed.Meals {
+		if c.MealID != old[i] || c.Meal == nil || c.Meal.ChangeSeq != c.Seq {
+			t.Errorf("meal %d: %+v, want id %d in id order", i, c, old[i])
+		}
+	}
+	seqs := map[int64]bool{}
+	for _, c := range feed.Meals {
+		seqs[c.Seq] = true
+	}
+	if len(seqs) != 7 {
+		t.Errorf("sequence numbers are not distinct: %v", seqs)
+	}
+
+	// Idempotent: the next start gives nothing a new number.
+	if err := migrate(ctx, s.pool); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.ListChanges(ctx, userID, feed.NextSeq, 100, 0)
+	if err != nil || len(again.Meals)+len(again.Water) != 0 {
+		t.Errorf("a second start renumbered: %+v %v", again, err)
+	}
+}

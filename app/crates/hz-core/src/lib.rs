@@ -14,7 +14,8 @@
 //! - `reminders`: the local notification plan for the next 48 hours
 //! - `background`: one headless pass of everything above (iOS BG tasks, Android workers)
 //! - `app`: [`Core`], all of the above wired once per process, plus event and deep-link routing
-//! - `format`: Russian number/date/plural formatting shared with the UI; `time`: instants and local days
+//! - `i18n`: the two languages (Russian, the reference, and English), `t!` / `tf!`; `format`: numbers, dates and
+//!   plurals of the current language, shared with the UI; `time`: instants and local days
 //! - `events`: the platform event bus and `Observable` values (session, photo progress)
 //!
 //! # Using it
@@ -39,8 +40,12 @@
 //!
 //! Every async method runs its network work on the core's tokio runtime ([`rt`]), so it can be awaited from
 //! gpui's executor, from a native thread ([`rt::block_on`]) or from tokio. RPC failures are [`api::ApiError`]
-//! (gRPC code, `hz-reason`, a Russian message); pass them to `Session::handle_error` so a lost session or a
+//! (gRPC code, `hz-reason`, a message in the person's language); pass them to `Session::handle_error` so a lost session or a
 //! closed account moves the login gate.
+
+// First: `t!` / `tf!` are in scope in every module below.
+#[macro_use]
+pub mod i18n;
 
 pub mod pb {
     #![allow(clippy::all, missing_docs)]
@@ -51,14 +56,18 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod background;
+pub mod containers;
+pub mod diag;
 /// The Keycloak login of a test account without a browser: e2e runs of debug builds only.
 #[cfg(feature = "e2e-login")]
 pub mod e2e_login;
 pub mod events;
 pub mod fake;
+pub mod feedback;
 pub mod format;
 pub mod health;
 pub mod native;
+pub mod patch;
 pub mod photos;
 pub mod platform;
 pub mod reminders;
@@ -74,8 +83,14 @@ mod testing;
 
 /// The API protocol revision this app speaks (`AuthService.GetServerInfo.min_app_revision` above it means the
 /// server no longer serves this app: the person must update). 2: ADR-0002 — `AuthMode`, `RedeemInvite`,
-/// `SignOut`, the admin's invites and what a server says about itself.
-pub const API_REVISION: i32 = 2;
+/// `SignOut`, the admin's invites and what a server says about itself. 3: ADR-0005 — water containers, `Draft.water`,
+/// `PatchOp.set_water` (sent to every call as `hz-api`: a server gives an app without it `set_water_ml` instead).
+/// 4: ADR-0006 — `FeedbackService`, the admin's reports.
+pub const API_REVISION: i32 = 4;
+
+/// The first-run tour (ADR-0006 §8): shown once per device and version (`storage::Settings::tour_seen`). A tour
+/// with essentially new cards raises it, and the tour shows again.
+pub const TOUR_VERSION: u32 = 1;
 
 /// The build's own server (ADR-0002 O2), `HZ_SERVER` at build time: the official app is built with its server and
 /// opens on it, a debug build may name a local `foodbot api`. A build without `HZ_SERVER` (or with `HZ_SERVER=`)

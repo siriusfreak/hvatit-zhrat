@@ -4,6 +4,7 @@ package hvatit.v1;
 
 import "google/protobuf/timestamp.proto";
 import "hvatit/v1/account.proto";
+import "hvatit/v1/feedback.proto";
 
 // For administrators (Me.is_admin: linked to a Telegram id in TELEGRAM_ADMIN_USERS, or the realm role
 // hvatit-admin). Everyone else gets PERMISSION_DENIED.
@@ -19,6 +20,13 @@ service AdminService {
   rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse);
   rpc ListInvites(ListInvitesRequest) returns (ListInvitesResponse);
   rpc RevokeInvite(RevokeInviteRequest) returns (RevokeInviteResponse);
+  // Reports of FeedbackService (ADR-0006), newest first, with their diagnostics. A server without them answers
+  // UNIMPLEMENTED (GetServerInfoResponse.feedback = false): the app hides the admin row.
+  rpc ListFeedback(ListFeedbackRequest) returns (ListFeedbackResponse);
+  // NEW → SEEN → DONE (any order is allowed, also back to NEW). NOT_FOUND for an unknown id.
+  rpc SetFeedbackStatus(SetFeedbackStatusRequest) returns (SetFeedbackStatusResponse);
+  // The report's screenshot as a JPEG scaled to fit max_edge. NOT_FOUND when the report has none.
+  rpc GetFeedbackScreenshot(GetFeedbackScreenshotRequest) returns (GetFeedbackScreenshotResponse);
 }
 
 message UserUsage {

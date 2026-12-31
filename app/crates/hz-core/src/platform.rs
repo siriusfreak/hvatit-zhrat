@@ -101,12 +101,47 @@ pub enum KeyboardKind {
 /// `app.*`: system services that are not a feature of their own.
 pub trait System: Send + Sync {
     fn info(&self) -> BoxFuture<'static, PResult<AppInfo>>;
+    /// `app.languages`: the device's preferred languages, most wanted first (BCP 47: `en-US`, `ru-RU`), for the
+    /// interface's language (ADR-0003). By default the locale of `app.info`.
+    fn languages(&self) -> BoxFuture<'static, PResult<Vec<String>>> {
+        let info = self.info();
+        Box::pin(async move { Ok(vec![info.await?.locale]) })
+    }
+    /// `app.set_language`: the person's choice in Settings «Язык / Language» and the locale it resolves to, for
+    /// the texts the native side writes itself (its errors, the iOS notification action, the Android channels).
+    /// Fire and forget; by default nothing (desktop: the process has one language).
+    fn set_language(&self, _choice: crate::i18n::LanguageChoice, _locale: crate::i18n::Locale) {}
     fn open_settings(&self) -> BoxFuture<'static, PResult<()>>;
     fn open_url(&self, url: String) -> BoxFuture<'static, PResult<()>>;
     fn share_text(&self, text: String) -> BoxFuture<'static, PResult<()>>;
     fn haptic(&self, kind: Haptic);
     /// Phones only: gpui inputs do not raise the keyboard by themselves on iOS.
     fn keyboard(&self, show: bool, kind: KeyboardKind);
+    /// `app.status_bar`: light glyphs (time, battery) over a photo or a dark page. By default nothing.
+    fn status_bar(&self, _light: bool) {}
+    /// `app.move_to_back` (Android): Back on the first screen puts the app away, as the system's own Back does,
+    /// and keeps it running. By default nothing.
+    fn to_background(&self) {}
+    /// `app.shake` (ADR-0006 §5): shake detection on or off; answers whether this device can detect one at all.
+    /// An older native side (or the desktop) has none: `Ok(false)`.
+    fn set_shake(&self, _enabled: bool) -> BoxFuture<'static, PResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    /// `app.screenshot` (ADR-0006 §4.2): the system's picture of the app's window as a JPEG in the cache, the
+    /// fallback when the UI cannot draw itself offscreen. `unavailable` without one.
+    fn screenshot(&self, _max_edge: u32, _quality: f32) -> BoxFuture<'static, PResult<Screenshot>> {
+        Box::pin(async { Err(PlatformError::unavailable("no screenshot here")) })
+    }
+}
+
+/// `app.screenshot`: a JPEG file of the app's window.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Screenshot {
+    pub path: PathBuf,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
 }
 
 /// `auth.start`: the Keycloak page in the system browser session; returns the redirect URL with `code`.
@@ -138,6 +173,39 @@ pub struct PhotoStatus {
     pub status: PhotoAccess,
     /// This build can scan the library without a picker (iOS always; Android only the `auto` flavor).
     pub auto_supported: bool,
+    /// `photos.delete` works here: one system confirmation for a whole batch (iOS; Android 11+ of the `auto`
+    /// flavor). False on Android 8–10, in the `play` flavor and from a native side older than the op.
+    #[serde(default)]
+    pub delete_supported: bool,
+}
+
+/// One asset for `photos.delete`: its id from `photos.scan` and the scan's `taken_ms`, the fingerprint the native
+/// side checks before deleting (an Android MediaStore `_ID` can be reused for another photo after a media database
+/// rebuild; an asset whose time differs now comes back as `missing`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteAsset {
+    pub id: String,
+    pub taken_ms: i64,
+}
+
+/// What `photos.delete` did. `deleted`: in Recently Deleted / the trash now. `missing`: the library no longer has
+/// it, or it is not the same photo any more (deleted by hand, iCloud gone, outside a limited selection, another
+/// `taken_ms`). `kept`: the person kept it for something else (a favourite, edited, in an album), never deleted.
+/// `failed`: the platform failed after its dialog could have been shown (never asked about again). `not_shown`:
+/// the dialog could not be shown now (no window on screen): nothing was asked, the batch waits for the next
+/// foreground. Ids in no list were not touched.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct DeleteOutcome {
+    #[serde(default)]
+    pub deleted: Vec<String>,
+    #[serde(default)]
+    pub missing: Vec<String>,
+    #[serde(default)]
+    pub kept: Vec<String>,
+    #[serde(default)]
+    pub failed: Vec<String>,
+    #[serde(default)]
+    pub not_shown: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -213,6 +281,19 @@ pub trait PhotoLibrary: Send + Sync {
     ) -> BoxFuture<'static, PResult<ExportedImage>>;
     fn pick(&self, max: u32) -> BoxFuture<'static, PResult<Vec<ExportedImage>>>;
     fn capture(&self) -> BoxFuture<'static, PResult<ExportedImage>>;
+    /// `photos.delete`: moves these library assets to Recently Deleted (iOS) / the trash (Android 11+) after ONE
+    /// system confirmation for all of them. `cancelled` = the person said no; `unavailable` = not on this
+    /// device; any error comes before a dialog (after one, the answer is [`DeleteOutcome::failed`]). Only ever
+    /// called with photos of confirmed meals (`crate::photos::cleanup`).
+    fn delete(&self, assets: Vec<DeleteAsset>) -> BoxFuture<'static, PResult<DeleteOutcome>> {
+        let _ = assets;
+        Box::pin(async {
+            Err(PlatformError::unavailable(t!(
+                "Удалять фото из галереи здесь нельзя",
+                "Photos can't be deleted from the gallery here"
+            )))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -394,6 +475,8 @@ pub enum PlatformEvent {
     Share {
         paths: Vec<PathBuf>,
     },
+    /// The phone was shaken while the app was in front and `app.shake` is on (ADR-0006 §5).
+    Shake,
 }
 
 /// Every OS service the core and the UI use. Built once by the shell.

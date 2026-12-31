@@ -33,6 +33,7 @@ import (
 	"github.com/siriusfreak/hvatit-zhrat/internal/accounts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/auth"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/feedback"
 	"github.com/siriusfreak/hvatit-zhrat/internal/storage/objects"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 )
@@ -92,6 +93,7 @@ type coreHooks struct {
 	announced   []string
 	access      chan int64
 	linked      chan coreLinked
+	feedback    chan feedback.Notice
 }
 
 // coreLinked is one NotifyLinked: whose diary, and the login it was bound to.
@@ -101,7 +103,8 @@ type coreLinked struct {
 }
 
 func newCoreHooks() *coreHooks {
-	return &coreHooks{newAccounts: make(chan int64, 8), access: make(chan int64, 8), linked: make(chan coreLinked, 8)}
+	return &coreHooks{newAccounts: make(chan int64, 8), access: make(chan int64, 8), linked: make(chan coreLinked, 8),
+		feedback: make(chan feedback.Notice, 8)}
 }
 
 func (f *coreHooks) NotifyLinked(_ context.Context, tgUserID int64, login string) error {
@@ -119,6 +122,11 @@ func (f *coreHooks) Announce(_ context.Context, text string) (int, int, error) {
 	defer f.mu.Unlock()
 	f.announced = append(f.announced, text)
 	return 3, 1, nil
+}
+
+func (f *coreHooks) NotifyAdminsFeedback(_ context.Context, n feedback.Notice) error {
+	f.feedback <- n
+	return nil
 }
 
 func (f *coreHooks) NotifyAccessChanged(_ context.Context, userID int64, _ domain.Access) error {
@@ -310,7 +318,7 @@ func TestGRPCPublicServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.GetServerVersion() != "test-1" || info.GetApiRevision() != 2 || info.GetMinAppRevision() != 1 ||
+	if info.GetServerVersion() != "test-1" || info.GetApiRevision() != 4 || info.GetMinAppRevision() != 1 || !info.GetWaterContainers() || !info.GetFeedback() ||
 		info.GetPrivacyUrl() != "https://hvatit.example/privacy" || info.GetSupportUrl() != "https://hvatit.example/support" ||
 		info.GetTelegramBot() != "hvatit_bot" || info.GetAuthMode() != hzv1.AuthMode_AUTH_MODE_OIDC ||
 		info.GetInstanceName() != "Хватит жрать" || !info.GetVoice() || info.GetWebSearch() {
@@ -396,6 +404,13 @@ func TestGRPCAccessGate(t *testing.T) {
 	}
 	if _, err := acct.ListAnnouncements(coreCtx(t, tok), &hzv1.ListAnnouncementsRequest{}); err != nil {
 		t.Fatalf("news are open to a pending account: %v", err)
+	}
+	// Reports are for approved accounts only (ADR-0006 F3): a pending one is shown the support contact instead.
+	trailer = nil
+	_, err = hzv1.NewFeedbackServiceClient(ts.conn).SubmitFeedback(coreCtx(t, tok),
+		&hzv1.SubmitFeedbackRequest{ClientFeedbackId: "pending-1", Text: "впустите"}, grpc.Trailer(&trailer))
+	if status.Code(err) != codes.PermissionDenied || coreReason(trailer) != "PENDING_APPROVAL" {
+		t.Fatalf("a pending account's report: %v, hz-reason %q", err, coreReason(trailer))
 	}
 
 	if err := ts.store.SetAccess(context.Background(), m.GetUserId(), domain.AccessBlocked); err != nil {

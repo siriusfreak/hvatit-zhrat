@@ -19,6 +19,13 @@ object FoodRules {
     /** The table setting alone: at ≥ [TABLEWARE_MIN]. */
     private val TABLEWARE = setOf("tableware", "cutlery", "cup", "saucer")
 
+    /**
+     * Flowers and greenery: food does not count when one of these is surer than it by [GREENERY_LEAD] (real photos: a
+     * sunflower gave "cuisine" 0.84 next to "petal" 0.99; on plates "flower" and "plant" stay well below "food").
+     */
+    private val GREENERY = setOf("petal", "flower", "plant", "garden", "forest", "branch", "field", "prairie")
+    const val GREENERY_LEAD = 0.1f
+
     const val DISH_MIN = 0.6f
     const val DRINK_MIN = 0.7f
     const val TABLEWARE_MIN = 0.75f
@@ -42,6 +49,8 @@ object FoodRules {
             }
             if (confidence >= min && confidence > food) food = confidence
         }
+        val greenery = sorted.firstOrNull { it.first.trim().lowercase() in GREENERY }?.second ?: 0f
+        if (greenery >= food + GREENERY_LEAD) food = 0f
         val top = sorted.take(MAX_LABELS).map { (text, c) -> text.trim().lowercase() to c }
         return if (food > 0f) {
             Verdict("food", food, top)

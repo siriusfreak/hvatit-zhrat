@@ -236,6 +236,11 @@ func (s *Service) GetPhoto(ctx context.Context, userID int64, key string, maxEdg
 	return s.photos.Get(ctx, userID, key, maxEdge)
 }
 
+// GetPhotoPart is GetPhoto of a part of the photo (a container's thumbnail, ADR-0005).
+func (s *Service) GetPhotoPart(ctx context.Context, userID int64, key string, maxEdge int, crop photos.Crop) (photos.Image, error) {
+	return s.photos.GetPart(ctx, userID, key, maxEdge, crop)
+}
+
 // kick wakes an idle worker: a draft was queued.
 func (s *Service) kick() {
 	select {

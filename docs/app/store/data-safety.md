@@ -51,13 +51,14 @@ Google это не передача, поэтому «Передаётся» в�
 части строк не заявляются. По документации ML Kit (developers.google.com/ml-kit/android-data-disclosure) он
 собирает сведения об устройстве и приложении, идентификаторы установки, метрики производительности,
 конфигурацию API и коды ошибок «для диагностики и аналитики использования», шифрует их при передаче и
-третьим лицам не передаёт. Если в Google Play пойдёт `auto`, строки с (2) нужны.
+третьим лицам не передаёт. Если в Google Play пойдёт `auto`, строки с (2) нужны: готовые ответы в [play-auto.md](play-auto.md).
 
 ## Связанные декларации в «Содержании приложения»
 
 - **Health Connect / приложения для здоровья** — по каждому разрешению манифеста: запись `Nutrition` и
-  `Hydration`, чтение `Weight`, `Exercise`, `Steps`, `ActiveCaloriesBurned`, `Distance`; фонового чтения
-  (`READ_HEALTH_DATA_IN_BACKGROUND`) приложение не просит. Обоснования — `docs/app/RELEASE.md`, § 4.6.
+  `Hydration`, чтение `Weight`, `Exercise`, `Steps`, `ActiveCaloriesBurned`, `Distance`, и фоновое чтение
+  (`READ_HEALTH_DATA_IN_BACKGROUND`): фоновая синхронизация (WorkManager) забирает тренировки, шаги и вес, пока
+  приложение закрыто, чтобы нормы дня и банк калорий были верными утром. Обоснования — `docs/app/RELEASE.md`, § 4.6.
 - **Разрешения на доступ к фото и видео** — не нужна для `play` (Photo Picker без разрешений). Нужна для
   `auto` (`READ_MEDIA_IMAGES`), см. RELEASE.md.
 - **Политика конфиденциальности** — `https://hvatit.siriusfrk.me/privacy`.

@@ -13,8 +13,39 @@ use jiff::civil::Date;
 use crate::{
     design::ThemeChoice,
     fmt::{self, Clock, MINUS, NBSP, Plural, count, forms, plural_of, words},
+    i18n::{Locale, current},
     shell::routes::Route,
 };
+
+/// A text in both languages kept in a `const` (where `t!` cannot be): it reads in the current language wherever a
+/// `&str`, a `Display` or a `SharedString` is expected («Лёгкий» / «Light»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bi(pub &'static str, pub &'static str);
+
+impl Bi {
+    pub fn get(self) -> &'static str {
+        current().pick(self.0, self.1)
+    }
+}
+
+impl std::ops::Deref for Bi {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.get()
+    }
+}
+
+impl std::fmt::Display for Bi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.get())
+    }
+}
+
+impl From<Bi> for gpui::SharedString {
+    fn from(b: Bi) -> Self {
+        b.get().into()
+    }
+}
 
 // ---------------------------------------------------------------- the profile and its targets
 
@@ -30,8 +61,8 @@ impl Sex {
 
     pub fn label(self) -> &'static str {
         match self {
-            Sex::Male => "Мужской",
-            Sex::Female => "Женский",
+            Sex::Male => t!("Мужской", "Male"),
+            Sex::Female => t!("Женский", "Female"),
         }
     }
 }
@@ -70,14 +101,14 @@ impl Goal {
         ((self.factor() - 1.0) * 100.0).round() as i64
     }
 
-    /// «похудеть мягко», «держать вес»: the goal inside sentences.
+    /// «похудеть мягко», «держать вес» / «lose slowly», «maintain»: the goal inside sentences.
     pub fn word(self) -> &'static str {
         match self {
-            Goal::LoseMild => "похудеть мягко",
-            Goal::Lose => "похудеть",
-            Goal::LoseHard => "похудеть быстро",
-            Goal::Maintain => "держать вес",
-            Goal::Gain => "набрать",
+            Goal::LoseMild => t!("похудеть мягко", "lose slowly"),
+            Goal::Lose => t!("похудеть", "lose weight"),
+            Goal::LoseHard => t!("похудеть быстро", "lose fast"),
+            Goal::Maintain => t!("держать вес", "maintain"),
+            Goal::Gain => t!("набрать", "gain"),
         }
     }
 
@@ -99,49 +130,53 @@ impl Goal {
     }
 }
 
-/// «−15 %», «+10 %».
+/// «−15 %», «+10 %» / «−15%», «+10%».
 pub fn signed_percent(p: i64) -> String {
-    if p > 0 {
-        format!("+{}{NBSP}%", fmt::int(p))
+    let n = if p > 0 {
+        format!("+{}", fmt::int(p))
     } else {
-        format!("{}{NBSP}%", fmt::int(p))
-    }
+        fmt::int(p)
+    };
+    tf!("{n}{NBSP}%", "{n}%")
 }
 
 /// A physical activity level: the word, its factor (PAL) and an example, as in the bot's wizard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Activity {
-    pub word: &'static str,
+    pub word: Bi,
     pub factor: f64,
-    pub example: &'static str,
+    pub example: Bi,
 }
 
 /// «Сколько двигаешься?».
 pub const ACTIVITIES: [Activity; 5] = [
     Activity {
-        word: "Сидячий",
+        word: Bi("Сидячий", "Sedentary"),
         factor: 1.2,
-        example: "офис, мало хожу",
+        example: Bi("офис, мало хожу", "office, little walking"),
     },
     Activity {
-        word: "Лёгкий",
+        word: Bi("Лёгкий", "Light"),
         factor: 1.4,
-        example: "прогулки, 1–2\u{00A0}тренировки в неделю",
+        example: Bi(
+            "прогулки, 1–2\u{00A0}тренировки в неделю",
+            "walks, 1–2\u{00A0}workouts a week",
+        ),
     },
     Activity {
-        word: "Средний",
+        word: Bi("Средний", "Moderate"),
         factor: 1.55,
-        example: "3–4\u{00A0}тренировки",
+        example: Bi("3–4\u{00A0}тренировки", "3–4\u{00A0}workouts a week"),
     },
     Activity {
-        word: "Высокий",
+        word: Bi("Высокий", "High"),
         factor: 1.725,
-        example: "почти каждый день",
+        example: Bi("почти каждый день", "almost every day"),
     },
     Activity {
-        word: "Очень высокий",
+        word: Bi("Очень высокий", "Very high"),
         factor: 1.9,
-        example: "физическая работа или спорт",
+        example: Bi("физическая работа или спорт", "physical work or sports"),
     },
 ];
 
@@ -197,11 +232,12 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// «180 см · 84 кг · 41 год · похудеть −15 %» (Settings), what is known of it.
+    /// «180 см · 84 кг · 41 год · похудеть −15 %» / «180 cm · 84 kg · 41 years · lose weight −15%» (Settings),
+    /// what is known of it.
     pub fn line(&self) -> String {
         let mut parts = vec![];
         if let Some(h) = self.height_cm {
-            parts.push(format!("{}{NBSP}см", fmt::int(h as i64)));
+            parts.push(format!("{}{NBSP}{}", fmt::int(h as i64), t!("см", "cm")));
         }
         if let Some(w) = self.weight_kg {
             parts.push(fmt::kg(w));
@@ -217,7 +253,7 @@ impl Profile {
 }
 
 /// «год / года / лет».
-pub const YEARS: fmt::Forms = forms("год", "года", "лет");
+pub const YEARS: fmt::Forms = forms(["год", "года", "лет"], ["year", "years"]);
 
 /// Validation of the first wizard step, in «ты» (the server answers the same for out-of-range values).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -238,19 +274,48 @@ pub const AGE_RANGE: std::ops::RangeInclusive<i32> = 10..=100;
 pub const HEIGHT_RANGE: std::ops::RangeInclusive<i32> = 100..=250;
 pub const WEIGHT_RANGE: std::ops::RangeInclusive<f64> = 30.0..=300.0;
 
-pub const ERR_SEX: &str = "Укажи пол — от него зависит формула расхода.";
-pub const ERR_AGE: &str = "Возраст — от 10 до 100\u{00A0}лет.";
-pub const ERR_HEIGHT: &str = "Рост — от 100 до 250\u{00A0}см.";
-pub const ERR_WEIGHT: &str = "Вес — от 30 до 300\u{00A0}кг.";
-pub const ERR_GOAL: &str = "Выбери цель: похудеть, держать вес или набрать.";
+pub fn err_sex() -> &'static str {
+    t!(
+        "Укажи пол — от него зависит формула расхода.",
+        "Pick your sex: the energy formula depends on it."
+    )
+}
 
-/// S10 «Дальше»: what is missing or out of range.
+pub fn err_age() -> &'static str {
+    t!(
+        "Возраст — от 10 до 100\u{00A0}лет.",
+        "Age: from 10 to 100\u{00A0}years."
+    )
+}
+
+pub fn err_height() -> &'static str {
+    t!(
+        "Рост — от 100 до 250\u{00A0}см.",
+        "Height: from 100 to 250\u{00A0}cm."
+    )
+}
+
+pub fn err_weight() -> &'static str {
+    t!(
+        "Вес — от 30 до 300\u{00A0}кг.",
+        "Weight: from 30 to 300\u{00A0}kg."
+    )
+}
+
+pub fn err_goal() -> &'static str {
+    t!(
+        "Выбери цель: похудеть, держать вес или набрать.",
+        "Pick a goal: lose weight, keep it or gain."
+    )
+}
+
+/// S10 «Дальше»: what is missing or out of range (in the language of the moment it was checked).
 pub fn validate_about(p: &Profile) -> AboutErrors {
     AboutErrors {
-        sex: p.sex.is_none().then_some(ERR_SEX),
-        age: (!p.age.is_some_and(|a| AGE_RANGE.contains(&a))).then_some(ERR_AGE),
-        height: (!p.height_cm.is_some_and(|h| HEIGHT_RANGE.contains(&h))).then_some(ERR_HEIGHT),
-        weight: (!p.weight_kg.is_some_and(|w| WEIGHT_RANGE.contains(&w))).then_some(ERR_WEIGHT),
+        sex: p.sex.is_none().then(err_sex),
+        age: (!p.age.is_some_and(|a| AGE_RANGE.contains(&a))).then(err_age),
+        height: (!p.height_cm.is_some_and(|h| HEIGHT_RANGE.contains(&h))).then(err_height),
+        weight: (!p.weight_kg.is_some_and(|w| WEIGHT_RANGE.contains(&w))).then(err_weight),
     }
 }
 
@@ -345,49 +410,60 @@ pub fn derive(p: &Profile) -> Option<Derived> {
 }
 
 impl Derived {
-    /// «Обмен 1 765 × 1,4 (лёгкий) = расход 2 471».
+    /// «Обмен 1 765 × 1,4 (лёгкий) = расход 2 471» / «Base 1,765 × 1.4 (light) = burn 2,471».
     pub fn bmr_line(&self) -> String {
-        format!(
-            "Обмен {} × {} ({}) = расход {}",
+        let (bmr, pal, level, tdee) = (
             fmt::int(self.bmr),
             fmt::decimal(self.pal, 3),
             activity_of(self.pal).word.to_lowercase(),
-            fmt::int(self.tdee)
+            fmt::int(self.tdee),
+        );
+        tf!(
+            "Обмен {bmr} × {pal} ({level}) = расход {tdee}",
+            "BMR {bmr} × {pal} ({level}) = burn {tdee}"
         )
     }
 
-    /// «Расход 2 471 − 15 % (похудеть) = » and «2 100 ккал» (the result is set apart).
+    /// «Расход 2 471 − 15 % (похудеть) = » / «Burn 2,471 − 15% (lose weight) = » and «2 100 ккал» (the result is
+    /// set apart).
     pub fn goal_line(&self) -> (String, String) {
         let p = self.goal.percent();
+        let (tdee, goal) = (fmt::int(self.tdee), self.goal.word());
         let head = if p == 0 {
-            format!("Расход {} ({}) = ", fmt::int(self.tdee), self.goal.word())
+            tf!("Расход {tdee} ({goal}) = ", "Burn {tdee} ({goal}) = ")
         } else {
             let sign = if p < 0 { MINUS } else { '+' };
-            format!(
-                "Расход {} {sign} {}{NBSP}% ({}) = ",
-                fmt::int(self.tdee),
-                p.abs(),
-                self.goal.word()
+            let pct = p.abs();
+            tf!(
+                "Расход {tdee} {sign} {pct}{NBSP}% ({goal}) = ",
+                "Burn {tdee} {sign} {pct}% ({goal}) = "
             )
         };
         (head, fmt::kcal(self.kcal as f64))
     }
 
-    /// «14 г на 1 000 ккал», or the floor when it applies.
+    /// «14 г на 1 000 ккал» / «14 g per 1,000 kcal», or the floor when it applies.
     pub fn fiber_note(&self) -> String {
+        let (g, kcal) = (fmt::units::g(), fmt::units::kcal());
         if go_round(self.kcal as f64 * 14.0 / 1000.0) < 25 {
-            format!("не меньше 25{NBSP}г")
+            tf!("не меньше 25{NBSP}{g}", "at least 25{NBSP}{g}")
         } else {
-            format!("14{NBSP}г на 1{}000{NBSP}ккал", fmt::THIN)
+            let thousand = fmt::int(1000);
+            tf!(
+                "14{NBSP}{g} на {thousand}{NBSP}{kcal}",
+                "14{NBSP}{g} per {thousand}{NBSP}{kcal}"
+            )
         }
     }
 
-    /// «33 мл на кг», or the floor when it applies.
+    /// «33 мл на кг» / «33 ml per kg», or the floor when it applies.
     pub fn water_note(&self) -> String {
+        let (ml, kg) = (fmt::units::ml(), fmt::units::kg());
         if self.water_ml <= 1500 {
-            format!("не меньше 1,5{NBSP}л")
+            let l = fmt::liters(1500);
+            tf!("не меньше {l}", "at least {l}")
         } else {
-            format!("33{NBSP}мл на кг")
+            tf!("33{NBSP}{ml} на {kg}", "33{NBSP}{ml} per {kg}")
         }
     }
 }
@@ -469,12 +545,19 @@ pub const ZONES: [(&str, &str); 10] = [
     ("Asia/Bangkok", "Бангкок"),
 ];
 
-/// «Берлин» for a zone of the list, the city of the IANA name otherwise («New York»).
+/// The English names of [`ZONES`]' cities, in the same order.
+const ZONE_CITIES_EN: [&str; 10] = [
+    "Berlin", "Moscow", "Kyiv", "London", "Madrid", "Istanbul", "Yerevan", "Tbilisi", "Dubai",
+    "Bangkok",
+];
+
+/// «Берлин» / «Berlin» for a zone of the list, the city of the IANA name otherwise («New York»). Screens show a
+/// city of [`ZONES`] through this, not the list's own Russian word.
 pub fn zone_city(iana: &str) -> String {
     ZONES
         .iter()
-        .find(|(z, _)| *z == iana)
-        .map(|(_, c)| c.to_string())
+        .position(|(z, _)| *z == iana)
+        .map(|i| current().pick(ZONES[i].1, ZONE_CITIES_EN[i]).to_string())
         .unwrap_or_else(|| iana.rsplit('/').next().unwrap_or(iana).replace('_', " "))
 }
 
@@ -500,11 +583,11 @@ pub fn zone_offset(iana: &str, day: Date) -> String {
     }
 }
 
-/// «Берлин, UTC+1 · как на телефоне».
+/// «Берлин, UTC+1 · как на телефоне» / «Berlin, UTC+1 · same as the phone».
 pub fn zone_label(z: &Zone, day: Date) -> String {
     let base = format!("{}, {}", zone_city(&z.iana), zone_offset(&z.iana, day));
     if z.follows_phone {
-        format!("{base} · как на телефоне")
+        tf!("{base} · как на телефоне", "{base} · same as the phone")
     } else {
         base
     }
@@ -564,6 +647,8 @@ pub struct Device {
     pub photos: PhotoAccess,
     /// With limited access: how many photos the person opened to the app (S06 «Ты открыл 12 снимков»).
     pub photos_visible: u32,
+    /// `photos.status.delete_supported`: the gallery cleanup can run here (iOS, Android 11+ of the `auto` flavor).
+    pub photos_delete: bool,
     pub notify: NotifyAccess,
     pub health: HealthAvail,
     /// The phone's own zone (`app.info`), what «как на телефоне» follows.
@@ -610,9 +695,13 @@ const MONTHS_NOMINATIVE: [&str; 12] = [
     "декабрь",
 ];
 
-/// «декабрь».
+/// «декабрь» / «December».
 pub fn month_name(month: i8) -> &'static str {
-    MONTHS_NOMINATIVE[(month.clamp(1, 12) - 1) as usize]
+    // English has no genitive: the date's month is this one.
+    current().pick(
+        MONTHS_NOMINATIVE[(month.clamp(1, 12) - 1) as usize],
+        fmt::month_genitive(month),
+    )
 }
 
 /// The device settings the screens edit (`hz_core::storage::Settings` and `Profile.weight_from_health`).
@@ -620,9 +709,15 @@ pub fn month_name(month: i8) -> &'static str {
 pub struct Settings {
     /// «Искать еду в галерее».
     pub auto_import: bool,
+    /// «Удалять фото записанных приёмов из галереи» (`hz_core::photos::cleanup`).
+    pub gallery_cleanup: bool,
+    /// «Удалено N фото» under it.
+    pub gallery_deleted: u64,
     pub reminders: ReminderSettings,
     pub health: HealthSettings,
     pub theme: ThemeChoice,
+    /// Settings «Язык / Language» (ADR-0003).
+    pub language: hz_core::i18n::LanguageChoice,
 }
 
 /// A step of the onboarding, in order (the step dots: 1 of 6 … 6 of 6).
@@ -689,27 +784,33 @@ pub struct LinkPreview {
 }
 
 impl LinkPreview {
-    /// «Нашёл дневник «Саша»: 412 приёмов пищи с 3 марта, профиль, норма и банк.»
+    /// «Нашёл дневник «Саша»: 412 приёмов пищи с 3 марта, профиль, норма и банк.» / «Found the “Саша” diary:
+    /// 412 meals since March 3, the profile, targets and bank.»
     pub fn found(&self, today: Date) -> String {
         let since = self
             .telegram_since
-            .map(|d| format!(" с {}", fmt::date_long(d, today.year())))
+            .map(|d| {
+                let d = fmt::date_long(d, today.year());
+                tf!(" с {d}", " since {d}")
+            })
             .unwrap_or_default();
+        let name = &self.telegram_name;
         if self.telegram_meals == 0 {
-            return format!(
-                "Нашёл дневник «{}»: профиль, норма и банк.",
-                self.telegram_name
+            return tf!(
+                "Нашёл дневник «{name}»: профиль, норма и банк.",
+                "Found {name}'s diary: the profile, targets and bank."
             );
         }
-        format!(
-            "Нашёл дневник «{}»: {}{since}, профиль, норма и банк.",
-            self.telegram_name,
-            count(self.telegram_meals as i64, words::MEALS_FOOD)
+        let meals = count(self.telegram_meals as i64, words::MEALS_FOOD);
+        tf!(
+            "Нашёл дневник «{name}»: {meals}{since}, профиль, норма и банк.",
+            "Found {name}'s diary: {meals}{since}, the profile, targets and bank."
         )
     }
 
-    /// «Из приложения туда переедут 3 приёма и 2 записи воды, сделанные до привязки.»: None when the account has
-    /// nothing of its own yet (zero counts are left out).
+    /// «Из приложения туда переедут 3 приёма и 2 записи воды, сделанные до привязки.» / «3 meals and 2 water
+    /// entries made in the app before linking move over too.»: None when the account has nothing of its own yet
+    /// (zero counts are left out).
     pub fn moving(&self) -> Option<String> {
         // (count, forms, feminine)
         let parts: Vec<(u32, String, bool)> = [
@@ -720,7 +821,17 @@ impl LinkPreview {
             ),
             (
                 self.app_water,
-                format!("{} воды", count(self.app_water as i64, words::ENTRIES)),
+                {
+                    let n = self.app_water as i64;
+                    match current() {
+                        Locale::Ru => format!("{} воды", count(n, words::ENTRIES)),
+                        Locale::En => format!(
+                            "{}{NBSP}water {}",
+                            fmt::int(n),
+                            fmt::plural(n, words::ENTRIES)
+                        ),
+                    }
+                },
                 true,
             ),
             (
@@ -743,7 +854,8 @@ impl LinkPreview {
             _ => {
                 let mut names: Vec<&str> = parts.iter().map(|p| p.1.as_str()).collect();
                 let last = names.pop().unwrap_or_default();
-                format!("{} и {last}", names.join(", "))
+                let names = names.join(", ");
+                tf!("{names} и {last}", "{names} and {last}")
             }
         };
         let single = rest.is_empty() && plural_of(first.0 as i64) == Plural::One;
@@ -752,8 +864,9 @@ impl LinkPreview {
             (true, true) => ("переедет", "сделанная"),
             (false, _) => ("переедут", "сделанные"),
         };
-        Some(format!(
-            "Из приложения туда {verb} {list}, {made} до привязки."
+        Some(tf!(
+            "Из приложения туда {verb} {list}, {made} до привязки.",
+            "Also moving over: {list} you added in the app before linking."
         ))
     }
 }
@@ -774,12 +887,21 @@ pub enum LinkError {
 impl LinkError {
     pub fn message(&self) -> String {
         match self {
-            LinkError::Invalid => {
-                "Ключ устарел или уже использован: он живёт 15\u{00A0}минут. Попроси новый — /app в боте."
-                    .into()
-            }
-            LinkError::AlreadyLinked => "Этот Telegram уже привязан к другому аккаунту.".into(),
-            LinkError::TooMany => "Слишком много попыток — подожди минуту.".into(),
+            LinkError::Invalid => t!(
+                "Ключ устарел или уже использован: он живёт 15\u{00A0}минут. Попроси новый — /app в боте.",
+                "The key has expired or was already used: it lasts 15\u{00A0}minutes. Ask for a new one with /app in the bot."
+            )
+            .into(),
+            LinkError::AlreadyLinked => t!(
+                "Этот Telegram уже привязан к другому аккаунту.",
+                "This Telegram account is already linked to another sign-in."
+            )
+            .into(),
+            LinkError::TooMany => t!(
+                "Слишком много попыток — подожди минуту.",
+                "Too many tries. Wait a minute."
+            )
+            .into(),
             LinkError::Other(m) => m.clone(),
         }
     }
@@ -823,7 +945,7 @@ pub struct When {
 }
 
 impl When {
-    /// «вчера, 21:14», «сегодня, 09:12», «вт, 22 дек, 10:05».
+    /// «вчера, 21:14», «сегодня, 09:12», «вт, 22 дек, 10:05» / «yesterday, 21:14», «Tue, Dec 22, 10:05».
     pub fn label(&self, today: Date) -> String {
         format!("{}, {}", fmt::day_label(self.day, today), self.at.list())
     }
@@ -850,28 +972,28 @@ pub struct User {
 }
 
 /// «люди / человек»: «14 людей», «1 человек».
-pub const PEOPLE: fmt::Forms = forms("человек", "человека", "людей");
+pub const PEOPLE: fmt::Forms = forms(["человек", "человека", "людей"], ["person", "people"]);
 /// «8 человек ещё в боте».
-pub const PERSONS: fmt::Forms = forms("человек", "человека", "человек");
+pub const PERSONS: fmt::Forms = forms(["человек", "человека", "человек"], ["person", "people"]);
 /// «Отправить 14 людям».
-pub const PEOPLE_DATIVE: fmt::Forms = forms("человеку", "людям", "людям");
+pub const PEOPLE_DATIVE: fmt::Forms = forms(["человеку", "людям", "людям"], ["person", "people"]);
 
 impl User {
-    /// «приложение + Telegram», «Telegram», «приложение».
+    /// «приложение + Telegram», «Telegram», «приложение» / «app + Telegram», «Telegram», «app».
     pub fn source(&self) -> &'static str {
         match (self.app, self.telegram) {
-            (true, true) => "приложение + Telegram",
+            (true, true) => t!("приложение + Telegram", "app + Telegram"),
             (false, true) => "Telegram",
-            _ => "приложение",
+            _ => t!("приложение", "app"),
         }
     }
 
-    /// The line of a pending request: «@lena_k · из Telegram · вчера, 21:14».
+    /// The line of a pending request: «@lena_k · из Telegram · вчера, 21:14» / «@lena_k · from Telegram · …».
     pub fn request_line(&self, today: Date) -> String {
         let from = if self.telegram && !self.app {
-            "из Telegram"
+            t!("из Telegram", "from Telegram")
         } else {
-            "из приложения"
+            t!("из приложения", "from the app")
         };
         format!("{} · {from} · {}", self.handle, self.created.label(today))
     }
@@ -882,11 +1004,12 @@ impl User {
     pub fn usage_line(&self, today: Date, first: bool) -> String {
         let mut parts = vec![self.source().to_string()];
         if self.meals_week > 0 {
-            parts.push(if first {
-                format!("{} за неделю", count(self.meals_week as i64, words::MEALS))
+            let n = if first {
+                count(self.meals_week as i64, words::MEALS)
             } else {
-                format!("{} за неделю", fmt::int(self.meals_week as i64))
-            });
+                fmt::int(self.meals_week as i64)
+            };
+            parts.push(tf!("{n} за неделю", "{n} this week"));
             if self.open_drafts > 0 {
                 let n = self.open_drafts as i64;
                 let verb = if plural_of(n) == Plural::One {
@@ -894,28 +1017,38 @@ impl User {
                 } else {
                     "ждут"
                 };
-                parts.push(format!("{} {verb}", count(n, words::DRAFTS)));
+                let drafts = count(n, words::DRAFTS);
+                parts.push(tf!("{drafts} {verb}", "{drafts} waiting"));
             } else if let Some(d) = self.last_meal.filter(|d| *d != today) {
                 parts.push(fmt::day_label(d, today));
             }
         } else if let Some(d) = self.last_meal {
-            parts.push(format!("последний раз {}", ago_days(d, today)));
+            let ago = ago_days(d, today);
+            parts.push(tf!("последний раз {ago}", "last seen {ago}"));
         } else {
-            parts.push("ещё ничего не записал".into());
+            parts.push(t!("ещё ничего не записал", "nothing logged yet").into());
         }
         parts.join(" · ")
     }
 }
 
-/// «вчера», «5 дн. назад», «3 нед. назад», «2 мес. назад».
+/// «вчера», «5 дн. назад», «3 нед. назад», «2 мес. назад» / «yesterday», «5 days ago», «3 weeks ago», «2 months ago».
 pub fn ago_days(d: Date, today: Date) -> String {
     let days = (today - d).get_days().max(0) as i64;
     match days {
-        0 => "сегодня".into(),
-        1 => "вчера".into(),
-        2..=6 => format!("{days}{NBSP}дн. назад"),
-        7..=30 => format!("{}{NBSP}нед. назад", days / 7),
-        _ => format!("{}{NBSP}мес. назад", days / 30),
+        0 => t!("сегодня", "today").into(),
+        1 => t!("вчера", "yesterday").into(),
+        2..=6 => tf!("{days}{NBSP}дн. назад", "{days}{NBSP}days ago"),
+        7..=30 => {
+            let w = days / 7;
+            let wk = if w == 1 { "week" } else { "weeks" };
+            tf!("{w}{NBSP}нед. назад", "{w}{NBSP}{wk} ago")
+        }
+        _ => {
+            let m = days / 30;
+            let mo = if m == 1 { "month" } else { "months" };
+            tf!("{m}{NBSP}мес. назад", "{m}{NBSP}{mo} ago")
+        }
     }
 }
 
@@ -936,31 +1069,39 @@ impl SystemStatus {
         self.storage_up
     }
 
-    /// «Сервер в порядке · ИИ: Claude · очередь: 1 черновик · фото: хранилище доступно».
+    /// «Сервер в порядке · ИИ: Claude · очередь: 1 черновик · фото: хранилище доступно» / «Server OK · AI: Claude ·
+    /// queue: 1 draft · photos: storage up».
     pub fn line(&self) -> String {
         let n = (self.queued + self.processing) as i64;
         let queue = if n == 0 {
-            "очередь пуста".to_string()
+            t!("очередь пуста", "queue empty").to_string()
         } else {
-            format!("очередь: {}", count(n, words::DRAFTS))
+            let drafts = count(n, words::DRAFTS);
+            tf!("очередь: {drafts}", "queue: {drafts}")
         };
         let photos = if self.storage_up {
-            "фото: хранилище доступно".to_string()
+            t!("фото: хранилище доступно", "photos: storage up").to_string()
         } else {
-            format!(
-                "фото: хранилище недоступно{}",
-                self.storage_error
-                    .as_deref()
-                    .map(|e| format!(" ({e})"))
-                    .unwrap_or_default()
+            let why = self
+                .storage_error
+                .as_deref()
+                .map(|e| format!(" ({e})"))
+                .unwrap_or_default();
+            tf!(
+                "фото: хранилище недоступно{why}",
+                "photos: storage down{why}"
             )
         };
         let head = if self.ok() {
-            "Сервер в порядке"
+            t!("Сервер в порядке", "Server OK")
         } else {
-            "Сервер с ошибками"
+            t!("Сервер с ошибками", "Server has errors")
         };
-        format!("{head} · ИИ: {} · {queue} · {photos}", self.llm)
+        let llm = &self.llm;
+        tf!(
+            "{head} · ИИ: {llm} · {queue} · {photos}",
+            "{head} · AI: {llm} · {queue} · {photos}"
+        )
     }
 }
 
@@ -1040,23 +1181,24 @@ pub struct Invite {
 }
 
 impl Invite {
-    /// «Мама», «Без имени».
+    /// «Мама», «Без имени» / «No name».
     pub fn title(&self) -> String {
         if self.name.trim().is_empty() {
-            "Без имени".into()
+            t!("Без имени", "No name").into()
         } else {
             self.name.trim().to_string()
         }
     }
 
-    /// «до 2 января · админ», «до 2 января 2027 · новый вход».
+    /// «до 2 января · админ», «до 2 января 2027 · новый вход» / «until January 2 · admin · new sign-in».
     pub fn line(&self, today: Date) -> String {
-        let mut parts = vec![format!("до {}", fmt::date_long(self.expires, today.year()))];
+        let until = fmt::date_long(self.expires, today.year());
+        let mut parts = vec![tf!("до {until}", "until {until}")];
         if self.admin {
-            parts.push("админ".into());
+            parts.push(t!("админ", "admin").into());
         }
         if self.second_device {
-            parts.push("новый вход".into());
+            parts.push(t!("новый вход", "new sign-in").into());
         }
         parts.join(" · ")
     }
@@ -1075,15 +1217,21 @@ impl CreatedInvite {
     /// What «Поделиться ссылкой» sends: the link, and the code for when the link does not open the app.
     pub fn share_text(&self, server: &str, today: Date) -> String {
         let what = if self.invite.second_device {
-            format!("Вход в твой аккаунт на «{server}»")
+            tf!(
+                "Вход в твой аккаунт на «{server}»",
+                "Sign-in to your account on “{server}”"
+            )
         } else {
-            format!("Приглашение в «{server}»")
+            tf!("Приглашение в «{server}»", "An invite to “{server}”")
         };
-        format!(
-            "{what}: {}\nКод: {} — действует до {}, один раз.",
-            self.join_url,
-            self.code,
-            fmt::date_long(self.invite.expires, today.year())
+        let (url, code, until) = (
+            &self.join_url,
+            &self.code,
+            fmt::date_long(self.invite.expires, today.year()),
+        );
+        tf!(
+            "{what}: {url}\nКод: {code} — действует до {until}, один раз.",
+            "{what}: {url}\nCode: {code}, valid once, until {until}."
         )
     }
 }
@@ -1133,200 +1281,319 @@ pub fn clock(t: ClockTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::with_locale;
     use jiff::civil::date;
 
     const TODAY: Date = date(2026, 12, 26);
 
     #[test]
     fn the_first_step_says_what_is_wrong_in_ty() {
-        let e = validate_about(&Profile::default());
-        assert_eq!(e.sex, Some(ERR_SEX));
-        assert_eq!(e.age, Some(ERR_AGE));
-        assert_eq!(e.height, Some(ERR_HEIGHT));
-        assert_eq!(e.weight, Some(ERR_WEIGHT));
-        let mut p = Profile {
-            sex: Some(Sex::Female),
-            age: Some(9),
-            height_cm: Some(99),
-            weight_kg: Some(301.0),
-            ..Profile::default()
-        };
-        let e = validate_about(&p);
-        assert_eq!(
-            (e.sex, e.age, e.height, e.weight),
-            (None, Some(ERR_AGE), Some(ERR_HEIGHT), Some(ERR_WEIGHT))
-        );
-        p.age = Some(100);
-        p.height_cm = Some(250);
-        p.weight_kg = Some(30.0);
-        assert!(!validate_about(&p).any());
-        assert_eq!(parse_int(" 41 "), Some(41));
-        assert_eq!(parse_int("4a"), None);
-        assert_eq!(parse_decimal("84,5"), Some(84.5));
-        assert_eq!(parse_decimal("84.5"), Some(84.5));
-        assert_eq!(parse_decimal(""), None);
-        assert!(derive(&Profile::default()).is_none());
+        with_locale(Locale::Ru, || {
+            let e = validate_about(&Profile::default());
+            assert_eq!(e.sex, Some(err_sex()));
+            assert_eq!(e.age, Some(err_age()));
+            assert_eq!(e.height, Some(err_height()));
+            assert_eq!(e.weight, Some(err_weight()));
+            let mut p = Profile {
+                sex: Some(Sex::Female),
+                age: Some(9),
+                height_cm: Some(99),
+                weight_kg: Some(301.0),
+                ..Profile::default()
+            };
+            let e = validate_about(&p);
+            assert_eq!(
+                (e.sex, e.age, e.height, e.weight),
+                (
+                    None,
+                    Some(err_age()),
+                    Some(err_height()),
+                    Some(err_weight())
+                )
+            );
+            p.age = Some(100);
+            p.height_cm = Some(250);
+            p.weight_kg = Some(30.0);
+            assert!(!validate_about(&p).any());
+            assert_eq!(parse_int(" 41 "), Some(41));
+            assert_eq!(parse_int("4a"), None);
+            assert_eq!(parse_decimal("84,5"), Some(84.5));
+            assert_eq!(parse_decimal("84.5"), Some(84.5));
+            assert_eq!(parse_decimal(""), None);
+            assert!(derive(&Profile::default()).is_none());
+        });
     }
 
     #[test]
     fn goals_and_activities_read_as_in_the_bot() {
-        let chips: Vec<String> = Goal::ALL.iter().map(|g| g.chip()).collect();
-        assert_eq!(
-            chips,
-            vec![
-                "Похудеть мягко \u{2212}10\u{00A0}%",
-                "Похудеть \u{2212}15\u{00A0}%",
-                "Похудеть быстро \u{2212}25\u{00A0}%",
-                "Держать вес",
-                "Набрать +10\u{00A0}%",
-            ]
-        );
-        assert_eq!(Goal::Lose.short(), "похудеть \u{2212}15\u{00A0}%");
-        assert_eq!(factor_text(1.725), "×1,725");
-        assert_eq!(factor_text(1.2), "×1,2");
-        assert_eq!(activity_of(1.4).word, "Лёгкий");
-        assert_eq!(activity_of(1.55).word, "Средний");
-        assert_eq!(activity_of(1.9).word, "Очень высокий");
-        assert_eq!(signed_percent(-15), "\u{2212}15\u{00A0}%");
-        assert_eq!(signed_percent(10), "+10\u{00A0}%");
+        with_locale(Locale::Ru, || {
+            let chips: Vec<String> = Goal::ALL.iter().map(|g| g.chip()).collect();
+            assert_eq!(
+                chips,
+                vec![
+                    "Похудеть мягко \u{2212}10\u{00A0}%",
+                    "Похудеть \u{2212}15\u{00A0}%",
+                    "Похудеть быстро \u{2212}25\u{00A0}%",
+                    "Держать вес",
+                    "Набрать +10\u{00A0}%",
+                ]
+            );
+            assert_eq!(Goal::Lose.short(), "похудеть \u{2212}15\u{00A0}%");
+            assert_eq!(factor_text(1.725), "×1,725");
+            assert_eq!(factor_text(1.2), "×1,2");
+            assert_eq!(&*activity_of(1.4).word, "Лёгкий");
+            assert_eq!(&*activity_of(1.55).word, "Средний");
+            assert_eq!(&*activity_of(1.9).word, "Очень высокий");
+            assert_eq!(signed_percent(-15), "\u{2212}15\u{00A0}%");
+            assert_eq!(signed_percent(10), "+10\u{00A0}%");
+        });
     }
 
     #[test]
     fn the_bots_floors_of_fiber_and_water() {
-        assert_eq!(fiber_goal(2100), 29);
-        assert_eq!(fiber_goal(1500), 25);
-        assert_eq!(fiber_goal(0), 25);
-        assert_eq!(water_goal(84.0), 2700);
-        assert_eq!(water_goal(40.0), 1500);
-        assert_eq!(water_goal(0.0), 2000);
+        with_locale(Locale::Ru, || {
+            assert_eq!(fiber_goal(2100), 29);
+            assert_eq!(fiber_goal(1500), 25);
+            assert_eq!(fiber_goal(0), 25);
+            assert_eq!(water_goal(84.0), 2700);
+            assert_eq!(water_goal(40.0), 1500);
+            assert_eq!(water_goal(0.0), 2000);
+        });
     }
 
     #[test]
     fn what_a_link_moves_agrees_in_number_and_gender() {
-        let base = LinkPreview {
-            telegram_name: "Саша".into(),
-            telegram_meals: 412,
-            telegram_since: Some(date(2025, 3, 3)),
-            app_meals: 0,
-            app_water: 1,
-            app_activities: 0,
-            app_receipts: 0,
-        };
-        assert_eq!(
-            base.found(TODAY),
-            "Нашёл дневник «Саша»: 412\u{00A0}приёмов пищи с 3\u{00A0}марта 2025, профиль, норма и банк."
-        );
-        assert_eq!(
-            base.moving().unwrap(),
-            "Из приложения туда переедет 1\u{00A0}запись воды, сделанная до привязки."
-        );
-        let one_meal = LinkPreview {
-            app_meals: 21,
-            app_water: 0,
-            ..base.clone()
-        };
-        assert_eq!(
-            one_meal.moving().unwrap(),
-            "Из приложения туда переедет 21\u{00A0}приём, сделанный до привязки."
-        );
-        let several = LinkPreview {
-            app_meals: 1,
-            app_water: 0,
-            app_activities: 2,
-            app_receipts: 5,
-            ..base.clone()
-        };
-        assert_eq!(
-            several.moving().unwrap(),
-            "Из приложения туда переедут 1\u{00A0}приём, 2\u{00A0}тренировки и 5\u{00A0}чеков, сделанные до привязки."
-        );
-        let none = LinkPreview {
-            app_water: 0,
-            ..base
-        };
-        assert_eq!(none.moving(), None);
-        assert!(LinkError::Invalid.message().starts_with("Ключ устарел"));
-        assert_eq!(
-            LinkError::AlreadyLinked.message(),
-            "Этот Telegram уже привязан к другому аккаунту."
-        );
+        with_locale(Locale::Ru, || {
+            let base = LinkPreview {
+                telegram_name: "Саша".into(),
+                telegram_meals: 412,
+                telegram_since: Some(date(2025, 3, 3)),
+                app_meals: 0,
+                app_water: 1,
+                app_activities: 0,
+                app_receipts: 0,
+            };
+            assert_eq!(
+                base.found(TODAY),
+                "Нашёл дневник «Саша»: 412\u{00A0}приёмов пищи с 3\u{00A0}марта 2025, профиль, норма и банк."
+            );
+            assert_eq!(
+                base.moving().unwrap(),
+                "Из приложения туда переедет 1\u{00A0}запись воды, сделанная до привязки."
+            );
+            let one_meal = LinkPreview {
+                app_meals: 21,
+                app_water: 0,
+                ..base.clone()
+            };
+            assert_eq!(
+                one_meal.moving().unwrap(),
+                "Из приложения туда переедет 21\u{00A0}приём, сделанный до привязки."
+            );
+            let several = LinkPreview {
+                app_meals: 1,
+                app_water: 0,
+                app_activities: 2,
+                app_receipts: 5,
+                ..base.clone()
+            };
+            assert_eq!(
+                several.moving().unwrap(),
+                "Из приложения туда переедут 1\u{00A0}приём, 2\u{00A0}тренировки и 5\u{00A0}чеков, сделанные до привязки."
+            );
+            let none = LinkPreview {
+                app_water: 0,
+                ..base
+            };
+            assert_eq!(none.moving(), None);
+            assert!(LinkError::Invalid.message().starts_with("Ключ устарел"));
+            assert_eq!(
+                LinkError::AlreadyLinked.message(),
+                "Этот Telegram уже привязан к другому аккаунту."
+            );
+        });
     }
 
     #[test]
     fn zones_read_as_cities_with_their_offset() {
-        let z = Zone {
-            iana: "Europe/Berlin".into(),
-            follows_phone: true,
-        };
-        assert_eq!(zone_label(&z, TODAY), "Берлин, UTC+1 · как на телефоне");
-        assert_eq!(zone_offset("Europe/Moscow", TODAY), "UTC+3");
-        assert_eq!(zone_offset("Europe/London", TODAY), "UTC+0");
-        assert_eq!(zone_offset("America/New_York", TODAY), "UTC\u{2212}5");
-        assert_eq!(zone_offset("Asia/Kolkata", TODAY), "UTC+5:30");
-        assert_eq!(zone_city("America/New_York"), "New York");
+        with_locale(Locale::Ru, || {
+            let z = Zone {
+                iana: "Europe/Berlin".into(),
+                follows_phone: true,
+            };
+            assert_eq!(zone_label(&z, TODAY), "Берлин, UTC+1 · как на телефоне");
+            assert_eq!(zone_offset("Europe/Moscow", TODAY), "UTC+3");
+            assert_eq!(zone_offset("Europe/London", TODAY), "UTC+0");
+            assert_eq!(zone_offset("America/New_York", TODAY), "UTC\u{2212}5");
+            assert_eq!(zone_offset("Asia/Kolkata", TODAY), "UTC+5:30");
+            assert_eq!(zone_city("America/New_York"), "New York");
+        });
     }
 
     #[test]
     fn invites_read_as_who_and_until_when() {
-        let i = Invite {
-            id: 3,
-            name: "Мама".into(),
-            admin: false,
-            expires: date(2027, 1, 2),
-            second_device: false,
-        };
-        assert_eq!(i.title(), "Мама");
-        assert_eq!(i.line(TODAY), "до 2\u{00A0}января 2027");
-        let a = Invite {
-            name: " ".into(),
-            admin: true,
-            second_device: true,
-            expires: date(2026, 12, 30),
-            ..i.clone()
-        };
-        assert_eq!(a.title(), "Без имени");
-        assert_eq!(a.line(TODAY), "до 30\u{00A0}декабря · админ · новый вход");
-        let c = CreatedInvite {
-            invite: i,
-            code: "K7QM-3XPV-9DNA".into(),
-            join_url: "https://hvatit.example.org/join#code=K7QM-3XPV-9DNA".into(),
-        };
-        let t = c.share_text("Семейный дневник", TODAY);
-        assert!(t.starts_with(
-            "Приглашение в «Семейный дневник»: https://hvatit.example.org/join#code="
-        ));
-        assert!(t.contains("Код: K7QM-3XPV-9DNA — действует до 2\u{00A0}января 2027, один раз."));
-        // A new login into an account: said as such.
-        let again = CreatedInvite {
-            invite: Invite {
+        with_locale(Locale::Ru, || {
+            let i = Invite {
+                id: 3,
+                name: "Мама".into(),
+                admin: false,
+                expires: date(2027, 1, 2),
+                second_device: false,
+            };
+            assert_eq!(i.title(), "Мама");
+            assert_eq!(i.line(TODAY), "до 2\u{00A0}января 2027");
+            let a = Invite {
+                name: " ".into(),
+                admin: true,
                 second_device: true,
-                ..c.invite.clone()
-            },
-            ..c
-        };
-        assert!(
-            again
-                .share_text("Семейный дневник", TODAY)
-                .starts_with("Вход в твой аккаунт на «Семейный дневник»: https://")
-        );
-        assert!(InviteFor::Me.existing() && !InviteFor::New.existing());
+                expires: date(2026, 12, 30),
+                ..i.clone()
+            };
+            assert_eq!(a.title(), "Без имени");
+            assert_eq!(a.line(TODAY), "до 30\u{00A0}декабря · админ · новый вход");
+            let c = CreatedInvite {
+                invite: i,
+                code: "K7QM-3XPV-9DNA".into(),
+                join_url: "https://hvatit.example.org/join#code=K7QM-3XPV-9DNA".into(),
+            };
+            let t = c.share_text("Семейный дневник", TODAY);
+            assert!(t.starts_with(
+                "Приглашение в «Семейный дневник»: https://hvatit.example.org/join#code="
+            ));
+            assert!(
+                t.contains("Код: K7QM-3XPV-9DNA — действует до 2\u{00A0}января 2027, один раз.")
+            );
+            // A new login into an account: said as such.
+            let again = CreatedInvite {
+                invite: Invite {
+                    second_device: true,
+                    ..c.invite.clone()
+                },
+                ..c
+            };
+            assert!(
+                again
+                    .share_text("Семейный дневник", TODAY)
+                    .starts_with("Вход в твой аккаунт на «Семейный дневник»: https://")
+            );
+            assert!(InviteFor::Me.existing() && !InviteFor::New.existing());
+        });
     }
 
     #[test]
     fn small_words() {
-        assert_eq!(month_name(12), "декабрь");
-        assert_eq!(clock(ClockTime::new(9, 0)), "9:00");
-        assert_eq!(clock(ClockTime::new(21, 30)), "21:30");
-        assert_eq!(ago_days(date(2026, 12, 19), TODAY), "1\u{00A0}нед. назад");
-        assert_eq!(ago_days(date(2026, 12, 25), TODAY), "вчера");
-        assert_eq!(ago_days(date(2026, 12, 23), TODAY), "3\u{00A0}дн. назад");
-        assert_eq!(
-            When {
-                day: date(2026, 12, 22),
-                at: Clock::hm(10, 5)
-            }
-            .label(TODAY),
-            "вт, 22\u{00A0}дек, 10:05"
-        );
+        with_locale(Locale::Ru, || {
+            assert_eq!(month_name(12), "декабрь");
+            assert_eq!(clock(ClockTime::new(9, 0)), "9:00");
+            assert_eq!(clock(ClockTime::new(21, 30)), "21:30");
+            assert_eq!(ago_days(date(2026, 12, 19), TODAY), "1\u{00A0}нед. назад");
+            assert_eq!(ago_days(date(2026, 12, 25), TODAY), "вчера");
+            assert_eq!(ago_days(date(2026, 12, 23), TODAY), "3\u{00A0}дн. назад");
+            assert_eq!(
+                When {
+                    day: date(2026, 12, 22),
+                    at: Clock::hm(10, 5)
+                }
+                .label(TODAY),
+                "вт, 22\u{00A0}дек, 10:05"
+            );
+        });
+    }
+
+    #[test]
+    fn the_account_lines_read_in_english() {
+        with_locale(Locale::En, || {
+            let chips: Vec<String> = Goal::ALL.iter().map(|g| g.chip()).collect();
+            assert_eq!(
+                chips,
+                vec![
+                    "Lose slowly \u{2212}10%",
+                    "Lose weight \u{2212}15%",
+                    "Lose fast \u{2212}25%",
+                    "Maintain",
+                    "Gain +10%",
+                ]
+            );
+            assert_eq!(factor_text(1.725), "×1.725");
+            assert_eq!(&*activity_of(1.4).word, "Light");
+            assert_eq!(
+                activity_of(1.4).example.to_string(),
+                "walks, 1–2\u{00A0}workouts a week"
+            );
+            assert_eq!(Sex::Female.label(), "Female");
+            let p = Profile {
+                sex: Some(Sex::Male),
+                age: Some(41),
+                height_cm: Some(180),
+                weight_kg: Some(84.0),
+                pal: 1.4,
+                goal: Some(Goal::Lose),
+                weight_from_health: false,
+            };
+            assert_eq!(
+                p.line(),
+                "180\u{00A0}cm · 84\u{00A0}kg · 41\u{00A0}years · lose weight \u{2212}15%"
+            );
+            let d = derive(&p).unwrap();
+            assert!(d.bmr_line().starts_with("BMR 1,"), "{}", d.bmr_line());
+            assert!(d.bmr_line().contains("× 1.4 (light) = burn "));
+            assert!(
+                d.goal_line().0.starts_with("Burn ")
+                    && d.goal_line().0.contains("15% (lose weight) = ")
+            );
+            assert_eq!(d.water_note(), "33\u{00A0}ml per kg");
+            assert_eq!(err_age(), "Age: from 10 to 100\u{00A0}years.");
+            let z = Zone {
+                iana: "Europe/Moscow".into(),
+                follows_phone: true,
+            };
+            assert_eq!(zone_label(&z, TODAY), "Moscow, UTC+3 · same as the phone");
+            let link = LinkPreview {
+                telegram_name: "Sasha".into(),
+                telegram_meals: 412,
+                telegram_since: Some(date(2025, 3, 3)),
+                app_meals: 1,
+                app_water: 2,
+                app_activities: 0,
+                app_receipts: 0,
+            };
+            assert_eq!(
+                link.found(TODAY),
+                "Found Sasha's diary: 412\u{00A0}meals since March\u{00A0}3, 2025, the profile, targets and bank."
+            );
+            assert_eq!(
+                link.moving().unwrap(),
+                "Also moving over: 1\u{00A0}meal and 2\u{00A0}water entries you added in the app before linking."
+            );
+            assert_eq!(
+                LinkError::TooMany.message(),
+                "Too many tries. Wait a minute."
+            );
+            assert_eq!(ago_days(date(2026, 12, 19), TODAY), "1\u{00A0}week ago");
+            assert_eq!(month_name(12), "December");
+            let i = Invite {
+                id: 3,
+                name: String::new(),
+                admin: true,
+                expires: date(2027, 1, 2),
+                second_device: true,
+            };
+            assert_eq!(i.title(), "No name");
+            assert_eq!(
+                i.line(TODAY),
+                "until January\u{00A0}2, 2027 · admin · new sign-in"
+            );
+            let status = SystemStatus {
+                storage_up: false,
+                storage_error: Some("timeout".into()),
+                llm: "Claude".into(),
+                queued: 1,
+                processing: 0,
+            };
+            assert_eq!(
+                status.line(),
+                "Server has errors · AI: Claude · queue: 1\u{00A0}draft · photos: storage down (timeout)"
+            );
+        });
     }
 }

@@ -18,11 +18,11 @@ use crate::{
         surface::{card, plate_art},
         text,
     },
-    design::{BODY, BODY_M, CAPTION, H1, H3, LABEL, look},
+    design::{BODY, BODY_M, CAPTION, H1, LABEL, look},
     icons::{Ic, icon},
     marks,
     screens::{
-        onboarding::kit::{self, bottom, note, screen, top},
+        onboarding::kit::{self, bottom, note, screen_with, top},
         settings::account::{AccountStore, Busy},
     },
     shell::{Env, routes::Route},
@@ -73,8 +73,8 @@ impl AccessScreen {
             .justify_end()
             .cursor_pointer()
             .role(Role::Button)
-            .aria_label("Выйти")
-            .child(text(&l, LABEL, l.p.ink2, "Выйти"))
+            .aria_label(t!("Выйти", "Sign out"))
+            .child(text(&l, LABEL, l.p.ink2, t!("Выйти", "Sign out")))
             .child(marks::mark("access-logout"))
             .on_click(move |_, _, cx| account.update(cx, |a, cx| a.sign_out(cx)))
             .into_any_element()
@@ -94,7 +94,8 @@ impl Render for AccessScreen {
             (a.is_busy(Busy::Access), a.device.telegram)
         };
         let account = self.account.clone();
-        let signed_in_line = (!signed_in.is_empty()).then(|| format!("Вошёл как {signed_in}"));
+        let signed_in_line = (!signed_in.is_empty())
+            .then(|| tf!("Вошёл как {signed_in}", "Signed in as {signed_in}"));
 
         if self.blocked {
             let body = col()
@@ -103,42 +104,47 @@ impl Render for AccessScreen {
                 .pt(px(18.))
                 .child(
                     row()
-                        .gap(px(10.))
-                        .child(icon(Ic::Lock, 24., p.bad_ink))
-                        .child(text(&l, H3, p.ink, "Доступ закрыт")),
+                        .justify_center()
+                        .pt(px(8.))
+                        .pb(px(22.))
+                        .child(plate_art(&l, Ic::Lock, 150.)),
                 )
+                .child(text(&l, H1, p.ink, t!("Доступ закрыт", "Access revoked")))
                 .child(
                     text(
                         &l,
                         BODY,
                         p.ink2,
-                        "Администратор закрыл доступ. Если это ошибка — напиши ему; дневник никуда не делся.",
+                        t!(
+                            "Администратор закрыл доступ. Если это ошибка — напиши ему; дневник никуда не делся.",
+                            "An admin revoked your access. If that's a mistake, write to them: your diary is still there."
+                        ),
                     )
                     .mt(px(10.)),
-                )
-                .child(
-                    bottom(cx, 20., 44.)
-                        .child(
-                            Btn::new("access-logout-btn", BtnKind::Secondary, BtnSize::L)
-                                .label("Выйти")
-                                .icon(Ic::LogOut)
-                                .block()
-                                .mark("access-logout")
-                                .on_click(move |_, _, cx| {
-                                    account.update(cx, |a, cx| a.sign_out(cx))
-                                }),
-                        )
-                        .children(signed_in_line.map(|s| note(&l, s))),
                 );
-            return screen("access", &l, top(&l, None, "", None), body, cx);
+            let foot = bottom(cx, 20., 44.)
+                .child(
+                    Btn::new("access-logout-btn", BtnKind::Secondary, BtnSize::L)
+                        .label(t!("Выйти", "Sign out"))
+                        .icon(Ic::LogOut)
+                        .block()
+                        .mark("access-logout")
+                        .on_click(move |_, _, cx| account.update(cx, |a, cx| a.sign_out(cx))),
+                )
+                .children(signed_in_line.map(|s| note(&l, s)));
+            return screen_with("access", &l, top(&l, None, "", None), body, foot, cx);
         }
 
         let first = if name.is_empty() {
-            "Заявка у администратора — обычно он отвечает в тот же день. Как откроет, пришлю уведомление."
-                .to_string()
+            t!(
+                "Заявка у администратора — обычно он отвечает в тот же день. Как откроет, пришлю уведомление.",
+                "Your request is with the admin, who usually answers the same day. I'll notify you once you're in."
+            )
+            .to_string()
         } else {
-            format!(
-                "{name}, заявка у администратора — обычно он отвечает в тот же день. Как откроет, пришлю уведомление."
+            tf!(
+                "{name}, заявка у администратора — обычно он отвечает в тот же день. Как откроет, пришлю уведомление.",
+                "{name}, your request is with the admin, who usually answers the same day. I'll notify you once you're in."
             )
         };
         let nav = self.env.nav.clone();
@@ -151,17 +157,20 @@ impl Render for AccessScreen {
                 row()
                     .gap(px(10.))
                     .child(icon(Ic::KeyRound, 20., p.accent_ink))
-                    .child(text(&l, BODY_M, p.ink, "Есть ключ из Telegram?")),
+                    .child(text(&l, BODY_M, p.ink, t!("Есть ключ из Telegram?", "Got a key from Telegram?"))),
             )
             .child(text(
                 &l,
                 CAPTION,
                 p.ink2,
-                "Напиши боту «Хватит жрать» /app — ключ откроет доступ сразу и перенесёт дневник.",
+                t!(
+                    "Напиши боту «Хватит жрать» /app — ключ откроет доступ сразу и перенесёт дневник.",
+                    "Send /app to the bot: the key opens access at once and brings your diary over."
+                ),
             ))
             .child(
                 Btn::new("access-key", BtnKind::Tint, BtnSize::S)
-                    .label("Ввести ключ")
+                    .label(t!("Ввести ключ", "Enter the key"))
                     .block()
                     .height(44.)
                     .mark("access-key")
@@ -182,25 +191,26 @@ impl Render for AccessScreen {
                     .pb(px(22.))
                     .child(plate_art(&l, Ic::Hourglass, 150.)),
             )
-            .child(text(&l, H1, p.ink, "Ждём, пока откроют доступ"))
+            .child(text(
+                &l,
+                H1,
+                p.ink,
+                t!("Ждём, пока откроют доступ", "Waiting for access"),
+            ))
             .child(text(&l, BODY, p.ink2, first).mt(px(10.)))
-            .children(key_card)
+            .children(key_card);
+        let foot = bottom(cx, 20., 44.)
             .child(
-                bottom(cx, 20., 44.)
-                    .child(
-                        Btn::new("access-recheck", BtnKind::Secondary, BtnSize::L)
-                            .label("Проверить ещё раз")
-                            .icon(Ic::RefreshCw)
-                            .block()
-                            .busy(checking)
-                            .mark("access-recheck")
-                            .on_click(move |_, _, cx| {
-                                account.update(cx, |a, cx| a.check_access(cx))
-                            }),
-                    )
-                    .children(signed_in_line.map(|s| note(&l, s))),
-            );
+                Btn::new("access-recheck", BtnKind::Secondary, BtnSize::L)
+                    .label(t!("Проверить ещё раз", "Check again"))
+                    .icon(Ic::RefreshCw)
+                    .block()
+                    .busy(checking)
+                    .mark("access-recheck")
+                    .on_click(move |_, _, cx| account.update(cx, |a, cx| a.check_access(cx))),
+            )
+            .children(signed_in_line.map(|s| note(&l, s)));
         let top_bar = top(&l, None, "", Some(self.logout_link(cx)));
-        screen("access", &l, top_bar, body, cx)
+        screen_with("access", &l, top_bar, body, foot, cx)
     }
 }

@@ -6,7 +6,7 @@
 //! `wait(what, secs, condition)`, `read`, `check`. Elements are found by their marks (`hz_ui::marks`). `hvatit
 //! --e2e <dir>` runs [`scenario`] against the mock stores and writes `<dir>/NN-<step>.png` and
 //! `<dir>/report.json` (written after every check and note, `"complete": true` once the run ended); it exits 0
-//! when every check passed. `HZ_E2E=account`, `food`, `server` run other flows on the mock; `HZ_E2E=live` points
+//! when every check passed. `HZ_E2E=account`, `deck`, `food`, `server`, `today`, `water`, `feedback`, `keyboard` run other flows on the mock; `HZ_E2E=live` points
 //! the same driver at a local backend ([`crate::e2e_live`]), `HZ_E2E=live-server` at a local backend to switch to
 //! and sign in on with an invite ([`crate::e2e_server`]),
 //! `HZ_E2E=live-prod` / `live-prod-full` at production with a test account (`crate::e2e_prod`, feature
@@ -413,8 +413,18 @@ pub fn run(dir: PathBuf, live: crate::LiveArgs) -> i32 {
                     Ok("account") => crate::e2e_account::scenario(run, cx).await,
                     // `HZ_E2E=food`: the inbox's swipes, the draft, the add sheets, the meal and the receipts.
                     Ok("food") => crate::e2e_food::scenario(run, cx).await,
+                    // `HZ_E2E=deck`: the movements of «Нашлось» and S16, as film strips.
+                    Ok("deck") => crate::e2e_food::film(run, cx).await,
                     // `HZ_E2E=server`: «Свой сервер», the invite entry, the admin's invites, «Сменить сервер».
                     Ok("server") => crate::e2e_server::scenario(run, cx).await,
+                    // `HZ_E2E=today`: the plate's picks, a draft confirmed and undone, its photo in flight.
+                    Ok("today") => crate::e2e_today::scenario(run, cx).await,
+                    // `HZ_E2E=water`: the water containers (ADR-0005): pours, the editor, the list, S19.
+                    Ok("water") => crate::e2e_water::scenario(run, cx).await,
+                    // `HZ_E2E=feedback`: «Сообщить о проблеме», the shake's question, the tour, the reports (ADR-0006).
+                    Ok("feedback") => crate::e2e_feedback::scenario(run, cx).await,
+                    // `HZ_E2E=keyboard`: the focused field and the action over the keyboard, Return, a failed save.
+                    Ok("keyboard") => crate::e2e_keyboard::scenario(run, cx).await,
                     _ => scenario(run, cx).await,
                 };
                 // `quit` ends the process with status 0 on macOS: exit ourselves.
@@ -458,11 +468,7 @@ async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
     if r.click("tab-inbox", cx).await {
         r.settle(5, cx).await;
         let dock = marks::bounds("confirm-all").is_some();
-        r.check(
-            "inbox: the dock «Подтвердить все»",
-            dock,
-            marks::names().join(","),
-        );
+        r.check("inbox: «Записать все»", dock, marks::names().join(","));
         r.shot("inbox", cx);
         if dock && r.click("confirm-all", cx).await {
             let held = r.read(cx, |env, cx| env.stores.inbox.read(cx).visible().len());
@@ -480,14 +486,18 @@ async fn scenario(mut r: Run, cx: &mut AsyncApp) -> bool {
             });
             r.check(
                 "toast «Записал 2 приёма · 983 ккал»",
-                toast.as_deref() == Some("Записал 2\u{00A0}приёма · 983\u{00A0}ккал"),
+                toast.as_deref()
+                    == Some(hz_core::t!(
+                        "Записал 2\u{00A0}приёма · 983\u{00A0}ккал",
+                        "Logged 2\u{00A0}meals · 983\u{00A0}kcal"
+                    )),
                 format!("{toast:?}"),
             );
             r.shot("confirmed-all", cx);
-            if r.click("toast-action", cx).await {
+            if r.click("S13-undo", cx).await {
                 let back = r.read(cx, |env, cx| env.stores.inbox.read(cx).visible().len());
                 r.check(
-                    "«Отменить» puts the cards back",
+                    "«Вернуть» puts the cards back",
                     back == 3,
                     format!("{back} visible"),
                 );

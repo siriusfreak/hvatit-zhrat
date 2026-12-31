@@ -20,7 +20,7 @@ use crate::{
     screens::{
         onboarding::{
             flow,
-            kit::{self, SRow, app_icon, bottom, centred, dots, rows, screen, top},
+            kit::{self, SRow, app_icon, bottom, centred, dots, rows, screen_with, top},
         },
         settings::account::{AccountEvent, AccountStore, Busy, Step, clock},
     },
@@ -66,30 +66,44 @@ pub fn meals_line(r: &ReminderSettings) -> String {
         .map(|m| clock(m.time))
         .collect();
     if times.is_empty() {
-        return "выключены".into();
+        return t!("выключены", "off").into();
     }
-    format!("{}, если ещё пусто", times.join(" · "))
+    let times = times.join(" · ");
+    tf!(
+        "{times}, если ещё пусто",
+        "{times}, if nothing's logged yet"
+    )
 }
 
 /// «в 12:00 и 18:00, если есть».
 pub fn drafts_line(r: &ReminderSettings) -> String {
     let times: Vec<String> = r.drafts_times.iter().map(|t| clock(*t)).collect();
     match times.as_slice() {
-        [] => "когда есть черновики".into(),
-        [one] => format!("в {one}, если есть"),
-        [rest @ .., last] => format!("в {} и {last}, если есть", rest.join(", ")),
+        [] => t!("когда есть черновики", "when there are drafts").into(),
+        [one] => tf!("в {one}, если есть", "at {one}, if there are any"),
+        [rest @ .., last] => {
+            let rest = rest.join(", ");
+            tf!(
+                "в {rest} и {last}, если есть",
+                "at {rest} and {last}, if there are any"
+            )
+        }
     }
 }
 
 /// «Ночью — тишина, 22:30–7:30. Время меняется в настройках.»
 pub fn quiet_line(r: &ReminderSettings) -> String {
     if r.quiet_from == r.quiet_to {
-        return "Время каждого напоминания меняется в настройках.".into();
+        return t!(
+            "Время каждого напоминания меняется в настройках.",
+            "You can change the time of each reminder in Settings."
+        )
+        .into();
     }
-    format!(
-        "Ночью — тишина, {}–{}. Время меняется в настройках.",
-        clock(r.quiet_from),
-        clock(r.quiet_to)
+    let (from, to) = (clock(r.quiet_from), clock(r.quiet_to));
+    tf!(
+        "Ночью — тишина, {from}–{to}. Время меняется в настройках.",
+        "Quiet at night, {from}–{to}. You can change the times in Settings."
     )
 }
 
@@ -105,7 +119,9 @@ impl NotificationsScreen {
         let subs = vec![
             cx.observe(&account, |_, _, cx| cx.notify()),
             cx.subscribe(&account, |this, _, ev: &AccountEvent, cx| {
-                if *ev == AccountEvent::NotificationsAnswered {
+                if *ev == AccountEvent::NotificationsAnswered
+                    && flow::on_top(&this.env, &Route::NotificationsPrimer, cx)
+                {
                     this.next(cx);
                 }
             }),
@@ -151,7 +167,7 @@ impl Render for NotificationsScreen {
             (
                 "drafts",
                 Ic::Images,
-                "Черновики ждут",
+                t!("Черновики ждут", "Drafts waiting"),
                 drafts_line(&r),
                 r.drafts,
                 |r, on| r.drafts = on,
@@ -159,7 +175,7 @@ impl Render for NotificationsScreen {
             (
                 "meals",
                 Ic::Utensils,
-                "Приёмы пищи",
+                t!("Приёмы пищи", "Meals"),
                 meals_line(&ReminderSettings {
                     meals: r
                         .meals
@@ -177,15 +193,21 @@ impl Render for NotificationsScreen {
             (
                 "water",
                 Ic::GlassWater,
-                "Вода",
-                format!("раз в {}, только если отстаёшь", count(2, words::HOURS)),
+                t!("Вода", "Water"),
+                {
+                    let every = count(2, words::HOURS);
+                    tf!(
+                        "раз в {every}, только если отстаёшь",
+                        "every {every}, only if you're behind"
+                    )
+                },
                 r.water,
                 |r, on| r.water = on,
             ),
             (
                 "summary",
                 Ic::Moon,
-                "Итог дня",
+                t!("Итог дня", "Daily summary"),
                 clock(r.summary_time),
                 r.summary,
                 |r, on| r.summary = on,
@@ -193,7 +215,7 @@ impl Render for NotificationsScreen {
             (
                 "weigh",
                 Ic::Scale,
-                "Утреннее взвешивание",
+                t!("Утреннее взвешивание", "Morning weigh-in"),
                 clock(r.weigh_in_time),
                 r.weigh_in,
                 |r, on| r.weigh_in = on,
@@ -247,41 +269,51 @@ impl Render for NotificationsScreen {
                     .gap(px(8.))
                     .child(notification_preview(
                         &l,
-                        "Обед?",
-                        "Одно фото — и обед в дневнике. Считать калории — моя работа.",
+                        t!("Обед?", "Lunch?"),
+                        t!(
+                            "Одно фото — и обед в дневнике. Считать калории — моя работа.",
+                            "One photo and your lunch is in the diary. Counting calories is my job."
+                        ),
                         "13:30",
                     ))
                     .child(notification_preview(
                         &l,
-                        "Черновики ждут",
-                        "Я разобрал фото: 2\u{00A0}черновика ждут твоего «да».",
+                        t!("Черновики ждут", "Drafts are waiting"),
+                        // The notification's own words (variant 1 of the reminders).
+                        &hz_core::reminders::drafts_body(2, 1),
                         "18:00",
                     )),
             )
-            .child(text(&l, H1, p.ink, "Напомню без занудства").mt(px(18.)))
-            .child(rows(&l, group).mt(px(12.)))
-            .child(text(&l, CAPTION, p.ink3, quiet_line(&r)).mt(px(10.)))
             .child(
-                bottom(cx, 20., 40.)
-                    .child(
-                        Btn::new("notifications-allow", BtnKind::Primary, BtnSize::L)
-                            .label("Разрешить уведомления")
-                            .icon(Ic::Bell)
-                            .block()
-                            .busy(busy)
-                            .mark("notifications-allow")
-                            .on_click(move |_, _, cx| {
-                                account.update(cx, |a, cx| a.request_notifications(cx))
-                            }),
-                    )
-                    .child(centred(
-                        Btn::new("notifications-none", BtnKind::Tertiary, BtnSize::M)
-                            .label("Без уведомлений")
-                            .mark("notifications-none")
-                            .on_click(none),
-                    )),
-            );
-        screen("notifications", &l, top_bar, body, cx)
+                text(
+                    &l,
+                    H1,
+                    p.ink,
+                    t!("Напомню без занудства", "Reminders, not nagging"),
+                )
+                .mt(px(18.)),
+            )
+            .child(rows(&l, group).mt(px(12.)))
+            .child(text(&l, CAPTION, p.ink3, quiet_line(&r)).mt(px(10.)));
+        let foot = bottom(cx, 20., 40.)
+            .child(
+                Btn::new("notifications-allow", BtnKind::Primary, BtnSize::L)
+                    .label(t!("Разрешить уведомления", "Allow notifications"))
+                    .icon(Ic::Bell)
+                    .block()
+                    .busy(busy)
+                    .mark("notifications-allow")
+                    .on_click(move |_, _, cx| {
+                        account.update(cx, |a, cx| a.request_notifications(cx))
+                    }),
+            )
+            .child(centred(
+                Btn::new("notifications-none", BtnKind::Tertiary, BtnSize::M)
+                    .label(t!("Без уведомлений", "No notifications"))
+                    .mark("notifications-none")
+                    .on_click(none),
+            ));
+        screen_with("notifications", &l, top_bar, body, foot, cx)
     }
 }
 
@@ -292,6 +324,14 @@ mod tests {
 
     #[test]
     fn the_lines_follow_the_settings() {
+        crate::i18n::with_locale(crate::i18n::Locale::Ru, the_lines_in_russian);
+    }
+
+    fn the_lines_in_russian() {
+        assert_eq!(
+            hz_core::reminders::drafts_body(2, 1),
+            "Я разобрал фото: 2\u{00A0}черновика ждут твоего «да»."
+        );
         let mut r = ReminderSettings::default();
         assert_eq!(meals_line(&r), "9:00 · 13:30 · 19:30, если ещё пусто");
         assert_eq!(drafts_line(&r), "в 12:00 и 18:00, если есть");
@@ -308,5 +348,25 @@ mod tests {
         assert_eq!(drafts_line(&r), "в 12:00, 15:00 и 18:00, если есть");
         r.meals.iter_mut().for_each(|m| m.enabled = false);
         assert_eq!(meals_line(&r), "выключены");
+    }
+
+    #[test]
+    fn the_lines_in_english() {
+        crate::i18n::with_locale(crate::i18n::Locale::En, || {
+            let mut r = ReminderSettings::default();
+            assert_eq!(
+                meals_line(&r),
+                "9:00 · 13:30 · 19:30, if nothing's logged yet"
+            );
+            assert_eq!(drafts_line(&r), "at 12:00 and 18:00, if there are any");
+            assert_eq!(
+                quiet_line(&r),
+                "Quiet at night, 22:30–7:30. You can change the times in Settings."
+            );
+            r.meals.iter_mut().for_each(|m| m.enabled = false);
+            assert_eq!(meals_line(&r), "off");
+            r.drafts_times.clear();
+            assert_eq!(drafts_line(&r), "when there are drafts");
+        });
     }
 }

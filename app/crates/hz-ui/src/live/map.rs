@@ -20,7 +20,7 @@ use crate::{
             Announcement, DayDraft, Formula, MacroKind, MacroMeter, MealRow, Movement, Plate,
             Today, Water,
         },
-        draft::{Draft, Item, Proposal, Question, Status},
+        draft::{Draft, DraftWater, Instant, Item, Join, Proposal, Question, Status},
     },
     screens::{
         bank::model::{self as bank_model, ActivityKind, Bank, BankDay, Credit, CreditSource},
@@ -118,7 +118,8 @@ fn kcal_of(m: Option<&pb::Macros>) -> f64 {
 /// Drinks are measured in millilitres on the cards («Чай с лимоном · 250 мл»).
 fn unit_of(name: &str) -> &'static str {
     let n = name.to_lowercase();
-    const DRINKS: [&str; 14] = [
+    // The names come from the server in the person's language: both lists.
+    const DRINKS: [&str; 30] = [
         "чай",
         "кофе",
         "капучино",
@@ -133,15 +134,31 @@ fn unit_of(name: &str) -> &'static str {
         "молоко",
         "вода",
         "лимонад",
+        "tea",
+        "coffee",
+        "cappuccino",
+        "latte",
+        "americano",
+        "espresso",
+        "cocoa",
+        "juice",
+        "compote",
+        "kefir",
+        "milk",
+        "water",
+        "lemonade",
+        "soda",
+        "smoothie",
+        "kombucha",
     ];
     let first = n
         .split(|c: char| !c.is_alphabetic())
         .find(|w| !w.is_empty())
         .unwrap_or("");
     if DRINKS.contains(&first) {
-        "мл"
+        fmt::units::ml()
     } else {
-        "г"
+        fmt::units::g()
     }
 }
 
@@ -175,6 +192,8 @@ pub struct DraftCtx<'a> {
 }
 
 pub fn proposal(m: &pb::Meal) -> Proposal {
+    let mut m = m.clone();
+    hz_core::patch::ensure_keys(&mut m);
     let conf = confidence(m.confidence);
     let kcal = round(kcal_of(m.totals.as_ref()));
     Proposal {
@@ -185,6 +204,10 @@ pub fn proposal(m: &pb::Meal) -> Proposal {
             .map(|i| {
                 let mut it = Item::new(&clean(&i.name), i.grams, round(kcal_of(i.macros.as_ref())));
                 it.unit = unit_of(&i.name);
+                it.key = i.key.clone();
+                it.kcal_exact = kcal_of(i.macros.as_ref());
+                it.macros = macros(i.macros.as_ref());
+                it.source = item_source(i.source);
                 it
             })
             .collect(),
@@ -192,7 +215,25 @@ pub fn proposal(m: &pb::Meal) -> Proposal {
         kcal_pm: spread(kcal, conf),
         macros: macros(m.totals.as_ref()),
         confidence: conf,
+        raw: Some(m),
     }
+}
+
+/// The instant patches of chips or answers (ADR-0004): those with an id; the rest ask the AI. An old server
+/// sends none: every chip asks the AI.
+pub fn instants(patches: &[pb::DraftPatch], n: usize) -> Vec<Option<Instant>> {
+    if patches.len() != n {
+        return vec![];
+    }
+    patches
+        .iter()
+        .map(|p| {
+            (!p.id.is_empty()).then(|| Instant {
+                patch: p.clone(),
+                kcal_after: round(kcal_of(p.totals.as_ref())),
+            })
+        })
+        .collect()
 }
 
 fn question(q: &pb::DraftQuestion) -> Question {
@@ -203,6 +244,7 @@ fn question(q: &pb::DraftQuestion) -> Question {
             .ok()
             .filter(|i| *i < q.options.len()),
         chosen: None,
+        option_patches: instants(&q.option_patches, q.options.len()),
     }
 }
 
@@ -253,7 +295,7 @@ pub fn draft(d: &pb::Draft, c: &DraftCtx) -> Option<Draft> {
             status_line: {
                 let l = clean(&d.status_line);
                 if l.is_empty() {
-                    "Смотрю фото…".into()
+                    t!("Смотрю фото…", "Looking at the photos…").into()
                 } else {
                     l
                 }
@@ -292,7 +334,7 @@ pub fn draft(d: &pb::Draft, c: &DraftCtx) -> Option<Draft> {
                 store: r
                     .map(|r| clean(&r.store))
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "Чек".into()),
+                    .unwrap_or_else(|| t!("Чек", "Receipt").into()),
                 positions: r.map(|r| r.items.len() as u32).unwrap_or(0),
                 total: r
                     .filter(|r| r.total > 0.)
@@ -308,12 +350,17 @@ pub fn draft(d: &pb::Draft, c: &DraftCtx) -> Option<Draft> {
         S::Confirmed | S::Rejected | S::Unspecified => return None,
     };
     let headline = (st == S::NeedsAnswer).then(|| {
+        // Which meal it is: the person's own words, when there are any; the question stands under them anyway.
+        let words = fmt::capitalize(&clean(&d.caption));
+        if !words.is_empty() {
+            return words;
+        }
         let from_ai = first_sentence(&d.agent_text);
         let q = d.question.as_ref().map(|q| first_sentence(&q.text));
         match (from_ai, q) {
             (a, _) if !a.is_empty() && a.chars().count() <= 60 => a,
             (_, Some(q)) if !q.is_empty() && q.chars().count() <= 60 => q,
-            _ => "Нужен ответ".into(),
+            _ => t!("Нужен ответ", "Needs an answer").into(),
         }
     });
     let auto_confirm_at = (c.auto_confirm_hours > 0 && d.confident && st == S::Ready).then(|| {
@@ -331,20 +378,42 @@ pub fn draft(d: &pb::Draft, c: &DraftCtx) -> Option<Draft> {
         to,
         // «только что»: the photos (or the words) are less than 2 minutes old.
         just_now: c.now_ms - last < 2 * 60_000,
+        split_days: d.split_days.clamp(0, 14) as u32,
         photo_count: photos.len() as u32,
         photos,
-        // NEEDS_ANSWER has no kcal and no «Подтвердить»; a re-run keeps the proposal for S16's faded items.
+        // NEEDS_ANSWER has no kcal and no «Записать»; a re-run keeps the proposal for S16's faded items.
         proposal: (has_proposal && st != S::NeedsAnswer)
             .then(|| d.proposal.as_ref().map(proposal))
             .flatten(),
         headline,
         refinements: d.refinements.iter().take(3).map(|r| clean(r)).collect(),
+        refinement_patches: {
+            let mut v = instants(&d.refinement_patches, d.refinements.len());
+            v.truncate(3);
+            v
+        },
         question: d.question.as_ref().map(question),
         auto_confirm_at,
         stale_before: None,
         added_photos: 0,
         recounted: assistant_turns >= 2,
         confirm_error: None,
+        joins: d
+            .joins
+            .iter()
+            .map(|j| Join {
+                id: j.client_group_id.clone(),
+                photos: j.photo_keys.iter().map(|k| k.clone().into()).collect(),
+                at: opt_ms(&j.at).map(|ms| local(ms, c.tz).1),
+            })
+            .collect(),
+        can_undo: d.can_undo,
+        water: d.water.as_ref().map(|w| DraftWater {
+            container_id: w.container_id,
+            name: clean(&w.container_name),
+            ml: w.ml,
+            water_only: w.water_only,
+        }),
     })
 }
 
@@ -367,11 +436,37 @@ pub fn with_eaten_at(mut d: Draft, src: &pb::Draft, at_ms: i64, tz: &TimeZone) -
     d
 }
 
+/// `GetRecipeContext` (and the remainder of `SuggestRecipe`): today's remainder rounded, the purchases cleaned.
+pub fn recipe_context(
+    remaining: Option<&pb::Macros>,
+    purchases: &[String],
+    targets_set: bool,
+) -> crate::screens::recipe::model::RecipeContext {
+    let m = remaining.cloned().unwrap_or_default();
+    crate::screens::recipe::model::RecipeContext {
+        targets_set,
+        kcal: round(m.kcal),
+        protein: round(m.protein_g),
+        fat: round(m.fat_g),
+        carbs: round(m.carbs_g),
+        fiber: round(m.fiber_g),
+        purchases: purchases
+            .iter()
+            .map(|p| clean(p))
+            .filter(|p| !p.is_empty())
+            .collect(),
+    }
+}
+
 /// A failed read as the screens show it (§9.19): offline or the server's words.
 pub fn load_error(e: &hz_core::api::ApiError) -> crate::stores::LoadError {
     crate::stores::LoadError {
         message: if e.is_offline() {
-            "Нет связи — не загрузилось. Проверь интернет или VPN.".into()
+            t!(
+                "Нет связи — не загрузилось. Проверь интернет или VPN.",
+                "No connection — it didn't load. Check your internet or VPN."
+            )
+            .into()
         } else {
             e.message.clone()
         },
@@ -380,7 +475,7 @@ pub fn load_error(e: &hz_core::api::ApiError) -> crate::stores::LoadError {
 }
 
 /// The rows of «Сегодня» (§9.13): today's open drafts (READY with a proposal, NEEDS_ANSWER) in time order; the
-/// screen shows three and counts the rest.
+/// screen shows two and counts the rest. A draft spread over days is here with today's share.
 pub fn day_drafts(drafts: &[Draft], today: Date) -> Vec<DayDraft> {
     let mut v: Vec<DayDraft> = drafts
         .iter()
@@ -388,6 +483,7 @@ pub fn day_drafts(drafts: &[Draft], today: Date) -> Vec<DayDraft> {
         .filter_map(|d| {
             let needs = d.status == Status::NeedsAnswer;
             let ready = d.status == Status::Ready && d.proposal.is_some();
+            let days = d.split_days.max(1);
             (needs || ready).then(|| DayDraft {
                 id: d.id,
                 version: d.version,
@@ -399,10 +495,20 @@ pub fn day_drafts(drafts: &[Draft], today: Date) -> Vec<DayDraft> {
                     .map(|p| p.title.clone())
                     .or_else(|| d.headline.clone())
                     .unwrap_or_default(),
-                kcal: d.proposal.as_ref().map(|p| p.kcal).unwrap_or(0),
+                kcal: d.proposal.as_ref().map(|p| d.share(p.kcal)).unwrap_or(0),
                 approximate: d.proposal.as_ref().is_some_and(|p| p.approximate()),
                 needs_answer: needs,
                 photo: d.photos.first().cloned(),
+                days,
+                macros: d.proposal.as_ref().map_or_else(Default::default, |p| {
+                    let part = |v: f64| v / days as f64;
+                    crate::model::Macros {
+                        protein: part(p.macros.protein),
+                        fat: part(p.macros.fat),
+                        carbs: part(p.macros.carbs),
+                        fiber: part(p.macros.fiber),
+                    }
+                }),
             })
         })
         .collect();
@@ -544,13 +650,13 @@ pub fn today(day: &pb::Day, c: &DayCtx) -> Today {
         let source = match credit {
             Some(a) if is_health(a.source) => {
                 let (_, at) = local(opt_ms(&a.done_at).unwrap_or(0), c.tz);
-                format!("из Здоровья, {}", at.list())
+                tf!("из Здоровья, {}", "from Health, {}", at.list())
             }
             Some(a) => {
                 let (_, at) = local(opt_ms(&a.done_at).unwrap_or(0), c.tz);
-                format!("вручную, {}", at.list())
+                tf!("вручную, {}", "manual, {}", at.list())
             }
-            None => "из Здоровья".into(),
+            None => t!("из Здоровья", "from Health").into(),
         };
         Movement {
             steps: day.steps as i64,
@@ -639,6 +745,28 @@ pub fn item_source(s: i32) -> ItemSource {
     }
 }
 
+/// A product of `SearchFoods` for S42 (None without a name).
+pub fn food(f: &pb::FoodSuggestion) -> Option<crate::screens::meal::model::Food> {
+    use crate::screens::meal::model::{Food, FoodSource};
+    let name = clean(&f.name);
+    if name.is_empty() {
+        return None;
+    }
+    Some(Food {
+        name,
+        brand: clean(&f.brand),
+        kcal_100: kcal_of(f.per_100g.as_ref()),
+        macros_100: macros(f.per_100g.as_ref()),
+        grams: if f.grams > 0. { f.grams } else { 100. },
+        source: match pb::FoodSource::try_from(f.source).unwrap_or(pb::FoodSource::Unspecified) {
+            pb::FoodSource::Purchase => FoodSource::Purchase,
+            pb::FoodSource::Openfoodfacts => FoodSource::OpenFoodFacts,
+            _ => FoodSource::History,
+        },
+        detail: clean(&f.detail),
+    })
+}
+
 /// A saved meal for S21/S22; `in_health`: written to Apple Health / Health Connect.
 pub fn meal(m: &pb::Meal, tz: &TimeZone, in_health: bool) -> Meal {
     let (day, at) = local(opt_ms(&m.eaten_at).unwrap_or(0), tz);
@@ -668,20 +796,20 @@ pub fn meal(m: &pb::Meal, tz: &TimeZone, in_health: bool) -> Meal {
         photos: m.photos.iter().map(|p| p.key.clone().into()).collect(),
         footnote: None,
         water: (m.water_ml > 0).then(|| MealWater {
-            with: format!("с {}", meal_instrumental(kind)),
+            with: meal_instrumental(kind).to_string(),
             ml: m.water_ml as i64,
         }),
         in_health,
     }
 }
 
-/// «с обедом».
+/// «с обедом» / «with lunch».
 fn meal_instrumental(m: MealType) -> &'static str {
     match m {
-        MealType::Breakfast => "завтраком",
-        MealType::Lunch => "обедом",
-        MealType::Dinner => "ужином",
-        MealType::Snack => "перекусом",
+        MealType::Breakfast => t!("с завтраком", "with breakfast"),
+        MealType::Lunch => t!("с обедом", "with lunch"),
+        MealType::Dinner => t!("с ужином", "with dinner"),
+        MealType::Snack => t!("с перекусом", "with a snack"),
     }
 }
 
@@ -704,6 +832,7 @@ pub fn meal_items_pb(m: &Meal) -> Vec<pb::MealItem> {
                 ItemSource::OpenFoodFacts => pb::ItemSource::Openfoodfacts,
                 ItemSource::User => pb::ItemSource::User,
             } as i32,
+            key: String::new(),
         })
         .collect()
 }
@@ -723,6 +852,20 @@ pub fn repeat_text(m: &pb::Meal) -> String {
     }
 }
 
+/// The container of a water entry (ADR-0005): None without one (or a container without a name).
+fn poured_of(e: &pb::WaterEntry) -> Option<crate::screens::water::model::Poured> {
+    let name = clean(&e.container_name);
+    (e.container_id != 0 && !name.is_empty()).then(|| crate::screens::water::model::Poured {
+        container_id: e.container_id,
+        name,
+        fraction: if e.fraction.is_finite() {
+            e.fraction.max(0.)
+        } else {
+            0.
+        },
+    })
+}
+
 /// «Сегодня выпито» (`GetWater`): `meals` names the meals of the day the water came with.
 pub fn water_entries(
     w: &pb::WaterDay,
@@ -738,7 +881,7 @@ pub fn water_entries(
                 let (title, meal) = meals
                     .get(&e.meal_id)
                     .map(|(t, m)| (t.clone(), Some(*m)))
-                    .unwrap_or_else(|| ("Вода с едой".into(), None));
+                    .unwrap_or_else(|| (t!("Вода с едой", "Water with a meal").into(), None));
                 WaterEntry {
                     id: e.id,
                     at,
@@ -746,20 +889,27 @@ pub fn water_entries(
                     title,
                     source: WaterSource::Meal,
                     meal,
+                    poured: poured_of(e),
                 }
             } else {
                 let health = is_health(e.source);
+                let poured = poured_of(e);
                 WaterEntry {
                     id: e.id,
                     at,
                     ml,
-                    title: manual_title(ml),
+                    // From a container: its name (ADR-0005), else a name by the size.
+                    title: poured
+                        .as_ref()
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| manual_title(ml)),
                     source: if health {
                         WaterSource::Health
                     } else {
                         WaterSource::Manual
                     },
                     meal: None,
+                    poured,
                 }
             }
         })
@@ -768,14 +918,15 @@ pub fn water_entries(
 
 // ---------------------------------------------------------------- receipts
 
+/// A receipt line's unit (the server's: «кг», «г», «л», «мл», «уп», «шт») in the current language.
 fn unit_static(u: &str) -> &'static str {
     match u.trim() {
-        "кг" => "кг",
-        "г" => "г",
-        "л" => "л",
-        "мл" => "мл",
-        "уп" => "уп",
-        _ => "шт",
+        "кг" | "kg" => fmt::units::kg(),
+        "г" | "g" => fmt::units::g(),
+        "л" | "l" | "L" => fmt::units::l(),
+        "мл" | "ml" => fmt::units::ml(),
+        "уп" | "pk" => t!("уп", "pk"),
+        _ => t!("шт", "pc"),
     }
 }
 
@@ -971,7 +1122,7 @@ pub fn report(
     let last_label = |i: usize| {
         let (bf, bt) = spans[i];
         if bt >= today {
-            "сегодня".to_string()
+            t!("сегодня", "today").to_string()
         } else {
             fmt::date_short(if r.weekly { bf } else { bt })
         }
@@ -1273,8 +1424,9 @@ pub fn bank(
         ))
     } else if spread_days > 0 {
         let total = b.total_kcal as i64;
-        Some(format!(
+        Some(tf!(
             "Разложили поровну на {}: по {} в день.",
+            "Spread evenly over {}: {} a day.",
             fmt::count(spread_days as i64, fmt::words::DAYS),
             fmt::signed((total as f64 / spread_days as f64).round() as i64)
         ))
@@ -1292,7 +1444,11 @@ pub fn bank(
     }
     days.sort_by_key(|d| d.date);
     let note = (skip == Some(pb::CarrySkip::IncompleteDay)).then(|| {
-        "Вчера одна запись — похоже, день записан не полностью: недобор не переношу.".to_string()
+        t!(
+            "Вчера одна запись — похоже, день записан не полностью: недобор не переношу.",
+            "Just one entry yesterday — looks like the day wasn't fully logged, so I'm not carrying the shortfall."
+        )
+        .to_string()
     });
     Bank {
         norm,
@@ -1533,7 +1689,11 @@ pub fn user(u: &pb::UserUsage, me: (i64, bool), tz: &TimeZone) -> account::User 
     let name = {
         let n = clean(&u.display_name);
         let n = if n.is_empty() { u.username.clone() } else { n };
-        if is_me { format!("{n} (ты)") } else { n }
+        if is_me {
+            tf!("{n} (ты)", "{n} (you)")
+        } else {
+            n
+        }
     };
     let handle = if u.username.is_empty() {
         String::new()
@@ -1565,7 +1725,7 @@ pub fn system(s: &pb::GetSystemStatusResponse) -> account::SystemStatus {
         llm: match s.llm_provider.as_str() {
             "claude" => "Claude".into(),
             "tokenfactory" => "Token Factory".into(),
-            "" => "нет".into(),
+            "" => t!("нет", "none").into(),
             other => other.to_string(),
         },
         queued: s.drafts_queued.max(0) as u32,

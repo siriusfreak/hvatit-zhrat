@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
@@ -63,6 +64,19 @@ class MainActivity : GpuiActivity() {
         photosObserver = null
         NativeBridge.event(JSONObject().put("type", "lifecycle").put("state", "background"))
         super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // «Remove animations» and the developer option set it to 0; changed only outside the app.
+        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        NativeBridge.system(reduceMotion = scale == 0f)
+        ShakeBridge.resume(this)
+    }
+
+    override fun onPause() {
+        ShakeBridge.pause()
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -293,12 +307,21 @@ internal object SystemBars {
         applyAppearance(activity)
     }
 
-    /** Dark status and navigation bar icons on the light theme, light ones on the dark theme. */
+    /** What the page under the clock asks for (`app.status_bar`); null until the first one is drawn. */
+    private var light: Boolean? = null
+
+    /** Main thread. */
+    fun setLight(activity: Activity?, light: Boolean) {
+        this.light = light
+        if (activity != null) applyAppearance(activity)
+    }
+
+    /** Dark status and navigation bar icons on light pages, light ones on dark pages; by the system's theme at first. */
     fun applyAppearance(activity: Activity) {
         val night = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-            isAppearanceLightStatusBars = !night
+            isAppearanceLightStatusBars = !(light ?: night)
             isAppearanceLightNavigationBars = !night
         }
     }

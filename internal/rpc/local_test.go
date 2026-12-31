@@ -234,7 +234,7 @@ func TestLocalLoginEndToEnd(t *testing.T) {
 	}
 	trailer = nil
 	_, err = hzv1.NewProfileServiceClient(ts.conn).GetProfile(borisCtx, &hzv1.GetProfileRequest{}, grpc.Trailer(&trailer))
-	if status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != msgSessionBlocked {
+	if status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != msgSessionBlocked.RU {
 		t.Fatalf("a blocked person's session: %v", err)
 	}
 	if _, err := acct.GetMe(borisCtx, &hzv1.GetMeRequest{}); status.Code(err) != codes.Unauthenticated {
@@ -245,7 +245,7 @@ func TestLocalLoginEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := acct.GetMe(borisCtx, &hzv1.GetMeRequest{}); status.Code(err) != codes.Unauthenticated ||
-		status.Convert(err).Message() != msgSessionEnded {
+		status.Convert(err).Message() != msgSessionEnded.RU {
 		t.Fatalf("unblocked, the old session stays ended: %v", err)
 	}
 	_, back := localInvite(t, ts, accounts.InviteParams{ForUserID: bm.GetUserId()})

@@ -83,18 +83,24 @@ impl Quote {
     pub fn sentence(&self) -> (String, Vec<(std::ops::Range<usize>, bool)>) {
         if self.debt <= 0 {
             return (
-                "Долга нет — запишу в расчёт веса, норма не меняется".into(),
+                t!(
+                    "Долга нет — запишу в расчёт веса, норма не меняется",
+                    "No debt — I'll count it toward your weight estimate, the target stays the same"
+                )
+                .into(),
                 vec![],
             );
         }
         let kcal = fmt::kcal(self.kcal as f64);
-        let repay = format!("{}{} долга", fmt::MINUS, fmt::int(self.would_repay));
+        let (minus, n) = (fmt::MINUS, fmt::int(self.would_repay));
+        let repay = tf!("{minus}{n} долга", "{n} of debt");
         let tail = if self.would_repay >= self.debt {
-            ", долг закрыт.".to_string()
+            t!(", долг закрыт.", " — debt cleared.").to_string()
         } else {
-            format!(", останется {}.", fmt::int(self.debt - self.would_repay))
+            let left = fmt::int(self.debt - self.would_repay);
+            tf!(", останется {left}.", " — {left} left.")
         };
-        let head = " движения — это ";
+        let head = t!(" движения — это ", " of activity pays off ");
         let s = format!("{kcal}{head}{repay}{tail}");
         let a = 0..kcal.len();
         let b0 = kcal.len() + head.len();
@@ -317,8 +323,9 @@ impl BankStore {
         self.backend
             .send(Intent::SpreadBank { days: choice.days }, cx);
         self.sync_today(cx);
-        let text = format!(
+        let text = tf!(
             "Разложил {} на {} — по {}",
+            "Spread {} over {} — {} a day",
             fmt::int(total.abs()),
             fmt::count(choice.days as i64, fmt::words::DAYS),
             fmt::signed(choice.per_day)
@@ -416,13 +423,15 @@ impl BankStore {
         };
         if let Some(bank) = self.bank.as_mut() {
             bank.credits.retain(|c| c.id != credit_id);
-            let (word, _) = credit_word_of(&credit);
+            // The days' words may be of the language before a switch: either one is this credit's.
+            let words =
+                crate::i18n::Locale::ALL.map(|l| super::model::credit_word_in(l, &credit.kind).0);
             let mut left = credit.repaid;
             for d in bank.days.iter_mut() {
                 if left == 0 {
                     break;
                 }
-                if let Some(pos) = d.credits.iter().position(|c| c.0 == word) {
+                if let Some(pos) = d.credits.iter().position(|c| words.contains(&c.0.as_str())) {
                     let take = d.credits[pos].1.min(left);
                     d.credits[pos].1 -= take;
                     left -= take;
@@ -459,14 +468,14 @@ impl BankStore {
         let this = cx.entity().downgrade();
         let toasts = self.toasts.downgrade();
         let act = ToastAction {
-            label: "Вернуть".into(),
+            label: t!("Вернуть", "Undo").into(),
             run: Rc::new(move |_, cx| {
                 let _ = this.update(cx, |s: &mut BankStore, cx| s.restore(credit_id, cx));
                 let _ = toasts.update(cx, |t, cx| t.dismiss(toast_id, cx));
             }),
         };
-        let text: SharedString =
-            format!("Не засчитываю: {}", fmt::capitalize(&credit.title)).into();
+        let title = fmt::capitalize(&credit.title);
+        let text: SharedString = tf!("Не засчитываю: {title}", "Not counting: {title}").into();
         self.toasts.update(cx, |t, cx| {
             t.show_as(toast_id, Ic::Ban, text, Some(act), Some(UNDO_ONE), true, cx)
         });
@@ -508,7 +517,7 @@ impl BankStore {
         let toasts = self.toasts.downgrade();
         let (id, external_id) = (credit.id, credit.external_id.clone());
         let act = ToastAction {
-            label: "Отменить".into(),
+            label: t!("Отменить", "Undo").into(),
             run: Rc::new(move |_, cx| {
                 let before = before.clone();
                 let external_id = external_id.clone();
@@ -527,11 +536,14 @@ impl BankStore {
                 let _ = toasts.update(cx, |t, cx| t.dismiss(toast_id, cx));
             }),
         };
-        let text = format!(
-            "{} {} {}{NBSP}ккал долга",
-            credit.title,
-            crate::model::Gender::of(&credit.title).past("погасил"),
-            fmt::int(credit.repaid)
+        let (title, verb, kcal) = (
+            &credit.title,
+            crate::model::Gender::paid_off(&credit.title),
+            fmt::int(credit.repaid),
+        );
+        let text = tf!(
+            "{title} {verb} {kcal}{NBSP}ккал долга",
+            "{title} {verb} {kcal}{NBSP}kcal of debt"
         );
         self.toasts.update(cx, |t, cx| {
             t.show_as(

@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use crate::{
     components::chips::TagKind,
     fmt::{self, Clock, NBSP},
+    i18n::{Locale, current},
 };
 
 /// How the receipt arrived (`ReceiptSource`).
@@ -20,9 +21,9 @@ pub enum ReceiptSource {
 impl ReceiptSource {
     pub fn word(self) -> &'static str {
         match self {
-            ReceiptSource::Photo => "фото",
+            ReceiptSource::Photo => t!("фото", "photo"),
             ReceiptSource::Pdf => "PDF",
-            ReceiptSource::Text => "список",
+            ReceiptSource::Text => t!("список", "list"),
         }
     }
 }
@@ -49,11 +50,11 @@ impl LineSource {
     pub fn tag(self) -> (&'static str, TagKind) {
         match self {
             LineSource::OpenFoodFacts => ("Open Food Facts", TagKind::Plain),
-            LineSource::Similar => ("похожий товар", TagKind::Plain),
-            LineSource::Web => ("сайт товара", TagKind::Plain),
-            LineSource::Model => ("оценка — проверь", TagKind::Warn),
-            LineSource::User => ("поправлено тобой", TagKind::Accent),
-            LineSource::Pending => ("ещё ищу", TagKind::Plain),
+            LineSource::Similar => (t!("похожий товар", "similar product"), TagKind::Plain),
+            LineSource::Web => (t!("сайт товара", "product page"), TagKind::Plain),
+            LineSource::Model => (t!("оценка — проверь", "estimate, check it"), TagKind::Warn),
+            LineSource::User => (t!("поправлено тобой", "fixed by you"), TagKind::Accent),
+            LineSource::Pending => (t!("ещё ищу", "still looking"), TagKind::Plain),
         }
     }
 }
@@ -96,14 +97,17 @@ impl ReceiptLine {
         self.edible() && self.per_100g.is_some()
     }
 
-    /// «0,18 кг · 3,29 € · «Putenbrust geräuch.»».
+    /// «0,18 кг · 3,29 € · «Putenbrust geräuch.»» / «0.18 kg · €3.29 · “Putenbrust geräuch.”».
     pub fn sub(&self, currency: &str) -> String {
-        format!(
-            "{}{NBSP}{} · {} · «{}»",
+        let (q, unit, price, raw) = (
             fmt::decimal(self.quantity, 3),
             self.unit,
             money(self.price, currency),
-            self.raw
+            &self.raw,
+        );
+        tf!(
+            "{q}{NBSP}{unit} · {price} · «{raw}»",
+            "{q}{NBSP}{unit} · {price} · “{raw}”"
         )
     }
 }
@@ -146,7 +150,8 @@ impl Receipt {
         format!("{} · {}", self.store, self.total_text())
     }
 
-    /// «чт, 24 дек · 23 позиции · фото» (the note instead of the source when there is one).
+    /// «чт, 24 дек · 23 позиции · фото» / «Thu, Dec 24 · 23 items · photo» (the note instead of the source when
+    /// there is one).
     pub fn meta(&self) -> String {
         format!(
             "{}, {} · {} · {}",
@@ -159,34 +164,45 @@ impl Receipt {
         )
     }
 
-    /// «КБЖУ нашёл: 18 из 21 съедобной» (long) or «КБЖУ: 9 из 9».
+    /// «КБЖУ нашёл: 18 из 21 съедобной» / «Nutrition found: 18 of 21 food items» (long) or «КБЖУ: 9 из 9» /
+    /// «Nutrition: 9 of 9».
     pub fn enrichment(&self, long: bool) -> String {
-        let (got, of) = (self.enriched() as i64, self.edible() as i64);
+        let (n, of) = (self.enriched() as i64, self.edible() as i64);
+        let (got, all) = (fmt::int(n), fmt::int(of));
         if long {
-            let adj = if fmt::plural_of(of) == fmt::Plural::One {
-                "съедобной"
-            } else {
-                "съедобных"
-            };
-            format!("КБЖУ нашёл: {} из {} {adj}", fmt::int(got), fmt::int(of))
+            let adj = fmt::plural(
+                of,
+                fmt::forms(
+                    ["съедобной", "съедобных", "съедобных"],
+                    ["food item", "food items"],
+                ),
+            );
+            tf!(
+                "КБЖУ нашёл: {got} из {all} {adj}",
+                "Nutrition found: {got} of {all} {adj}"
+            )
         } else {
-            format!("КБЖУ: {} из {}", fmt::int(got), fmt::int(of))
+            tf!("КБЖУ: {got} из {all}", "Nutrition: {got} of {all}")
         }
     }
 
-    /// «чт, 24 декабря, 18:12 · 23 позиции, съедобных 21».
+    /// «чт, 24 декабря, 18:12 · 23 позиции, съедобных 21» / «Thu, December 24, 18:12 · 23 items, 21 edible».
     pub fn header_line(&self, this_year: i16) -> String {
-        format!(
-            "{}, {}, {} · {}, съедобных {}",
+        let (wd, day, at, items, food) = (
             fmt::weekday_short(self.day.weekday()),
             fmt::date_long(self.day, this_year),
             self.at.list(),
             fmt::count(self.positions as i64, fmt::words::ITEMS),
-            fmt::int(self.edible() as i64)
+            fmt::int(self.edible() as i64),
+        );
+        tf!(
+            "{wd}, {day}, {at} · {items}, съедобных{NBSP}{food}",
+            "{wd}, {day}, {at} · {items}, {food} edible"
         )
     }
 
-    /// «КБЖУ по реальным товарам — 18 из 21: база продуктов 11, сайты 4, поправлено тобой 1, оценка 2.»
+    /// «КБЖУ по реальным товарам — 18 из 21: база продуктов 11, сайты 4, поправлено тобой 1, оценка 2.» /
+    /// «Nutrition from real products, 18 of 21: product database 11, websites 4, fixed by you 1, estimates 2.»
     pub fn enrichment_note(&self) -> String {
         let count = |f: &dyn Fn(LineSource) -> bool| {
             self.lines
@@ -196,21 +212,30 @@ impl Receipt {
         };
         let parts: Vec<String> = [
             (
-                "база продуктов",
+                t!("база продуктов", "product database"),
                 count(&|s| matches!(s, LineSource::OpenFoodFacts | LineSource::Similar)),
             ),
-            ("сайты", count(&|s| s == LineSource::Web)),
-            ("поправлено тобой", count(&|s| s == LineSource::User)),
-            ("оценка", count(&|s| s == LineSource::Model)),
+            (t!("сайты", "websites"), count(&|s| s == LineSource::Web)),
+            (
+                t!("поправлено тобой", "fixed by you"),
+                count(&|s| s == LineSource::User),
+            ),
+            (
+                t!("оценка", "estimates"),
+                count(&|s| s == LineSource::Model),
+            ),
         ]
         .into_iter()
         .filter(|(_, n)| *n > 0)
         .map(|(w, n)| format!("{w} {}", fmt::int(n)))
         .collect();
-        let head = format!(
-            "КБЖУ по реальным товарам — {} из {}",
+        let (got, all) = (
             fmt::int(self.enriched() as i64),
-            fmt::int(self.edible() as i64)
+            fmt::int(self.edible() as i64),
+        );
+        let head = tf!(
+            "КБЖУ по реальным товарам — {got} из {all}",
+            "Nutrition from real products, {got} of {all}"
         );
         if parts.is_empty() {
             format!("{head}.")
@@ -220,7 +245,8 @@ impl Receipt {
     }
 }
 
-/// «41,80 €», «2 318,40 ₽»: two decimals always, thousands with U+202F, the sign after a no-break space.
+/// «41,80 €», «2 318,40 ₽» / «€41.80», «₽2,318.40»: two decimals always, thousands grouped per locale; in Russian
+/// the sign after a no-break space, in English a known sign before the number (a bare code after it: «12.00 CHF»).
 pub fn money(v: f64, currency: &str) -> String {
     let cents = (v.abs() * 100.).round() as i64;
     let sign = if v < 0. {
@@ -228,20 +254,25 @@ pub fn money(v: f64, currency: &str) -> String {
     } else {
         String::new()
     };
-    let symbol = match currency {
-        "EUR" => "€",
-        "RUB" => "₽",
-        "USD" => "$",
-        other => other,
+    let known = match currency {
+        "EUR" => Some("€"),
+        "RUB" => Some("₽"),
+        "USD" => Some("$"),
+        _ => None,
     };
-    format!(
-        "{sign}{},{:02}{NBSP}{symbol}",
+    let number = format!(
+        "{}{}{:02}",
         fmt::int(cents / 100),
+        fmt::decimal_sep(),
         cents % 100
-    )
+    );
+    match (current(), known) {
+        (Locale::En, Some(symbol)) => format!("{sign}{symbol}{number}"),
+        (_, symbol) => format!("{sign}{number}{NBSP}{}", symbol.unwrap_or(currency)),
+    }
 }
 
-/// The month of a section: «декабрь».
+/// The month of a section: «декабрь» / «December».
 pub fn month_name(month: i8) -> &'static str {
     const MONTHS: [&str; 12] = [
         "январь",
@@ -257,12 +288,17 @@ pub fn month_name(month: i8) -> &'static str {
         "ноябрь",
         "декабрь",
     ];
-    MONTHS[(month.clamp(1, 12) - 1) as usize]
+    // English has no genitive: the date's month is the section's.
+    current().pick(
+        MONTHS[(month.clamp(1, 12) - 1) as usize],
+        fmt::month_genitive(month),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::with_locale;
     use jiff::civil::date;
 
     fn line(no: i32, source: LineSource, not_food: bool) -> ReceiptLine {
@@ -282,9 +318,19 @@ mod tests {
 
     #[test]
     fn money_keeps_two_decimals_and_groups_thousands() {
-        assert_eq!(money(41.8, "EUR"), "41,80\u{00A0}€");
-        assert_eq!(money(2318.4, "RUB"), "2\u{202F}318,40\u{00A0}₽");
-        assert_eq!(money(0.3, "EUR"), "0,30\u{00A0}€");
+        with_locale(Locale::Ru, || {
+            assert_eq!(money(41.8, "EUR"), "41,80\u{00A0}€");
+            assert_eq!(money(2318.4, "RUB"), "2\u{202F}318,40\u{00A0}₽");
+            assert_eq!(money(0.3, "EUR"), "0,30\u{00A0}€");
+            assert_eq!(month_name(12), "декабрь");
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(money(41.8, "EUR"), "€41.80");
+            assert_eq!(money(2318.4, "RUB"), "₽2,318.40");
+            assert_eq!(money(-3.5, "USD"), "\u{2212}$3.50");
+            assert_eq!(money(12., "CHF"), "12.00\u{00A0}CHF");
+            assert_eq!(month_name(12), "December");
+        });
     }
 
     #[test]
@@ -319,17 +365,63 @@ mod tests {
         };
         assert_eq!(r.edible(), 21);
         assert_eq!(r.enriched(), 18);
-        assert_eq!(r.enrichment(true), "КБЖУ нашёл: 18 из 21 съедобной");
-        assert_eq!(r.enrichment(false), "КБЖУ: 18 из 21");
-        assert_eq!(
-            r.enrichment_note(),
-            "КБЖУ по реальным товарам — 18 из 21: база продуктов 11, сайты 4, поправлено тобой 1, оценка 2."
-        );
-        assert_eq!(r.meta(), "чт, 24\u{00A0}дек · 23\u{00A0}позиции · фото");
-        assert_eq!(
-            r.header_line(2026),
-            "чт, 24\u{00A0}декабря, 18:12 · 23\u{00A0}позиции, съедобных 21"
-        );
-        assert_eq!(r.title(), "REWE · 41,80\u{00A0}€");
+        with_locale(Locale::Ru, || {
+            assert_eq!(r.enrichment(true), "КБЖУ нашёл: 18 из 21 съедобной");
+            assert_eq!(r.enrichment(false), "КБЖУ: 18 из 21");
+            assert_eq!(
+                r.enrichment_note(),
+                "КБЖУ по реальным товарам — 18 из 21: база продуктов 11, сайты 4, поправлено тобой 1, оценка 2."
+            );
+            assert_eq!(r.meta(), "чт, 24\u{00A0}дек · 23\u{00A0}позиции · фото");
+            assert_eq!(
+                r.header_line(2026),
+                "чт, 24\u{00A0}декабря, 18:12 · 23\u{00A0}позиции, съедобных\u{00A0}21"
+            );
+            assert_eq!(r.title(), "REWE · 41,80\u{00A0}€");
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(r.enrichment(true), "Nutrition found: 18 of 21 food items");
+            assert_eq!(r.enrichment(false), "Nutrition: 18 of 21");
+            assert_eq!(
+                r.enrichment_note(),
+                "Nutrition from real products, 18 of 21: product database 11, websites 4, fixed by you 1, estimates 2."
+            );
+            assert_eq!(r.meta(), "Thu, Dec\u{00A0}24 · 23\u{00A0}items · photo");
+            assert_eq!(
+                r.header_line(2026),
+                "Thu, December\u{00A0}24, 18:12 · 23\u{00A0}items, 21 edible"
+            );
+            assert_eq!(r.title(), "REWE · €41.80");
+        });
+    }
+
+    #[test]
+    fn every_tag_and_source_word_has_both_languages() {
+        let sources = [
+            LineSource::OpenFoodFacts,
+            LineSource::Similar,
+            LineSource::Web,
+            LineSource::Model,
+            LineSource::User,
+            LineSource::Pending,
+        ];
+        let words = [
+            ReceiptSource::Photo,
+            ReceiptSource::Pdf,
+            ReceiptSource::Text,
+        ];
+        let cyrillic = |s: &str| s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
+        with_locale(Locale::En, || {
+            for s in sources {
+                assert!(!cyrillic(s.tag().0), "{:?}", s);
+            }
+            for w in words {
+                assert!(!cyrillic(w.word()), "{:?}", w);
+            }
+        });
+        with_locale(Locale::Ru, || {
+            assert_eq!(LineSource::Model.tag().0, "оценка — проверь");
+            assert_eq!(ReceiptSource::Text.word(), "список");
+        });
     }
 }

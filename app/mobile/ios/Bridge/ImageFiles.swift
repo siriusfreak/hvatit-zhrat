@@ -23,14 +23,14 @@ struct ImageFile {
 enum ImageFiles {
     static func writeJPEG(data: Data, maxEdge: Int, quality: Double, folder: String) throws -> ImageFile {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            throw BridgeError.internal("Не удалось прочитать изображение")
+            throw BridgeError.internal(L10n.tr("Не удалось прочитать изображение", "Couldn't read the image"))
         }
         return try writeJPEG(source: source, maxEdge: maxEdge, quality: quality, folder: folder)
     }
 
     static func writeJPEG(url: URL, maxEdge: Int, quality: Double, folder: String) throws -> ImageFile {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            throw BridgeError.internal("Не удалось прочитать изображение")
+            throw BridgeError.internal(L10n.tr("Не удалось прочитать изображение", "Couldn't read the image"))
         }
         return try writeJPEG(source: source, maxEdge: maxEdge, quality: quality, folder: folder)
     }
@@ -43,7 +43,7 @@ enum ImageFiles {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            throw BridgeError.internal("Не удалось уменьшить изображение")
+            throw BridgeError.internal(L10n.tr("Не удалось уменьшить изображение", "Couldn't shrink the image"))
         }
         var file = try write(image, quality: quality, folder: folder)
         file.takenMs = captureTime(source)
@@ -54,7 +54,7 @@ enum ImageFiles {
     static func writeJPEG(image: UIImage, maxEdge: Int, quality: Double, folder: String) throws -> ImageFile {
         let size = image.size
         let longest = max(size.width, size.height)
-        guard longest > 0 else { throw BridgeError.internal("Пустой снимок") }
+        guard longest > 0 else { throw BridgeError.internal(L10n.tr("Пустой снимок", "Empty picture")) }
         let scale = min(1, CGFloat(maxEdge) / longest)
         let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat()
@@ -63,7 +63,7 @@ enum ImageFiles {
         let upright = UIGraphicsImageRenderer(size: target, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
         }
-        guard let cgImage = upright.cgImage else { throw BridgeError.internal("Не удалось подготовить снимок") }
+        guard let cgImage = upright.cgImage else { throw BridgeError.internal(L10n.tr("Не удалось подготовить снимок", "Couldn't prepare the picture")) }
         return try write(cgImage, quality: quality, folder: folder)
     }
 
@@ -71,13 +71,13 @@ enum ImageFiles {
         let dir = try AppPaths.cache(folder)
         let url = dir.appendingPathComponent(UUID().uuidString.lowercased()).appendingPathExtension("jpg")
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw BridgeError.internal("Не удалось создать файл JPEG")
+            throw BridgeError.internal(L10n.tr("Не удалось создать файл JPEG", "Couldn't create the JPEG file"))
         }
         let properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
             try? FileManager.default.removeItem(at: url)
-            throw BridgeError.internal("Не удалось записать JPEG")
+            throw BridgeError.internal(L10n.tr("Не удалось записать JPEG", "Couldn't write the JPEG"))
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         return ImageFile(url: url, width: image.width, height: image.height, bytes: bytes, takenMs: nil)

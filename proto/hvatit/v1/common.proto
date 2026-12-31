@@ -4,7 +4,10 @@
 // - The caller is identified by `authorization: Bearer <Keycloak access token>` (client `hvatit`).
 //   Only AuthService works without a token. User-scoped requests never carry a user id: the server
 //   resolves the token's `sub` to the internal user and answers NOT_FOUND for objects of other users.
-// - Errors are gRPC status codes with a Russian, user-presentable message. The machine-readable reason
+// - Every call may carry `hz-locale: ru|en` (metadata): the language of the person (ADR-0003). Without it
+//   the server uses the account's stored language (Me.locale), else Russian.
+// - Errors are gRPC status codes with a user-presentable message in that language; the server marks such
+//   messages with the trailing metadata key `hz-lang` (the language it wrote in). The machine-readable reason
 //   is in the trailing metadata key `hz-reason` (see the Reason enum below, value names without the
 //   `REASON_` prefix, e.g. `hz-reason: PENDING_APPROVAL`).
 // - Instants are google.protobuf.Timestamp. Calendar days are LocalDate in the user's time zone
@@ -50,6 +53,7 @@ enum Reason {
   REASON_ALREADY_LINKED = 11; // this account or that Telegram user is linked elsewhere
   REASON_NEEDS_CONFIRM = 12; // repeat with confirm = true (e.g. merging app data into Telegram data)
   REASON_ALREADY_DONE = 13; // an idempotent operation was already applied (carry-over of a day)
+  REASON_NOTHING_TO_UNDO = 14; // UndoDraftPatch: the draft changed since the instant edit (or there was none)
 }
 
 enum Light {
@@ -99,6 +103,10 @@ message MealItem {
   double grams = 2;
   Macros macros = 3;
   ItemSource source = 4;
+  // Stable id of the item inside a draft's proposal ("i1", "i2", …; ADR-0004): DraftPatch ops name items by it.
+  // Kept when the item is edited, never reused within the draft. "" from servers before ADR-0004; ignored in writes
+  // of saved meals (DiaryService.UpdateMeal).
+  string key = 5;
 }
 
 // A photo stored by the server. `key` is opaque to the app: pass it to CaptureService.GetPhoto.
@@ -124,6 +132,9 @@ message Meal {
   // Bumped on every insert/update (one sequence for meals and water): the Health sync version.
   int64 change_seq = 11;
   google.protobuf.Timestamp updated_at = 12;
+  // A draft's proposal only (ADR-0004): the number N of the next new item key «i<N>», past every key this
+  // proposal ever had, so a removed item's key is never reused. 0 = one past the largest key there is.
+  int32 next_item_key = 13;
 }
 
 // One water record (water_entries).
@@ -134,6 +145,18 @@ message WaterEntry {
   int64 meal_id = 4; // 0 = logged directly, else came with that meal and is deleted with it
   DataSource source = 5;
   int64 change_seq = 6;
+  // Drunk from one of the person's containers (ADR-0005); 0 = none (a glass by the ml buttons, an import).
+  int64 container_id = 7;
+  string container_name = 8; // its current name, also when it was deleted since; "" without a container
+  double fraction = 9; // the share of it (1 = full, 0.5 = half); 0 = not known
+}
+
+// A rectangle within a photo as shares of its upright width and height (0..1): x, y = top-left corner.
+message NormRect {
+  float x = 1;
+  float y = 2;
+  float w = 3;
+  float h = 4;
 }
 
 // Who produced a record that the app can also read from or write to a health store.

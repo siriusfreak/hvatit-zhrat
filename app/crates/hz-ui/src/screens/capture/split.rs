@@ -92,6 +92,11 @@ impl SplitSheet {
                     .stores
                     .capture
                     .update(cx, |c, cx| c.split(id, version, days, cx));
+                // The card and what is said on its save at once; the server's draft follows.
+                self.env
+                    .stores
+                    .inbox
+                    .update(cx, |s, cx| s.set_split(id, days, cx));
             }
             SheetTarget::Meal(id) => self
                 .env
@@ -121,10 +126,14 @@ impl Steps for SplitSheet {
 /// «Борщ на 4 дня — по 612 ккал в день».
 pub fn split_sentence(title: &str, kcal: i64, days: u32) -> String {
     let per_day = (kcal as f64 / days.max(1) as f64).round() as i64;
-    format!(
-        "{title} на {} — по {}{NBSP}ккал в день",
+    let (span, per_day, kcal) = (
         fmt::count(days as i64, fmt::words::DAYS),
-        fmt::int(per_day)
+        fmt::int(per_day),
+        fmt::units::kcal(),
+    );
+    tf!(
+        "{title} на {span} — по {per_day}{NBSP}{kcal} в день",
+        "{title} over {span}: {per_day}{NBSP}{kcal} a day"
     )
 }
 
@@ -181,8 +190,9 @@ impl Render for SplitSheet {
             .child(
                 div().mt(px(16.)).child(
                     Btn::new("split-save", BtnKind::Primary, BtnSize::L)
-                        .label(format!(
+                        .label(tf!(
                             "Разбить на {}",
+                            "Split into {}",
                             fmt::count(self.days as i64, fmt::words::DAYS)
                         ))
                         .block()
@@ -198,16 +208,29 @@ impl Render for SplitSheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Locale, with_locale};
 
     #[test]
     fn the_split_sentence_names_the_share_of_a_day() {
-        assert_eq!(
-            split_sentence("Кастрюля борща", 2448, 4),
-            "Кастрюля борща на 4\u{00A0}дня — по 612\u{00A0}ккал в день"
-        );
-        assert_eq!(
-            split_sentence("Плов", 1000, 3),
-            "Плов на 3\u{00A0}дня — по 333\u{00A0}ккал в день"
-        );
+        with_locale(Locale::Ru, || {
+            assert_eq!(
+                split_sentence("Кастрюля борща", 2448, 4),
+                "Кастрюля борща на 4\u{00A0}дня — по 612\u{00A0}ккал в день"
+            );
+            assert_eq!(
+                split_sentence("Плов", 1000, 3),
+                "Плов на 3\u{00A0}дня — по 333\u{00A0}ккал в день"
+            );
+        });
+        with_locale(Locale::En, || {
+            assert_eq!(
+                split_sentence("Pot of borscht", 2448, 4),
+                "Pot of borscht over 4\u{00A0}days: 612\u{00A0}kcal a day"
+            );
+            assert_eq!(
+                split_sentence("Pilaf", 1000, 1),
+                "Pilaf over 1\u{00A0}day: 1,000\u{00A0}kcal a day"
+            );
+        });
     }
 }

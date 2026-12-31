@@ -165,6 +165,11 @@ const (
 	PhotoHint_PHOTO_HINT_FOOD        PhotoHint = 1
 	PhotoHint_PHOTO_HINT_RECEIPT     PhotoHint = 2
 	PhotoHint_PHOTO_HINT_SCALE       PhotoHint = 3 // a bathroom scale display
+	// A drink or a drinking container (ADR-0005), from the library scan: may be water from one of the person's
+	// containers. Old servers treat it as UNSPECIFIED.
+	PhotoHint_PHOTO_HINT_DRINK PhotoHint = 4
+	// The reference photo of a container (AnalyzeContainerPhoto, CreateContainer): never submitted as a draft.
+	PhotoHint_PHOTO_HINT_CONTAINER PhotoHint = 5
 )
 
 // Enum value maps for PhotoHint.
@@ -174,12 +179,16 @@ var (
 		1: "PHOTO_HINT_FOOD",
 		2: "PHOTO_HINT_RECEIPT",
 		3: "PHOTO_HINT_SCALE",
+		4: "PHOTO_HINT_DRINK",
+		5: "PHOTO_HINT_CONTAINER",
 	}
 	PhotoHint_value = map[string]int32{
 		"PHOTO_HINT_UNSPECIFIED": 0,
 		"PHOTO_HINT_FOOD":        1,
 		"PHOTO_HINT_RECEIPT":     2,
 		"PHOTO_HINT_SCALE":       3,
+		"PHOTO_HINT_DRINK":       4,
+		"PHOTO_HINT_CONTAINER":   5,
 	}
 )
 
@@ -272,6 +281,10 @@ type DraftQuestion struct {
 	// The option the proposal already assumes (preselected in the app; confirming without answering keeps it);
 	// -1 = the proposal assumes none of them.
 	DefaultOption int32 `protobuf:"varint,3,opt,name=default_option,json=defaultOption,proto3" json:"default_option,omitempty"`
+	// Parallel to options (same length when the server has patches, else empty): the correction each answer
+	// makes, id "q<i>". id "" = no instant patch for that option (answering re-runs the AI). The default option's
+	// patch has no ops (answering it only clears the question).
+	OptionPatches []*DraftPatch `protobuf:"bytes,4,rep,name=option_patches,json=optionPatches,proto3" json:"option_patches,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -327,6 +340,622 @@ func (x *DraftQuestion) GetDefaultOption() int32 {
 	return 0
 }
 
+func (x *DraftQuestion) GetOptionPatches() []*DraftPatch {
+	if x != nil {
+		return x.OptionPatches
+	}
+	return nil
+}
+
+// A correction of a draft's proposal that the server applies deterministically (ADR-0004). Made by the AI with
+// the proposal (refinement chips, answer options) or by the app (edits by hand). Ops run in order on the
+// proposal's items, addressed by MealItem.key; totals are always recomputed from the items.
+type DraftPatch struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "r0".."r2" (Draft.refinement_patches), "q0".."q3" (DraftQuestion.option_patches); "" in a patch the app sends.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The chip's text, the person's language: «Со сметаной +50 г», «Все 8 (~790 ккал)». Empty in the app's patches.
+	Label string     `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Ops   []*PatchOp `protobuf:"bytes,3,rep,name=ops,proto3" json:"ops,omitempty"`
+	// Server-computed: the proposal's totals after this patch, for the chip's caption («+60 ккал»). Ignored in requests.
+	Totals        *Macros `protobuf:"bytes,4,opt,name=totals,proto3" json:"totals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftPatch) Reset() {
+	*x = DraftPatch{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftPatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftPatch) ProtoMessage() {}
+
+func (x *DraftPatch) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftPatch.ProtoReflect.Descriptor instead.
+func (*DraftPatch) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DraftPatch) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DraftPatch) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *DraftPatch) GetOps() []*PatchOp {
+	if x != nil {
+		return x.Ops
+	}
+	return nil
+}
+
+func (x *DraftPatch) GetTotals() *Macros {
+	if x != nil {
+		return x.Totals
+	}
+	return nil
+}
+
+type PatchOp struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Op:
+	//
+	//	*PatchOp_SetGrams
+	//	*PatchOp_Scale
+	//	*PatchOp_SetItem
+	//	*PatchOp_RemoveItem
+	//	*PatchOp_AddItem
+	//	*PatchOp_SetWaterMl
+	//	*PatchOp_SetEatenAt
+	//	*PatchOp_SetDescription
+	//	*PatchOp_SetConfidence
+	//	*PatchOp_SetWater
+	Op            isPatchOp_Op `protobuf_oneof:"op"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PatchOp) Reset() {
+	*x = PatchOp{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PatchOp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PatchOp) ProtoMessage() {}
+
+func (x *PatchOp) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PatchOp.ProtoReflect.Descriptor instead.
+func (*PatchOp) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *PatchOp) GetOp() isPatchOp_Op {
+	if x != nil {
+		return x.Op
+	}
+	return nil
+}
+
+func (x *PatchOp) GetSetGrams() *ItemGrams {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetGrams); ok {
+			return x.SetGrams
+		}
+	}
+	return nil
+}
+
+func (x *PatchOp) GetScale() *ItemScale {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_Scale); ok {
+			return x.Scale
+		}
+	}
+	return nil
+}
+
+func (x *PatchOp) GetSetItem() *MealItem {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetItem); ok {
+			return x.SetItem
+		}
+	}
+	return nil
+}
+
+func (x *PatchOp) GetRemoveItem() string {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_RemoveItem); ok {
+			return x.RemoveItem
+		}
+	}
+	return ""
+}
+
+func (x *PatchOp) GetAddItem() *MealItem {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_AddItem); ok {
+			return x.AddItem
+		}
+	}
+	return nil
+}
+
+func (x *PatchOp) GetSetWaterMl() int32 {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetWaterMl); ok {
+			return x.SetWaterMl
+		}
+	}
+	return 0
+}
+
+func (x *PatchOp) GetSetEatenAt() *timestamppb.Timestamp {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetEatenAt); ok {
+			return x.SetEatenAt
+		}
+	}
+	return nil
+}
+
+func (x *PatchOp) GetSetDescription() string {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetDescription); ok {
+			return x.SetDescription
+		}
+	}
+	return ""
+}
+
+func (x *PatchOp) GetSetConfidence() Confidence {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetConfidence); ok {
+			return x.SetConfidence
+		}
+	}
+	return Confidence_CONFIDENCE_UNSPECIFIED
+}
+
+func (x *PatchOp) GetSetWater() *WaterPour {
+	if x != nil {
+		if x, ok := x.Op.(*PatchOp_SetWater); ok {
+			return x.SetWater
+		}
+	}
+	return nil
+}
+
+type isPatchOp_Op interface {
+	isPatchOp_Op()
+}
+
+type PatchOp_SetGrams struct {
+	// The item's mass; kcal and macros scale with it (the item's own density). Grams 1..5000.
+	SetGrams *ItemGrams `protobuf:"bytes,1,opt,name=set_grams,json=setGrams,proto3,oneof"`
+}
+
+type PatchOp_Scale struct {
+	// Multiplies mass, kcal and macros of the named items (none named = every item there is at this op), 0.1..5.
+	Scale *ItemScale `protobuf:"bytes,2,opt,name=scale,proto3,oneof"`
+}
+
+type PatchOp_SetItem struct {
+	// Replaces the item with this key (rename, kcal or macros typed by hand, another product): name, grams,
+	// macros as given. key is required; source as given (UNSPECIFIED = USER).
+	SetItem *MealItem `protobuf:"bytes,3,opt,name=set_item,json=setItem,proto3,oneof"`
+}
+
+type PatchOp_RemoveItem struct {
+	// Removes the item with this key (the last one cannot go: reject the draft instead).
+	RemoveItem string `protobuf:"bytes,4,opt,name=remove_item,json=removeItem,proto3,oneof"`
+}
+
+type PatchOp_AddItem struct {
+	// Appends an item (key ignored: the server assigns the next free one). At most 50 items in a proposal.
+	AddItem *MealItem `protobuf:"bytes,5,opt,name=add_item,json=addItem,proto3,oneof"`
+}
+
+type PatchOp_SetWaterMl struct {
+	// The meal's hydration, ml (0..5000).
+	SetWaterMl int32 `protobuf:"varint,6,opt,name=set_water_ml,json=setWaterMl,proto3,oneof"`
+}
+
+type PatchOp_SetEatenAt struct {
+	// When the meal was eaten (within the bounds of ConfirmDraft.eaten_at). The meal slot follows from the hour.
+	SetEatenAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=set_eaten_at,json=setEatenAt,proto3,oneof"`
+}
+
+type PatchOp_SetDescription struct {
+	// The proposal's title (≤ 300 runes, not empty).
+	SetDescription string `protobuf:"bytes,8,opt,name=set_description,json=setDescription,proto3,oneof"`
+}
+
+type PatchOp_SetConfidence struct {
+	SetConfidence Confidence `protobuf:"varint,9,opt,name=set_confidence,json=setConfidence,proto3,enum=hvatit.v1.Confidence,oneof"`
+}
+
+type PatchOp_SetWater struct {
+	// Water from one of the person's containers (ADR-0005): sets the water of the proposal (Draft.water) and
+	// water_ml = round(volume × fraction), or ml when given. In a water-only draft also the water item's grams.
+	// Old servers answer INVALID_ARGUMENT for it (they never make drafts with Draft.water).
+	SetWater *WaterPour `protobuf:"bytes,10,opt,name=set_water,json=setWater,proto3,oneof"`
+}
+
+func (*PatchOp_SetGrams) isPatchOp_Op() {}
+
+func (*PatchOp_Scale) isPatchOp_Op() {}
+
+func (*PatchOp_SetItem) isPatchOp_Op() {}
+
+func (*PatchOp_RemoveItem) isPatchOp_Op() {}
+
+func (*PatchOp_AddItem) isPatchOp_Op() {}
+
+func (*PatchOp_SetWaterMl) isPatchOp_Op() {}
+
+func (*PatchOp_SetEatenAt) isPatchOp_Op() {}
+
+func (*PatchOp_SetDescription) isPatchOp_Op() {}
+
+func (*PatchOp_SetConfidence) isPatchOp_Op() {}
+
+func (*PatchOp_SetWater) isPatchOp_Op() {}
+
+// An amount of water from a container: container_id 0 = no container (ml required).
+type WaterPour struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ContainerId   int64                  `protobuf:"varint,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	Fraction      float64                `protobuf:"fixed64,2,opt,name=fraction,proto3" json:"fraction,omitempty"` // 0.05..5 (1 = full, 2 = two of them); 0 = ml given
+	Ml            int32                  `protobuf:"varint,3,opt,name=ml,proto3" json:"ml,omitempty"`              // 10..5000; wins over fraction when both are set
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaterPour) Reset() {
+	*x = WaterPour{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaterPour) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaterPour) ProtoMessage() {}
+
+func (x *WaterPour) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaterPour.ProtoReflect.Descriptor instead.
+func (*WaterPour) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WaterPour) GetContainerId() int64 {
+	if x != nil {
+		return x.ContainerId
+	}
+	return 0
+}
+
+func (x *WaterPour) GetFraction() float64 {
+	if x != nil {
+		return x.Fraction
+	}
+	return 0
+}
+
+func (x *WaterPour) GetMl() int32 {
+	if x != nil {
+		return x.Ml
+	}
+	return 0
+}
+
+// The water of a draft's proposal (ADR-0005), parallel to proposal.water_ml (always equal to ml).
+type DraftWater struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ContainerId   int64                  `protobuf:"varint,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"` // 0 = water without a known container
+	ContainerName string                 `protobuf:"bytes,2,opt,name=container_name,json=containerName,proto3" json:"container_name,omitempty"`
+	Fraction      float64                `protobuf:"fixed64,3,opt,name=fraction,proto3" json:"fraction,omitempty"` // 0 = ml given directly
+	Ml            int32                  `protobuf:"varint,4,opt,name=ml,proto3" json:"ml,omitempty"`
+	// Nothing eaten: the proposal is one zero-kcal item «Вода · <container>» of ml grams (old apps show it as a
+	// meal), and confirming writes only a water entry, no meal (Draft.water_ids, meal_ids empty).
+	WaterOnly     bool `protobuf:"varint,5,opt,name=water_only,json=waterOnly,proto3" json:"water_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftWater) Reset() {
+	*x = DraftWater{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftWater) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftWater) ProtoMessage() {}
+
+func (x *DraftWater) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftWater.ProtoReflect.Descriptor instead.
+func (*DraftWater) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *DraftWater) GetContainerId() int64 {
+	if x != nil {
+		return x.ContainerId
+	}
+	return 0
+}
+
+func (x *DraftWater) GetContainerName() string {
+	if x != nil {
+		return x.ContainerName
+	}
+	return ""
+}
+
+func (x *DraftWater) GetFraction() float64 {
+	if x != nil {
+		return x.Fraction
+	}
+	return 0
+}
+
+func (x *DraftWater) GetMl() int32 {
+	if x != nil {
+		return x.Ml
+	}
+	return 0
+}
+
+func (x *DraftWater) GetWaterOnly() bool {
+	if x != nil {
+		return x.WaterOnly
+	}
+	return false
+}
+
+type ItemGrams struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Grams         float64                `protobuf:"fixed64,2,opt,name=grams,proto3" json:"grams,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ItemGrams) Reset() {
+	*x = ItemGrams{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ItemGrams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ItemGrams) ProtoMessage() {}
+
+func (x *ItemGrams) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ItemGrams.ProtoReflect.Descriptor instead.
+func (*ItemGrams) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ItemGrams) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ItemGrams) GetGrams() float64 {
+	if x != nil {
+		return x.Grams
+	}
+	return 0
+}
+
+type ItemScale struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keys          []string               `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	Factor        float64                `protobuf:"fixed64,2,opt,name=factor,proto3" json:"factor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ItemScale) Reset() {
+	*x = ItemScale{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ItemScale) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ItemScale) ProtoMessage() {}
+
+func (x *ItemScale) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ItemScale.ProtoReflect.Descriptor instead.
+func (*ItemScale) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ItemScale) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+func (x *ItemScale) GetFactor() float64 {
+	if x != nil {
+		return x.Factor
+	}
+	return 0
+}
+
+// Photos that joined a draft by SubmitPhotoGroupRequest.join_nearby (the person took, picked or shared them).
+type DraftJoin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ClientGroupId string                 `protobuf:"bytes,1,opt,name=client_group_id,json=clientGroupId,proto3" json:"client_group_id,omitempty"` // the group's own id: DetachDraftPhotos.join_id
+	PhotoKeys     []string               `protobuf:"bytes,2,rep,name=photo_keys,json=photoKeys,proto3" json:"photo_keys,omitempty"`
+	Origin        DraftOrigin            `protobuf:"varint,3,opt,name=origin,proto3,enum=hvatit.v1.DraftOrigin" json:"origin,omitempty"`
+	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"` // when it joined
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftJoin) Reset() {
+	*x = DraftJoin{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftJoin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftJoin) ProtoMessage() {}
+
+func (x *DraftJoin) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftJoin.ProtoReflect.Descriptor instead.
+func (*DraftJoin) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *DraftJoin) GetClientGroupId() string {
+	if x != nil {
+		return x.ClientGroupId
+	}
+	return ""
+}
+
+func (x *DraftJoin) GetPhotoKeys() []string {
+	if x != nil {
+		return x.PhotoKeys
+	}
+	return nil
+}
+
+func (x *DraftJoin) GetOrigin() DraftOrigin {
+	if x != nil {
+		return x.Origin
+	}
+	return DraftOrigin_DRAFT_ORIGIN_UNSPECIFIED
+}
+
+func (x *DraftJoin) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
 type DraftTurn struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"` // "user" | "assistant"
@@ -338,7 +967,7 @@ type DraftTurn struct {
 
 func (x *DraftTurn) Reset() {
 	*x = DraftTurn{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[1]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -350,7 +979,7 @@ func (x *DraftTurn) String() string {
 func (*DraftTurn) ProtoMessage() {}
 
 func (x *DraftTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[1]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -363,7 +992,7 @@ func (x *DraftTurn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DraftTurn.ProtoReflect.Descriptor instead.
 func (*DraftTurn) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{1}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DraftTurn) GetRole() string {
@@ -417,16 +1046,28 @@ type Draft struct {
 	// FAILED
 	Error string `protobuf:"bytes,22,opt,name=error,proto3" json:"error,omitempty"`
 	// CONFIRMED
-	MealIds       []int64      `protobuf:"varint,23,rep,packed,name=meal_ids,json=mealIds,proto3" json:"meal_ids,omitempty"`
-	Thread        []*DraftTurn `protobuf:"bytes,24,rep,name=thread,proto3" json:"thread,omitempty"` // corrections so far
-	Hint          PhotoHint    `protobuf:"varint,25,opt,name=hint,proto3,enum=hvatit.v1.PhotoHint" json:"hint,omitempty"`
+	MealIds []int64      `protobuf:"varint,23,rep,packed,name=meal_ids,json=mealIds,proto3" json:"meal_ids,omitempty"`
+	Thread  []*DraftTurn `protobuf:"bytes,24,rep,name=thread,proto3" json:"thread,omitempty"` // corrections so far
+	Hint    PhotoHint    `protobuf:"varint,25,opt,name=hint,proto3,enum=hvatit.v1.PhotoHint" json:"hint,omitempty"`
+	// Parallel to refinements (same length when the server has patches, else empty): the correction each chip
+	// makes, id "r<i>"; id "" = that chip re-runs the AI (ApplyRefinement).
+	RefinementPatches []*DraftPatch `protobuf:"bytes,26,rep,name=refinement_patches,json=refinementPatches,proto3" json:"refinement_patches,omitempty"`
+	// Photos the person added by hand that joined this draft (oldest first); each can be split off.
+	Joins []*DraftJoin `protobuf:"bytes,27,rep,name=joins,proto3" json:"joins,omitempty"`
+	// The last change was an instant edit that UndoDraftPatch can revert.
+	CanUndo bool `protobuf:"varint,28,opt,name=can_undo,json=canUndo,proto3" json:"can_undo,omitempty"`
+	// READY: the water of the proposal when it came from a container or is all the draft is (ADR-0005); unset
+	// otherwise (a meal's tea is still only proposal.water_ml).
+	Water *DraftWater `protobuf:"bytes,29,opt,name=water,proto3" json:"water,omitempty"`
+	// CONFIRMED: the water entries written (a water-only draft, or a meal's water from a container).
+	WaterIds      []int64 `protobuf:"varint,30,rep,packed,name=water_ids,json=waterIds,proto3" json:"water_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Draft) Reset() {
 	*x = Draft{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[2]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -438,7 +1079,7 @@ func (x *Draft) String() string {
 func (*Draft) ProtoMessage() {}
 
 func (x *Draft) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[2]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -451,7 +1092,7 @@ func (x *Draft) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Draft.ProtoReflect.Descriptor instead.
 func (*Draft) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{2}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Draft) GetId() int64 {
@@ -629,6 +1270,41 @@ func (x *Draft) GetHint() PhotoHint {
 	return PhotoHint_PHOTO_HINT_UNSPECIFIED
 }
 
+func (x *Draft) GetRefinementPatches() []*DraftPatch {
+	if x != nil {
+		return x.RefinementPatches
+	}
+	return nil
+}
+
+func (x *Draft) GetJoins() []*DraftJoin {
+	if x != nil {
+		return x.Joins
+	}
+	return nil
+}
+
+func (x *Draft) GetCanUndo() bool {
+	if x != nil {
+		return x.CanUndo
+	}
+	return false
+}
+
+func (x *Draft) GetWater() *DraftWater {
+	if x != nil {
+		return x.Water
+	}
+	return nil
+}
+
+func (x *Draft) GetWaterIds() []int64 {
+	if x != nil {
+		return x.WaterIds
+	}
+	return nil
+}
+
 type UploadPhotoRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ClientPhotoId string                 `protobuf:"bytes,1,opt,name=client_photo_id,json=clientPhotoId,proto3" json:"client_photo_id,omitempty"` // UUID made by the app; idempotency key
@@ -646,7 +1322,7 @@ type UploadPhotoRequest struct {
 
 func (x *UploadPhotoRequest) Reset() {
 	*x = UploadPhotoRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[3]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -658,7 +1334,7 @@ func (x *UploadPhotoRequest) String() string {
 func (*UploadPhotoRequest) ProtoMessage() {}
 
 func (x *UploadPhotoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[3]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -671,7 +1347,7 @@ func (x *UploadPhotoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadPhotoRequest.ProtoReflect.Descriptor instead.
 func (*UploadPhotoRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{3}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UploadPhotoRequest) GetClientPhotoId() string {
@@ -747,7 +1423,7 @@ type UploadPhotoResponse struct {
 
 func (x *UploadPhotoResponse) Reset() {
 	*x = UploadPhotoResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[4]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -759,7 +1435,7 @@ func (x *UploadPhotoResponse) String() string {
 func (*UploadPhotoResponse) ProtoMessage() {}
 
 func (x *UploadPhotoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[4]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -772,7 +1448,7 @@ func (x *UploadPhotoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadPhotoResponse.ProtoReflect.Descriptor instead.
 func (*UploadPhotoResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{4}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *UploadPhotoResponse) GetPhoto() *Photo {
@@ -790,16 +1466,19 @@ func (x *UploadPhotoResponse) GetDuplicate() bool {
 }
 
 type GetPhotoRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	MaxEdge       int32                  `protobuf:"varint,2,opt,name=max_edge,json=maxEdge,proto3" json:"max_edge,omitempty"` // 0 = original size; typical 320 (lists) / 1280 (viewer)
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Key     string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	MaxEdge int32                  `protobuf:"varint,2,opt,name=max_edge,json=maxEdge,proto3" json:"max_edge,omitempty"` // 0 = original size; typical 320 (lists) / 1280 (viewer)
+	// Only this part of the photo (a container's thumbnail, ADR-0005), then scaled to max_edge; unset or empty =
+	// the whole photo. Old servers ignore it and send the whole photo.
+	Crop          *NormRect `protobuf:"bytes,3,opt,name=crop,proto3" json:"crop,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetPhotoRequest) Reset() {
 	*x = GetPhotoRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[5]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -811,7 +1490,7 @@ func (x *GetPhotoRequest) String() string {
 func (*GetPhotoRequest) ProtoMessage() {}
 
 func (x *GetPhotoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[5]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -824,7 +1503,7 @@ func (x *GetPhotoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPhotoRequest.ProtoReflect.Descriptor instead.
 func (*GetPhotoRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{5}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetPhotoRequest) GetKey() string {
@@ -841,6 +1520,13 @@ func (x *GetPhotoRequest) GetMaxEdge() int32 {
 	return 0
 }
 
+func (x *GetPhotoRequest) GetCrop() *NormRect {
+	if x != nil {
+		return x.Crop
+	}
+	return nil
+}
+
 type GetPhotoResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
@@ -853,7 +1539,7 @@ type GetPhotoResponse struct {
 
 func (x *GetPhotoResponse) Reset() {
 	*x = GetPhotoResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[6]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -865,7 +1551,7 @@ func (x *GetPhotoResponse) String() string {
 func (*GetPhotoResponse) ProtoMessage() {}
 
 func (x *GetPhotoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[6]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -878,7 +1564,7 @@ func (x *GetPhotoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPhotoResponse.ProtoReflect.Descriptor instead.
 func (*GetPhotoResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{6}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetPhotoResponse) GetData() []byte {
@@ -916,13 +1602,17 @@ type SubmitPhotoGroupRequest struct {
 	Caption       string                 `protobuf:"bytes,3,opt,name=caption,proto3" json:"caption,omitempty"`                                    // optional text from the person
 	Origin        DraftOrigin            `protobuf:"varint,4,opt,name=origin,proto3,enum=hvatit.v1.DraftOrigin" json:"origin,omitempty"`
 	Hint          PhotoHint              `protobuf:"varint,5,opt,name=hint,proto3,enum=hvatit.v1.PhotoHint" json:"hint,omitempty"`
+	// Join the open draft of the same meal (or a saved meal of that time, as an EDIT draft) instead of making a new
+	// one, when there is one within ±45 min of the photos' capture times (ADR-0004 "Фото вручную"). Only for
+	// CAMERA / GALLERY / SHARE photos with a real capture time; ignored for AUTO. Old servers ignore it.
+	JoinNearby    bool `protobuf:"varint,6,opt,name=join_nearby,json=joinNearby,proto3" json:"join_nearby,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SubmitPhotoGroupRequest) Reset() {
 	*x = SubmitPhotoGroupRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[7]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -934,7 +1624,7 @@ func (x *SubmitPhotoGroupRequest) String() string {
 func (*SubmitPhotoGroupRequest) ProtoMessage() {}
 
 func (x *SubmitPhotoGroupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[7]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -947,7 +1637,7 @@ func (x *SubmitPhotoGroupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitPhotoGroupRequest.ProtoReflect.Descriptor instead.
 func (*SubmitPhotoGroupRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{7}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SubmitPhotoGroupRequest) GetClientGroupId() string {
@@ -985,17 +1675,26 @@ func (x *SubmitPhotoGroupRequest) GetHint() PhotoHint {
 	return PhotoHint_PHOTO_HINT_UNSPECIFIED
 }
 
+func (x *SubmitPhotoGroupRequest) GetJoinNearby() bool {
+	if x != nil {
+		return x.JoinNearby
+	}
+	return false
+}
+
 type SubmitPhotoGroupResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Draft         *Draft                 `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	Draft         *Draft                 `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"` // the new draft, or the draft the photos joined
 	Duplicate     bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	Joined        bool                   `protobuf:"varint,3,opt,name=joined,proto3" json:"joined,omitempty"`                                   // the photos joined an existing draft (draft.joins names them) instead of making a new one
+	JoinedMealId  int64                  `protobuf:"varint,4,opt,name=joined_meal_id,json=joinedMealId,proto3" json:"joined_meal_id,omitempty"` // they joined a saved meal: draft is an EDIT draft of it (0 otherwise)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SubmitPhotoGroupResponse) Reset() {
 	*x = SubmitPhotoGroupResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[8]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1706,7 @@ func (x *SubmitPhotoGroupResponse) String() string {
 func (*SubmitPhotoGroupResponse) ProtoMessage() {}
 
 func (x *SubmitPhotoGroupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[8]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1719,7 @@ func (x *SubmitPhotoGroupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitPhotoGroupResponse.ProtoReflect.Descriptor instead.
 func (*SubmitPhotoGroupResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{8}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SubmitPhotoGroupResponse) GetDraft() *Draft {
@@ -1037,6 +1736,20 @@ func (x *SubmitPhotoGroupResponse) GetDuplicate() bool {
 	return false
 }
 
+func (x *SubmitPhotoGroupResponse) GetJoined() bool {
+	if x != nil {
+		return x.Joined
+	}
+	return false
+}
+
+func (x *SubmitPhotoGroupResponse) GetJoinedMealId() int64 {
+	if x != nil {
+		return x.JoinedMealId
+	}
+	return 0
+}
+
 type SubmitTextRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`                                          // «на обед тарелка борща и два куска хлеба»
@@ -1048,7 +1761,7 @@ type SubmitTextRequest struct {
 
 func (x *SubmitTextRequest) Reset() {
 	*x = SubmitTextRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[9]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1060,7 +1773,7 @@ func (x *SubmitTextRequest) String() string {
 func (*SubmitTextRequest) ProtoMessage() {}
 
 func (x *SubmitTextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[9]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1073,7 +1786,7 @@ func (x *SubmitTextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitTextRequest.ProtoReflect.Descriptor instead.
 func (*SubmitTextRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{9}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SubmitTextRequest) GetText() string {
@@ -1106,7 +1819,7 @@ type SubmitTextResponse struct {
 
 func (x *SubmitTextResponse) Reset() {
 	*x = SubmitTextResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[10]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1118,7 +1831,7 @@ func (x *SubmitTextResponse) String() string {
 func (*SubmitTextResponse) ProtoMessage() {}
 
 func (x *SubmitTextResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[10]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1131,7 +1844,7 @@ func (x *SubmitTextResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitTextResponse.ProtoReflect.Descriptor instead.
 func (*SubmitTextResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{10}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SubmitTextResponse) GetDraft() *Draft {
@@ -1152,7 +1865,7 @@ type SubmitVoiceRequest struct {
 
 func (x *SubmitVoiceRequest) Reset() {
 	*x = SubmitVoiceRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[11]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1164,7 +1877,7 @@ func (x *SubmitVoiceRequest) String() string {
 func (*SubmitVoiceRequest) ProtoMessage() {}
 
 func (x *SubmitVoiceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[11]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1177,7 +1890,7 @@ func (x *SubmitVoiceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitVoiceRequest.ProtoReflect.Descriptor instead.
 func (*SubmitVoiceRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{11}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SubmitVoiceRequest) GetAudio() []byte {
@@ -1211,7 +1924,7 @@ type SubmitVoiceResponse struct {
 
 func (x *SubmitVoiceResponse) Reset() {
 	*x = SubmitVoiceResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[12]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1223,7 +1936,7 @@ func (x *SubmitVoiceResponse) String() string {
 func (*SubmitVoiceResponse) ProtoMessage() {}
 
 func (x *SubmitVoiceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[12]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1236,7 +1949,7 @@ func (x *SubmitVoiceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitVoiceResponse.ProtoReflect.Descriptor instead.
 func (*SubmitVoiceResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{12}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SubmitVoiceResponse) GetDraft() *Draft {
@@ -1263,7 +1976,7 @@ type TranscribeRequest struct {
 
 func (x *TranscribeRequest) Reset() {
 	*x = TranscribeRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[13]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1275,7 +1988,7 @@ func (x *TranscribeRequest) String() string {
 func (*TranscribeRequest) ProtoMessage() {}
 
 func (x *TranscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[13]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1288,7 +2001,7 @@ func (x *TranscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscribeRequest.ProtoReflect.Descriptor instead.
 func (*TranscribeRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{13}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TranscribeRequest) GetAudio() []byte {
@@ -1314,7 +2027,7 @@ type TranscribeResponse struct {
 
 func (x *TranscribeResponse) Reset() {
 	*x = TranscribeResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[14]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1326,7 +2039,7 @@ func (x *TranscribeResponse) String() string {
 func (*TranscribeResponse) ProtoMessage() {}
 
 func (x *TranscribeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[14]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1339,7 +2052,7 @@ func (x *TranscribeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscribeResponse.ProtoReflect.Descriptor instead.
 func (*TranscribeResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{14}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *TranscribeResponse) GetText() string {
@@ -1359,7 +2072,7 @@ type EditMealWithTextRequest struct {
 
 func (x *EditMealWithTextRequest) Reset() {
 	*x = EditMealWithTextRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[15]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1371,7 +2084,7 @@ func (x *EditMealWithTextRequest) String() string {
 func (*EditMealWithTextRequest) ProtoMessage() {}
 
 func (x *EditMealWithTextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[15]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1384,7 +2097,7 @@ func (x *EditMealWithTextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMealWithTextRequest.ProtoReflect.Descriptor instead.
 func (*EditMealWithTextRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{15}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EditMealWithTextRequest) GetMealId() int64 {
@@ -1410,7 +2123,7 @@ type EditMealWithTextResponse struct {
 
 func (x *EditMealWithTextResponse) Reset() {
 	*x = EditMealWithTextResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[16]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1422,7 +2135,7 @@ func (x *EditMealWithTextResponse) String() string {
 func (*EditMealWithTextResponse) ProtoMessage() {}
 
 func (x *EditMealWithTextResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[16]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1435,7 +2148,7 @@ func (x *EditMealWithTextResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMealWithTextResponse.ProtoReflect.Descriptor instead.
 func (*EditMealWithTextResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{16}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EditMealWithTextResponse) GetDraft() *Draft {
@@ -1455,7 +2168,7 @@ type ListDraftsRequest struct {
 
 func (x *ListDraftsRequest) Reset() {
 	*x = ListDraftsRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[17]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1467,7 +2180,7 @@ func (x *ListDraftsRequest) String() string {
 func (*ListDraftsRequest) ProtoMessage() {}
 
 func (x *ListDraftsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[17]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1480,7 +2193,7 @@ func (x *ListDraftsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDraftsRequest.ProtoReflect.Descriptor instead.
 func (*ListDraftsRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{17}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListDraftsRequest) GetIncludeClosed() bool {
@@ -1507,7 +2220,7 @@ type ListDraftsResponse struct {
 
 func (x *ListDraftsResponse) Reset() {
 	*x = ListDraftsResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[18]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +2232,7 @@ func (x *ListDraftsResponse) String() string {
 func (*ListDraftsResponse) ProtoMessage() {}
 
 func (x *ListDraftsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[18]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +2245,7 @@ func (x *ListDraftsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDraftsResponse.ProtoReflect.Descriptor instead.
 func (*ListDraftsResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{18}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListDraftsResponse) GetDrafts() []*Draft {
@@ -1558,7 +2271,7 @@ type GetDraftRequest struct {
 
 func (x *GetDraftRequest) Reset() {
 	*x = GetDraftRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[19]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1570,7 +2283,7 @@ func (x *GetDraftRequest) String() string {
 func (*GetDraftRequest) ProtoMessage() {}
 
 func (x *GetDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[19]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1583,7 +2296,7 @@ func (x *GetDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDraftRequest.ProtoReflect.Descriptor instead.
 func (*GetDraftRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{19}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetDraftRequest) GetDraftId() int64 {
@@ -1602,7 +2315,7 @@ type GetDraftResponse struct {
 
 func (x *GetDraftResponse) Reset() {
 	*x = GetDraftResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[20]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1614,7 +2327,7 @@ func (x *GetDraftResponse) String() string {
 func (*GetDraftResponse) ProtoMessage() {}
 
 func (x *GetDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[20]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1627,7 +2340,7 @@ func (x *GetDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDraftResponse.ProtoReflect.Descriptor instead.
 func (*GetDraftResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{20}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetDraftResponse) GetDraft() *Draft {
@@ -1645,7 +2358,7 @@ type WatchDraftsRequest struct {
 
 func (x *WatchDraftsRequest) Reset() {
 	*x = WatchDraftsRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[21]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1657,7 +2370,7 @@ func (x *WatchDraftsRequest) String() string {
 func (*WatchDraftsRequest) ProtoMessage() {}
 
 func (x *WatchDraftsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[21]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1670,7 +2383,7 @@ func (x *WatchDraftsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchDraftsRequest.ProtoReflect.Descriptor instead.
 func (*WatchDraftsRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{21}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{28}
 }
 
 type WatchDraftsResponse struct {
@@ -1688,7 +2401,7 @@ type WatchDraftsResponse struct {
 
 func (x *WatchDraftsResponse) Reset() {
 	*x = WatchDraftsResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[22]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1700,7 +2413,7 @@ func (x *WatchDraftsResponse) String() string {
 func (*WatchDraftsResponse) ProtoMessage() {}
 
 func (x *WatchDraftsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[22]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1713,7 +2426,7 @@ func (x *WatchDraftsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchDraftsResponse.ProtoReflect.Descriptor instead.
 func (*WatchDraftsResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{22}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *WatchDraftsResponse) GetEvent() isWatchDraftsResponse_Event {
@@ -1790,7 +2503,7 @@ type AmendDraftRequest struct {
 
 func (x *AmendDraftRequest) Reset() {
 	*x = AmendDraftRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[23]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1802,7 +2515,7 @@ func (x *AmendDraftRequest) String() string {
 func (*AmendDraftRequest) ProtoMessage() {}
 
 func (x *AmendDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[23]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1815,7 +2528,7 @@ func (x *AmendDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AmendDraftRequest.ProtoReflect.Descriptor instead.
 func (*AmendDraftRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{23}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *AmendDraftRequest) GetDraftId() int64 {
@@ -1848,7 +2561,7 @@ type AmendDraftResponse struct {
 
 func (x *AmendDraftResponse) Reset() {
 	*x = AmendDraftResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[24]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1860,7 +2573,7 @@ func (x *AmendDraftResponse) String() string {
 func (*AmendDraftResponse) ProtoMessage() {}
 
 func (x *AmendDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[24]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1873,7 +2586,7 @@ func (x *AmendDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AmendDraftResponse.ProtoReflect.Descriptor instead.
 func (*AmendDraftResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{24}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *AmendDraftResponse) GetDraft() *Draft {
@@ -1895,7 +2608,7 @@ type AnswerDraftQuestionRequest struct {
 
 func (x *AnswerDraftQuestionRequest) Reset() {
 	*x = AnswerDraftQuestionRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[25]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1907,7 +2620,7 @@ func (x *AnswerDraftQuestionRequest) String() string {
 func (*AnswerDraftQuestionRequest) ProtoMessage() {}
 
 func (x *AnswerDraftQuestionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[25]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1920,7 +2633,7 @@ func (x *AnswerDraftQuestionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerDraftQuestionRequest.ProtoReflect.Descriptor instead.
 func (*AnswerDraftQuestionRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{25}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AnswerDraftQuestionRequest) GetDraftId() int64 {
@@ -1960,7 +2673,7 @@ type AnswerDraftQuestionResponse struct {
 
 func (x *AnswerDraftQuestionResponse) Reset() {
 	*x = AnswerDraftQuestionResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[26]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1972,7 +2685,7 @@ func (x *AnswerDraftQuestionResponse) String() string {
 func (*AnswerDraftQuestionResponse) ProtoMessage() {}
 
 func (x *AnswerDraftQuestionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[26]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1985,7 +2698,7 @@ func (x *AnswerDraftQuestionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerDraftQuestionResponse.ProtoReflect.Descriptor instead.
 func (*AnswerDraftQuestionResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{26}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *AnswerDraftQuestionResponse) GetDraft() *Draft {
@@ -2006,7 +2719,7 @@ type ApplyRefinementRequest struct {
 
 func (x *ApplyRefinementRequest) Reset() {
 	*x = ApplyRefinementRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[27]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2018,7 +2731,7 @@ func (x *ApplyRefinementRequest) String() string {
 func (*ApplyRefinementRequest) ProtoMessage() {}
 
 func (x *ApplyRefinementRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[27]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2031,7 +2744,7 @@ func (x *ApplyRefinementRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRefinementRequest.ProtoReflect.Descriptor instead.
 func (*ApplyRefinementRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{27}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ApplyRefinementRequest) GetDraftId() int64 {
@@ -2064,7 +2777,7 @@ type ApplyRefinementResponse struct {
 
 func (x *ApplyRefinementResponse) Reset() {
 	*x = ApplyRefinementResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[28]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2076,7 +2789,7 @@ func (x *ApplyRefinementResponse) String() string {
 func (*ApplyRefinementResponse) ProtoMessage() {}
 
 func (x *ApplyRefinementResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[28]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2089,7 +2802,7 @@ func (x *ApplyRefinementResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRefinementResponse.ProtoReflect.Descriptor instead.
 func (*ApplyRefinementResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{28}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ApplyRefinementResponse) GetDraft() *Draft {
@@ -2109,7 +2822,7 @@ type AddPhotosToDraftRequest struct {
 
 func (x *AddPhotosToDraftRequest) Reset() {
 	*x = AddPhotosToDraftRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[29]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2121,7 +2834,7 @@ func (x *AddPhotosToDraftRequest) String() string {
 func (*AddPhotosToDraftRequest) ProtoMessage() {}
 
 func (x *AddPhotosToDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[29]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2134,7 +2847,7 @@ func (x *AddPhotosToDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPhotosToDraftRequest.ProtoReflect.Descriptor instead.
 func (*AddPhotosToDraftRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{29}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *AddPhotosToDraftRequest) GetDraftId() int64 {
@@ -2160,7 +2873,7 @@ type AddPhotosToDraftResponse struct {
 
 func (x *AddPhotosToDraftResponse) Reset() {
 	*x = AddPhotosToDraftResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[30]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2172,7 +2885,7 @@ func (x *AddPhotosToDraftResponse) String() string {
 func (*AddPhotosToDraftResponse) ProtoMessage() {}
 
 func (x *AddPhotosToDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[30]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2185,7 +2898,7 @@ func (x *AddPhotosToDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPhotosToDraftResponse.ProtoReflect.Descriptor instead.
 func (*AddPhotosToDraftResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{30}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *AddPhotosToDraftResponse) GetDraft() *Draft {
@@ -2206,7 +2919,7 @@ type SetDraftSplitRequest struct {
 
 func (x *SetDraftSplitRequest) Reset() {
 	*x = SetDraftSplitRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[31]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2218,7 +2931,7 @@ func (x *SetDraftSplitRequest) String() string {
 func (*SetDraftSplitRequest) ProtoMessage() {}
 
 func (x *SetDraftSplitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[31]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2231,7 +2944,7 @@ func (x *SetDraftSplitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDraftSplitRequest.ProtoReflect.Descriptor instead.
 func (*SetDraftSplitRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{31}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *SetDraftSplitRequest) GetDraftId() int64 {
@@ -2264,7 +2977,7 @@ type SetDraftSplitResponse struct {
 
 func (x *SetDraftSplitResponse) Reset() {
 	*x = SetDraftSplitResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[32]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2276,7 +2989,7 @@ func (x *SetDraftSplitResponse) String() string {
 func (*SetDraftSplitResponse) ProtoMessage() {}
 
 func (x *SetDraftSplitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[32]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2289,12 +3002,399 @@ func (x *SetDraftSplitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDraftSplitResponse.ProtoReflect.Descriptor instead.
 func (*SetDraftSplitResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{32}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SetDraftSplitResponse) GetDraft() *Draft {
 	if x != nil {
 		return x.Draft
+	}
+	return nil
+}
+
+type ApplyDraftPatchRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	DraftId int64                  `protobuf:"varint,1,opt,name=draft_id,json=draftId,proto3" json:"draft_id,omitempty"`
+	Version int32                  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	// UUID made by the app per edit: a repeat with the same id after a lost answer returns the result again.
+	ClientOpId string `protobuf:"bytes,3,opt,name=client_op_id,json=clientOpId,proto3" json:"client_op_id,omitempty"`
+	// Types that are valid to be assigned to Which:
+	//
+	//	*ApplyDraftPatchRequest_PatchId
+	//	*ApplyDraftPatchRequest_Patch
+	Which         isApplyDraftPatchRequest_Which `protobuf_oneof:"which"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplyDraftPatchRequest) Reset() {
+	*x = ApplyDraftPatchRequest{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyDraftPatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyDraftPatchRequest) ProtoMessage() {}
+
+func (x *ApplyDraftPatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyDraftPatchRequest.ProtoReflect.Descriptor instead.
+func (*ApplyDraftPatchRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *ApplyDraftPatchRequest) GetDraftId() int64 {
+	if x != nil {
+		return x.DraftId
+	}
+	return 0
+}
+
+func (x *ApplyDraftPatchRequest) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *ApplyDraftPatchRequest) GetClientOpId() string {
+	if x != nil {
+		return x.ClientOpId
+	}
+	return ""
+}
+
+func (x *ApplyDraftPatchRequest) GetWhich() isApplyDraftPatchRequest_Which {
+	if x != nil {
+		return x.Which
+	}
+	return nil
+}
+
+func (x *ApplyDraftPatchRequest) GetPatchId() string {
+	if x != nil {
+		if x, ok := x.Which.(*ApplyDraftPatchRequest_PatchId); ok {
+			return x.PatchId
+		}
+	}
+	return ""
+}
+
+func (x *ApplyDraftPatchRequest) GetPatch() *DraftPatch {
+	if x != nil {
+		if x, ok := x.Which.(*ApplyDraftPatchRequest_Patch); ok {
+			return x.Patch
+		}
+	}
+	return nil
+}
+
+type isApplyDraftPatchRequest_Which interface {
+	isApplyDraftPatchRequest_Which()
+}
+
+type ApplyDraftPatchRequest_PatchId struct {
+	PatchId string `protobuf:"bytes,4,opt,name=patch_id,json=patchId,proto3,oneof"` // a precomputed patch of the draft: "r<i>" or "q<i>"
+}
+
+type ApplyDraftPatchRequest_Patch struct {
+	Patch *DraftPatch `protobuf:"bytes,5,opt,name=patch,proto3,oneof"` // an edit by hand (id and label ignored)
+}
+
+func (*ApplyDraftPatchRequest_PatchId) isApplyDraftPatchRequest_Which() {}
+
+func (*ApplyDraftPatchRequest_Patch) isApplyDraftPatchRequest_Which() {}
+
+type ApplyDraftPatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *Draft                 `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`          // READY, version + 1, can_undo
+	Duplicate     bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"` // this client_op_id was applied before; draft is the current state
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplyDraftPatchResponse) Reset() {
+	*x = ApplyDraftPatchResponse{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyDraftPatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyDraftPatchResponse) ProtoMessage() {}
+
+func (x *ApplyDraftPatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyDraftPatchResponse.ProtoReflect.Descriptor instead.
+func (*ApplyDraftPatchResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *ApplyDraftPatchResponse) GetDraft() *Draft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *ApplyDraftPatchResponse) GetDuplicate() bool {
+	if x != nil {
+		return x.Duplicate
+	}
+	return false
+}
+
+type UndoDraftPatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DraftId       int64                  `protobuf:"varint,1,opt,name=draft_id,json=draftId,proto3" json:"draft_id,omitempty"`
+	Version       int32                  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`                          // the version the instant edit produced
+	ClientOpId    string                 `protobuf:"bytes,3,opt,name=client_op_id,json=clientOpId,proto3" json:"client_op_id,omitempty"` // a new UUID; a repeat returns the result again
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UndoDraftPatchRequest) Reset() {
+	*x = UndoDraftPatchRequest{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UndoDraftPatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UndoDraftPatchRequest) ProtoMessage() {}
+
+func (x *UndoDraftPatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UndoDraftPatchRequest.ProtoReflect.Descriptor instead.
+func (*UndoDraftPatchRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *UndoDraftPatchRequest) GetDraftId() int64 {
+	if x != nil {
+		return x.DraftId
+	}
+	return 0
+}
+
+func (x *UndoDraftPatchRequest) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *UndoDraftPatchRequest) GetClientOpId() string {
+	if x != nil {
+		return x.ClientOpId
+	}
+	return ""
+}
+
+type UndoDraftPatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *Draft                 `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UndoDraftPatchResponse) Reset() {
+	*x = UndoDraftPatchResponse{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UndoDraftPatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UndoDraftPatchResponse) ProtoMessage() {}
+
+func (x *UndoDraftPatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UndoDraftPatchResponse.ProtoReflect.Descriptor instead.
+func (*UndoDraftPatchResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *UndoDraftPatchResponse) GetDraft() *Draft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type DetachDraftPhotosRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	DraftId int64                  `protobuf:"varint,1,opt,name=draft_id,json=draftId,proto3" json:"draft_id,omitempty"`
+	// What to split off: the photos of one join (DraftJoin.client_group_id), or photos by key (join_id wins).
+	// An EDIT draft's own meal photos never move. Splitting off every photo of a photo draft is refused
+	// (INVALID_ARGUMENT: nothing would be split), except an EDIT draft made only by a join, which is then rejected.
+	JoinId    string   `protobuf:"bytes,2,opt,name=join_id,json=joinId,proto3" json:"join_id,omitempty"`
+	PhotoKeys []string `protobuf:"bytes,3,rep,name=photo_keys,json=photoKeys,proto3" json:"photo_keys,omitempty"`
+	// Idempotency key of the new draft (a UUID made by the app).
+	ClientGroupId string `protobuf:"bytes,4,opt,name=client_group_id,json=clientGroupId,proto3" json:"client_group_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachDraftPhotosRequest) Reset() {
+	*x = DetachDraftPhotosRequest{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachDraftPhotosRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachDraftPhotosRequest) ProtoMessage() {}
+
+func (x *DetachDraftPhotosRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachDraftPhotosRequest.ProtoReflect.Descriptor instead.
+func (*DetachDraftPhotosRequest) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *DetachDraftPhotosRequest) GetDraftId() int64 {
+	if x != nil {
+		return x.DraftId
+	}
+	return 0
+}
+
+func (x *DetachDraftPhotosRequest) GetJoinId() string {
+	if x != nil {
+		return x.JoinId
+	}
+	return ""
+}
+
+func (x *DetachDraftPhotosRequest) GetPhotoKeys() []string {
+	if x != nil {
+		return x.PhotoKeys
+	}
+	return nil
+}
+
+func (x *DetachDraftPhotosRequest) GetClientGroupId() string {
+	if x != nil {
+		return x.ClientGroupId
+	}
+	return ""
+}
+
+type DetachDraftPhotosResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *Draft                 `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`       // the draft the photos left: re-analysed (QUEUED), or REJECTED when nothing of its own remains
+	Detached      *Draft                 `protobuf:"bytes,2,opt,name=detached,proto3" json:"detached,omitempty"` // the new draft of those photos (QUEUED; never joins anything by itself)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachDraftPhotosResponse) Reset() {
+	*x = DetachDraftPhotosResponse{}
+	mi := &file_hvatit_v1_capture_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachDraftPhotosResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachDraftPhotosResponse) ProtoMessage() {}
+
+func (x *DetachDraftPhotosResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_hvatit_v1_capture_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachDraftPhotosResponse.ProtoReflect.Descriptor instead.
+func (*DetachDraftPhotosResponse) Descriptor() ([]byte, []int) {
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *DetachDraftPhotosResponse) GetDraft() *Draft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *DetachDraftPhotosResponse) GetDetached() *Draft {
+	if x != nil {
+		return x.Detached
 	}
 	return nil
 }
@@ -2308,7 +3408,7 @@ type RetryDraftRequest struct {
 
 func (x *RetryDraftRequest) Reset() {
 	*x = RetryDraftRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[33]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2320,7 +3420,7 @@ func (x *RetryDraftRequest) String() string {
 func (*RetryDraftRequest) ProtoMessage() {}
 
 func (x *RetryDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[33]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2333,7 +3433,7 @@ func (x *RetryDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryDraftRequest.ProtoReflect.Descriptor instead.
 func (*RetryDraftRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{33}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *RetryDraftRequest) GetDraftId() int64 {
@@ -2352,7 +3452,7 @@ type RetryDraftResponse struct {
 
 func (x *RetryDraftResponse) Reset() {
 	*x = RetryDraftResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[34]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2364,7 +3464,7 @@ func (x *RetryDraftResponse) String() string {
 func (*RetryDraftResponse) ProtoMessage() {}
 
 func (x *RetryDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[34]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2377,7 +3477,7 @@ func (x *RetryDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryDraftResponse.ProtoReflect.Descriptor instead.
 func (*RetryDraftResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{34}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *RetryDraftResponse) GetDraft() *Draft {
@@ -2398,7 +3498,7 @@ type ConfirmDraftRequest struct {
 
 func (x *ConfirmDraftRequest) Reset() {
 	*x = ConfirmDraftRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[35]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2410,7 +3510,7 @@ func (x *ConfirmDraftRequest) String() string {
 func (*ConfirmDraftRequest) ProtoMessage() {}
 
 func (x *ConfirmDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[35]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2423,7 +3523,7 @@ func (x *ConfirmDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmDraftRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmDraftRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{35}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ConfirmDraftRequest) GetDraftId() int64 {
@@ -2450,15 +3550,16 @@ func (x *ConfirmDraftRequest) GetEatenAt() *timestamppb.Timestamp {
 type ConfirmDraftResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Draft         *Draft                 `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"` // CONFIRMED with meal_ids
-	Meals         []*Meal                `protobuf:"bytes,2,rep,name=meals,proto3" json:"meals,omitempty"`
-	Day           *Day                   `protobuf:"bytes,3,opt,name=day,proto3" json:"day,omitempty"` // the day of the (first) meal after saving
+	Meals         []*Meal                `protobuf:"bytes,2,rep,name=meals,proto3" json:"meals,omitempty"` // empty for a water-only draft
+	Day           *Day                   `protobuf:"bytes,3,opt,name=day,proto3" json:"day,omitempty"`     // the day of the (first) meal, or of the water, after saving
+	Water         []*WaterEntry          `protobuf:"bytes,4,rep,name=water,proto3" json:"water,omitempty"` // the water entries written (Draft.water_ids)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConfirmDraftResponse) Reset() {
 	*x = ConfirmDraftResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[36]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2470,7 +3571,7 @@ func (x *ConfirmDraftResponse) String() string {
 func (*ConfirmDraftResponse) ProtoMessage() {}
 
 func (x *ConfirmDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[36]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2483,7 +3584,7 @@ func (x *ConfirmDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmDraftResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmDraftResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{36}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ConfirmDraftResponse) GetDraft() *Draft {
@@ -2507,6 +3608,13 @@ func (x *ConfirmDraftResponse) GetDay() *Day {
 	return nil
 }
 
+func (x *ConfirmDraftResponse) GetWater() []*WaterEntry {
+	if x != nil {
+		return x.Water
+	}
+	return nil
+}
+
 type DraftRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DraftId       int64                  `protobuf:"varint,1,opt,name=draft_id,json=draftId,proto3" json:"draft_id,omitempty"`
@@ -2517,7 +3625,7 @@ type DraftRef struct {
 
 func (x *DraftRef) Reset() {
 	*x = DraftRef{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[37]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2529,7 +3637,7 @@ func (x *DraftRef) String() string {
 func (*DraftRef) ProtoMessage() {}
 
 func (x *DraftRef) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[37]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2542,7 +3650,7 @@ func (x *DraftRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DraftRef.ProtoReflect.Descriptor instead.
 func (*DraftRef) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{37}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *DraftRef) GetDraftId() int64 {
@@ -2568,7 +3676,7 @@ type ConfirmDraftsRequest struct {
 
 func (x *ConfirmDraftsRequest) Reset() {
 	*x = ConfirmDraftsRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[38]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2580,7 +3688,7 @@ func (x *ConfirmDraftsRequest) String() string {
 func (*ConfirmDraftsRequest) ProtoMessage() {}
 
 func (x *ConfirmDraftsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[38]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2593,7 +3701,7 @@ func (x *ConfirmDraftsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmDraftsRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmDraftsRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{38}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ConfirmDraftsRequest) GetDrafts() []*DraftRef {
@@ -2609,13 +3717,14 @@ type ConfirmDraftResult struct {
 	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
 	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"` // Russian message when !ok
 	MealIds       []int64                `protobuf:"varint,4,rep,packed,name=meal_ids,json=mealIds,proto3" json:"meal_ids,omitempty"`
+	WaterIds      []int64                `protobuf:"varint,5,rep,packed,name=water_ids,json=waterIds,proto3" json:"water_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConfirmDraftResult) Reset() {
 	*x = ConfirmDraftResult{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[39]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2627,7 +3736,7 @@ func (x *ConfirmDraftResult) String() string {
 func (*ConfirmDraftResult) ProtoMessage() {}
 
 func (x *ConfirmDraftResult) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[39]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2640,7 +3749,7 @@ func (x *ConfirmDraftResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmDraftResult.ProtoReflect.Descriptor instead.
 func (*ConfirmDraftResult) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{39}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ConfirmDraftResult) GetDraftId() int64 {
@@ -2671,6 +3780,13 @@ func (x *ConfirmDraftResult) GetMealIds() []int64 {
 	return nil
 }
 
+func (x *ConfirmDraftResult) GetWaterIds() []int64 {
+	if x != nil {
+		return x.WaterIds
+	}
+	return nil
+}
+
 type ConfirmDraftsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Results       []*ConfirmDraftResult  `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
@@ -2681,7 +3797,7 @@ type ConfirmDraftsResponse struct {
 
 func (x *ConfirmDraftsResponse) Reset() {
 	*x = ConfirmDraftsResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[40]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2693,7 +3809,7 @@ func (x *ConfirmDraftsResponse) String() string {
 func (*ConfirmDraftsResponse) ProtoMessage() {}
 
 func (x *ConfirmDraftsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[40]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2706,7 +3822,7 @@ func (x *ConfirmDraftsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmDraftsResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmDraftsResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{40}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ConfirmDraftsResponse) GetResults() []*ConfirmDraftResult {
@@ -2734,7 +3850,7 @@ type RejectDraftRequest struct {
 
 func (x *RejectDraftRequest) Reset() {
 	*x = RejectDraftRequest{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[41]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2746,7 +3862,7 @@ func (x *RejectDraftRequest) String() string {
 func (*RejectDraftRequest) ProtoMessage() {}
 
 func (x *RejectDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[41]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2759,7 +3875,7 @@ func (x *RejectDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectDraftRequest.ProtoReflect.Descriptor instead.
 func (*RejectDraftRequest) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{41}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *RejectDraftRequest) GetDraftId() int64 {
@@ -2793,7 +3909,7 @@ type RejectDraftResponse struct {
 
 func (x *RejectDraftResponse) Reset() {
 	*x = RejectDraftResponse{}
-	mi := &file_hvatit_v1_capture_proto_msgTypes[42]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2805,7 +3921,7 @@ func (x *RejectDraftResponse) String() string {
 func (*RejectDraftResponse) ProtoMessage() {}
 
 func (x *RejectDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_hvatit_v1_capture_proto_msgTypes[42]
+	mi := &file_hvatit_v1_capture_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2818,7 +3934,7 @@ func (x *RejectDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectDraftResponse.ProtoReflect.Descriptor instead.
 func (*RejectDraftResponse) Descriptor() ([]byte, []int) {
-	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{42}
+	return file_hvatit_v1_capture_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *RejectDraftResponse) GetDraft() *Draft {
@@ -2839,15 +3955,62 @@ var File_hvatit_v1_capture_proto protoreflect.FileDescriptor
 
 const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\n" +
-	"\x17hvatit/v1/capture.proto\x12\thvatit.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16hvatit/v1/common.proto\x1a\x15hvatit/v1/diary.proto\"d\n" +
+	"\x17hvatit/v1/capture.proto\x12\thvatit.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16hvatit/v1/common.proto\x1a\x15hvatit/v1/diary.proto\"\xa2\x01\n" +
 	"\rDraftQuestion\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x18\n" +
 	"\aoptions\x18\x02 \x03(\tR\aoptions\x12%\n" +
-	"\x0edefault_option\x18\x03 \x01(\x05R\rdefaultOption\"_\n" +
+	"\x0edefault_option\x18\x03 \x01(\x05R\rdefaultOption\x12<\n" +
+	"\x0eoption_patches\x18\x04 \x03(\v2\x15.hvatit.v1.DraftPatchR\roptionPatches\"\x83\x01\n" +
+	"\n" +
+	"DraftPatch\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12$\n" +
+	"\x03ops\x18\x03 \x03(\v2\x12.hvatit.v1.PatchOpR\x03ops\x12)\n" +
+	"\x06totals\x18\x04 \x01(\v2\x11.hvatit.v1.MacrosR\x06totals\"\xfd\x03\n" +
+	"\aPatchOp\x123\n" +
+	"\tset_grams\x18\x01 \x01(\v2\x14.hvatit.v1.ItemGramsH\x00R\bsetGrams\x12,\n" +
+	"\x05scale\x18\x02 \x01(\v2\x14.hvatit.v1.ItemScaleH\x00R\x05scale\x120\n" +
+	"\bset_item\x18\x03 \x01(\v2\x13.hvatit.v1.MealItemH\x00R\asetItem\x12!\n" +
+	"\vremove_item\x18\x04 \x01(\tH\x00R\n" +
+	"removeItem\x120\n" +
+	"\badd_item\x18\x05 \x01(\v2\x13.hvatit.v1.MealItemH\x00R\aaddItem\x12\"\n" +
+	"\fset_water_ml\x18\x06 \x01(\x05H\x00R\n" +
+	"setWaterMl\x12>\n" +
+	"\fset_eaten_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampH\x00R\n" +
+	"setEatenAt\x12)\n" +
+	"\x0fset_description\x18\b \x01(\tH\x00R\x0esetDescription\x12>\n" +
+	"\x0eset_confidence\x18\t \x01(\x0e2\x15.hvatit.v1.ConfidenceH\x00R\rsetConfidence\x123\n" +
+	"\tset_water\x18\n" +
+	" \x01(\v2\x14.hvatit.v1.WaterPourH\x00R\bsetWaterB\x04\n" +
+	"\x02op\"Z\n" +
+	"\tWaterPour\x12!\n" +
+	"\fcontainer_id\x18\x01 \x01(\x03R\vcontainerId\x12\x1a\n" +
+	"\bfraction\x18\x02 \x01(\x01R\bfraction\x12\x0e\n" +
+	"\x02ml\x18\x03 \x01(\x05R\x02ml\"\xa1\x01\n" +
+	"\n" +
+	"DraftWater\x12!\n" +
+	"\fcontainer_id\x18\x01 \x01(\x03R\vcontainerId\x12%\n" +
+	"\x0econtainer_name\x18\x02 \x01(\tR\rcontainerName\x12\x1a\n" +
+	"\bfraction\x18\x03 \x01(\x01R\bfraction\x12\x0e\n" +
+	"\x02ml\x18\x04 \x01(\x05R\x02ml\x12\x1d\n" +
+	"\n" +
+	"water_only\x18\x05 \x01(\bR\twaterOnly\"3\n" +
+	"\tItemGrams\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05grams\x18\x02 \x01(\x01R\x05grams\"7\n" +
+	"\tItemScale\x12\x12\n" +
+	"\x04keys\x18\x01 \x03(\tR\x04keys\x12\x16\n" +
+	"\x06factor\x18\x02 \x01(\x01R\x06factor\"\xae\x01\n" +
+	"\tDraftJoin\x12&\n" +
+	"\x0fclient_group_id\x18\x01 \x01(\tR\rclientGroupId\x12\x1d\n" +
+	"\n" +
+	"photo_keys\x18\x02 \x03(\tR\tphotoKeys\x12.\n" +
+	"\x06origin\x18\x03 \x01(\x0e2\x16.hvatit.v1.DraftOriginR\x06origin\x12*\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"_\n" +
 	"\tDraftTurn\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12*\n" +
-	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xfe\a\n" +
+	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\xd5\t\n" +
 	"\x05Draft\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x05R\aversion\x12.\n" +
@@ -2882,7 +4045,12 @@ const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\x05error\x18\x16 \x01(\tR\x05error\x12\x19\n" +
 	"\bmeal_ids\x18\x17 \x03(\x03R\amealIds\x12,\n" +
 	"\x06thread\x18\x18 \x03(\v2\x14.hvatit.v1.DraftTurnR\x06thread\x12(\n" +
-	"\x04hint\x18\x19 \x01(\x0e2\x14.hvatit.v1.PhotoHintR\x04hint\"\xbb\x02\n" +
+	"\x04hint\x18\x19 \x01(\x0e2\x14.hvatit.v1.PhotoHintR\x04hint\x12D\n" +
+	"\x12refinement_patches\x18\x1a \x03(\v2\x15.hvatit.v1.DraftPatchR\x11refinementPatches\x12*\n" +
+	"\x05joins\x18\x1b \x03(\v2\x14.hvatit.v1.DraftJoinR\x05joins\x12\x19\n" +
+	"\bcan_undo\x18\x1c \x01(\bR\acanUndo\x12+\n" +
+	"\x05water\x18\x1d \x01(\v2\x15.hvatit.v1.DraftWaterR\x05water\x12\x1b\n" +
+	"\twater_ids\x18\x1e \x03(\x03R\bwaterIds\"\xbb\x02\n" +
 	"\x12UploadPhotoRequest\x12&\n" +
 	"\x0fclient_photo_id\x18\x01 \x01(\tR\rclientPhotoId\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x12\n" +
@@ -2895,25 +4063,30 @@ const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\x06labels\x18\t \x01(\tR\x06labels\"[\n" +
 	"\x13UploadPhotoResponse\x12&\n" +
 	"\x05photo\x18\x01 \x01(\v2\x10.hvatit.v1.PhotoR\x05photo\x12\x1c\n" +
-	"\tduplicate\x18\x02 \x01(\bR\tduplicate\">\n" +
+	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"g\n" +
 	"\x0fGetPhotoRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x19\n" +
-	"\bmax_edge\x18\x02 \x01(\x05R\amaxEdge\"h\n" +
+	"\bmax_edge\x18\x02 \x01(\x05R\amaxEdge\x12'\n" +
+	"\x04crop\x18\x03 \x01(\v2\x13.hvatit.v1.NormRectR\x04crop\"h\n" +
 	"\x10GetPhotoResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x12\n" +
 	"\x04mime\x18\x02 \x01(\tR\x04mime\x12\x14\n" +
 	"\x05width\x18\x03 \x01(\x05R\x05width\x12\x16\n" +
-	"\x06height\x18\x04 \x01(\x05R\x06height\"\xd4\x01\n" +
+	"\x06height\x18\x04 \x01(\x05R\x06height\"\xf5\x01\n" +
 	"\x17SubmitPhotoGroupRequest\x12&\n" +
 	"\x0fclient_group_id\x18\x01 \x01(\tR\rclientGroupId\x12\x1d\n" +
 	"\n" +
 	"photo_keys\x18\x02 \x03(\tR\tphotoKeys\x12\x18\n" +
 	"\acaption\x18\x03 \x01(\tR\acaption\x12.\n" +
 	"\x06origin\x18\x04 \x01(\x0e2\x16.hvatit.v1.DraftOriginR\x06origin\x12(\n" +
-	"\x04hint\x18\x05 \x01(\x0e2\x14.hvatit.v1.PhotoHintR\x04hint\"`\n" +
+	"\x04hint\x18\x05 \x01(\x0e2\x14.hvatit.v1.PhotoHintR\x04hint\x12\x1f\n" +
+	"\vjoin_nearby\x18\x06 \x01(\bR\n" +
+	"joinNearby\"\x9e\x01\n" +
 	"\x18SubmitPhotoGroupResponse\x12&\n" +
 	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\x12\x1c\n" +
-	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"\x86\x01\n" +
+	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x12\x16\n" +
+	"\x06joined\x18\x03 \x01(\bR\x06joined\x12$\n" +
+	"\x0ejoined_meal_id\x18\x04 \x01(\x03R\fjoinedMealId\"\x86\x01\n" +
 	"\x11SubmitTextRequest\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x125\n" +
 	"\beaten_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aeatenAt\x12&\n" +
@@ -2988,7 +4161,34 @@ const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\x05R\aversion\x12\x12\n" +
 	"\x04days\x18\x03 \x01(\x05R\x04days\"?\n" +
 	"\x15SetDraftSplitResponse\x12&\n" +
-	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\".\n" +
+	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\"\xc4\x01\n" +
+	"\x16ApplyDraftPatchRequest\x12\x19\n" +
+	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x05R\aversion\x12 \n" +
+	"\fclient_op_id\x18\x03 \x01(\tR\n" +
+	"clientOpId\x12\x1b\n" +
+	"\bpatch_id\x18\x04 \x01(\tH\x00R\apatchId\x12-\n" +
+	"\x05patch\x18\x05 \x01(\v2\x15.hvatit.v1.DraftPatchH\x00R\x05patchB\a\n" +
+	"\x05which\"_\n" +
+	"\x17ApplyDraftPatchResponse\x12&\n" +
+	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\x12\x1c\n" +
+	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"n\n" +
+	"\x15UndoDraftPatchRequest\x12\x19\n" +
+	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x05R\aversion\x12 \n" +
+	"\fclient_op_id\x18\x03 \x01(\tR\n" +
+	"clientOpId\"@\n" +
+	"\x16UndoDraftPatchResponse\x12&\n" +
+	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\"\x95\x01\n" +
+	"\x18DetachDraftPhotosRequest\x12\x19\n" +
+	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\x12\x17\n" +
+	"\ajoin_id\x18\x02 \x01(\tR\x06joinId\x12\x1d\n" +
+	"\n" +
+	"photo_keys\x18\x03 \x03(\tR\tphotoKeys\x12&\n" +
+	"\x0fclient_group_id\x18\x04 \x01(\tR\rclientGroupId\"q\n" +
+	"\x19DetachDraftPhotosResponse\x12&\n" +
+	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\x12,\n" +
+	"\bdetached\x18\x02 \x01(\v2\x10.hvatit.v1.DraftR\bdetached\".\n" +
 	"\x11RetryDraftRequest\x12\x19\n" +
 	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\"<\n" +
 	"\x12RetryDraftResponse\x12&\n" +
@@ -2996,21 +4196,23 @@ const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\x13ConfirmDraftRequest\x12\x19\n" +
 	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x05R\aversion\x125\n" +
-	"\beaten_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\aeatenAt\"\x87\x01\n" +
+	"\beaten_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\aeatenAt\"\xb4\x01\n" +
 	"\x14ConfirmDraftResponse\x12&\n" +
 	"\x05draft\x18\x01 \x01(\v2\x10.hvatit.v1.DraftR\x05draft\x12%\n" +
 	"\x05meals\x18\x02 \x03(\v2\x0f.hvatit.v1.MealR\x05meals\x12 \n" +
-	"\x03day\x18\x03 \x01(\v2\x0e.hvatit.v1.DayR\x03day\"?\n" +
+	"\x03day\x18\x03 \x01(\v2\x0e.hvatit.v1.DayR\x03day\x12+\n" +
+	"\x05water\x18\x04 \x03(\v2\x15.hvatit.v1.WaterEntryR\x05water\"?\n" +
 	"\bDraftRef\x12\x19\n" +
 	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x05R\aversion\"C\n" +
 	"\x14ConfirmDraftsRequest\x12+\n" +
-	"\x06drafts\x18\x01 \x03(\v2\x13.hvatit.v1.DraftRefR\x06drafts\"p\n" +
+	"\x06drafts\x18\x01 \x03(\v2\x13.hvatit.v1.DraftRefR\x06drafts\"\x8d\x01\n" +
 	"\x12ConfirmDraftResult\x12\x19\n" +
 	"\bdraft_id\x18\x01 \x01(\x03R\adraftId\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x19\n" +
-	"\bmeal_ids\x18\x04 \x03(\x03R\amealIds\"o\n" +
+	"\bmeal_ids\x18\x04 \x03(\x03R\amealIds\x12\x1b\n" +
+	"\twater_ids\x18\x05 \x03(\x03R\bwaterIds\"o\n" +
 	"\x15ConfirmDraftsResponse\x127\n" +
 	"\aresults\x18\x01 \x03(\v2\x1d.hvatit.v1.ConfirmDraftResultR\aresults\x12\x1d\n" +
 	"\n" +
@@ -3042,18 +4244,20 @@ const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\x15DRAFT_STATUS_NOT_FOOD\x10\x06\x12\x17\n" +
 	"\x13DRAFT_STATUS_FAILED\x10\a\x12\x1a\n" +
 	"\x16DRAFT_STATUS_CONFIRMED\x10\b\x12\x19\n" +
-	"\x15DRAFT_STATUS_REJECTED\x10\t*j\n" +
+	"\x15DRAFT_STATUS_REJECTED\x10\t*\x9a\x01\n" +
 	"\tPhotoHint\x12\x1a\n" +
 	"\x16PHOTO_HINT_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPHOTO_HINT_FOOD\x10\x01\x12\x16\n" +
 	"\x12PHOTO_HINT_RECEIPT\x10\x02\x12\x14\n" +
-	"\x10PHOTO_HINT_SCALE\x10\x03*\x9b\x01\n" +
+	"\x10PHOTO_HINT_SCALE\x10\x03\x12\x14\n" +
+	"\x10PHOTO_HINT_DRINK\x10\x04\x12\x18\n" +
+	"\x14PHOTO_HINT_CONTAINER\x10\x05*\x9b\x01\n" +
 	"\fRejectReason\x12\x1d\n" +
 	"\x19REJECT_REASON_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16REJECT_REASON_NOT_FOOD\x10\x01\x12\x1b\n" +
 	"\x17REJECT_REASON_DUPLICATE\x10\x02\x12\x1a\n" +
 	"\x16REJECT_REASON_NOT_MINE\x10\x03\x12\x17\n" +
-	"\x13REJECT_REASON_OTHER\x10\x042\x9b\f\n" +
+	"\x13REJECT_REASON_OTHER\x10\x042\xac\x0e\n" +
 	"\x0eCaptureService\x12L\n" +
 	"\vUploadPhoto\x12\x1d.hvatit.v1.UploadPhotoRequest\x1a\x1e.hvatit.v1.UploadPhotoResponse\x12C\n" +
 	"\bGetPhoto\x12\x1a.hvatit.v1.GetPhotoRequest\x1a\x1b.hvatit.v1.GetPhotoResponse\x12[\n" +
@@ -3073,7 +4277,10 @@ const file_hvatit_v1_capture_proto_rawDesc = "" +
 	"\x13AnswerDraftQuestion\x12%.hvatit.v1.AnswerDraftQuestionRequest\x1a&.hvatit.v1.AnswerDraftQuestionResponse\x12X\n" +
 	"\x0fApplyRefinement\x12!.hvatit.v1.ApplyRefinementRequest\x1a\".hvatit.v1.ApplyRefinementResponse\x12[\n" +
 	"\x10AddPhotosToDraft\x12\".hvatit.v1.AddPhotosToDraftRequest\x1a#.hvatit.v1.AddPhotosToDraftResponse\x12R\n" +
-	"\rSetDraftSplit\x12\x1f.hvatit.v1.SetDraftSplitRequest\x1a .hvatit.v1.SetDraftSplitResponse\x12I\n" +
+	"\rSetDraftSplit\x12\x1f.hvatit.v1.SetDraftSplitRequest\x1a .hvatit.v1.SetDraftSplitResponse\x12X\n" +
+	"\x0fApplyDraftPatch\x12!.hvatit.v1.ApplyDraftPatchRequest\x1a\".hvatit.v1.ApplyDraftPatchResponse\x12U\n" +
+	"\x0eUndoDraftPatch\x12 .hvatit.v1.UndoDraftPatchRequest\x1a!.hvatit.v1.UndoDraftPatchResponse\x12^\n" +
+	"\x11DetachDraftPhotos\x12#.hvatit.v1.DetachDraftPhotosRequest\x1a$.hvatit.v1.DetachDraftPhotosResponse\x12I\n" +
 	"\n" +
 	"RetryDraft\x12\x1c.hvatit.v1.RetryDraftRequest\x1a\x1d.hvatit.v1.RetryDraftResponse\x12O\n" +
 	"\fConfirmDraft\x12\x1e.hvatit.v1.ConfirmDraftRequest\x1a\x1f.hvatit.v1.ConfirmDraftResponse\x12R\n" +
@@ -3095,148 +4302,194 @@ func file_hvatit_v1_capture_proto_rawDescGZIP() []byte {
 }
 
 var file_hvatit_v1_capture_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_hvatit_v1_capture_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_hvatit_v1_capture_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
 var file_hvatit_v1_capture_proto_goTypes = []any{
 	(DraftOrigin)(0),                    // 0: hvatit.v1.DraftOrigin
 	(DraftStatus)(0),                    // 1: hvatit.v1.DraftStatus
 	(PhotoHint)(0),                      // 2: hvatit.v1.PhotoHint
 	(RejectReason)(0),                   // 3: hvatit.v1.RejectReason
 	(*DraftQuestion)(nil),               // 4: hvatit.v1.DraftQuestion
-	(*DraftTurn)(nil),                   // 5: hvatit.v1.DraftTurn
-	(*Draft)(nil),                       // 6: hvatit.v1.Draft
-	(*UploadPhotoRequest)(nil),          // 7: hvatit.v1.UploadPhotoRequest
-	(*UploadPhotoResponse)(nil),         // 8: hvatit.v1.UploadPhotoResponse
-	(*GetPhotoRequest)(nil),             // 9: hvatit.v1.GetPhotoRequest
-	(*GetPhotoResponse)(nil),            // 10: hvatit.v1.GetPhotoResponse
-	(*SubmitPhotoGroupRequest)(nil),     // 11: hvatit.v1.SubmitPhotoGroupRequest
-	(*SubmitPhotoGroupResponse)(nil),    // 12: hvatit.v1.SubmitPhotoGroupResponse
-	(*SubmitTextRequest)(nil),           // 13: hvatit.v1.SubmitTextRequest
-	(*SubmitTextResponse)(nil),          // 14: hvatit.v1.SubmitTextResponse
-	(*SubmitVoiceRequest)(nil),          // 15: hvatit.v1.SubmitVoiceRequest
-	(*SubmitVoiceResponse)(nil),         // 16: hvatit.v1.SubmitVoiceResponse
-	(*TranscribeRequest)(nil),           // 17: hvatit.v1.TranscribeRequest
-	(*TranscribeResponse)(nil),          // 18: hvatit.v1.TranscribeResponse
-	(*EditMealWithTextRequest)(nil),     // 19: hvatit.v1.EditMealWithTextRequest
-	(*EditMealWithTextResponse)(nil),    // 20: hvatit.v1.EditMealWithTextResponse
-	(*ListDraftsRequest)(nil),           // 21: hvatit.v1.ListDraftsRequest
-	(*ListDraftsResponse)(nil),          // 22: hvatit.v1.ListDraftsResponse
-	(*GetDraftRequest)(nil),             // 23: hvatit.v1.GetDraftRequest
-	(*GetDraftResponse)(nil),            // 24: hvatit.v1.GetDraftResponse
-	(*WatchDraftsRequest)(nil),          // 25: hvatit.v1.WatchDraftsRequest
-	(*WatchDraftsResponse)(nil),         // 26: hvatit.v1.WatchDraftsResponse
-	(*AmendDraftRequest)(nil),           // 27: hvatit.v1.AmendDraftRequest
-	(*AmendDraftResponse)(nil),          // 28: hvatit.v1.AmendDraftResponse
-	(*AnswerDraftQuestionRequest)(nil),  // 29: hvatit.v1.AnswerDraftQuestionRequest
-	(*AnswerDraftQuestionResponse)(nil), // 30: hvatit.v1.AnswerDraftQuestionResponse
-	(*ApplyRefinementRequest)(nil),      // 31: hvatit.v1.ApplyRefinementRequest
-	(*ApplyRefinementResponse)(nil),     // 32: hvatit.v1.ApplyRefinementResponse
-	(*AddPhotosToDraftRequest)(nil),     // 33: hvatit.v1.AddPhotosToDraftRequest
-	(*AddPhotosToDraftResponse)(nil),    // 34: hvatit.v1.AddPhotosToDraftResponse
-	(*SetDraftSplitRequest)(nil),        // 35: hvatit.v1.SetDraftSplitRequest
-	(*SetDraftSplitResponse)(nil),       // 36: hvatit.v1.SetDraftSplitResponse
-	(*RetryDraftRequest)(nil),           // 37: hvatit.v1.RetryDraftRequest
-	(*RetryDraftResponse)(nil),          // 38: hvatit.v1.RetryDraftResponse
-	(*ConfirmDraftRequest)(nil),         // 39: hvatit.v1.ConfirmDraftRequest
-	(*ConfirmDraftResponse)(nil),        // 40: hvatit.v1.ConfirmDraftResponse
-	(*DraftRef)(nil),                    // 41: hvatit.v1.DraftRef
-	(*ConfirmDraftsRequest)(nil),        // 42: hvatit.v1.ConfirmDraftsRequest
-	(*ConfirmDraftResult)(nil),          // 43: hvatit.v1.ConfirmDraftResult
-	(*ConfirmDraftsResponse)(nil),       // 44: hvatit.v1.ConfirmDraftsResponse
-	(*RejectDraftRequest)(nil),          // 45: hvatit.v1.RejectDraftRequest
-	(*RejectDraftResponse)(nil),         // 46: hvatit.v1.RejectDraftResponse
-	(*timestamppb.Timestamp)(nil),       // 47: google.protobuf.Timestamp
-	(*Photo)(nil),                       // 48: hvatit.v1.Photo
-	(*Meal)(nil),                        // 49: hvatit.v1.Meal
-	(*Receipt)(nil),                     // 50: hvatit.v1.Receipt
-	(*Day)(nil),                         // 51: hvatit.v1.Day
+	(*DraftPatch)(nil),                  // 5: hvatit.v1.DraftPatch
+	(*PatchOp)(nil),                     // 6: hvatit.v1.PatchOp
+	(*WaterPour)(nil),                   // 7: hvatit.v1.WaterPour
+	(*DraftWater)(nil),                  // 8: hvatit.v1.DraftWater
+	(*ItemGrams)(nil),                   // 9: hvatit.v1.ItemGrams
+	(*ItemScale)(nil),                   // 10: hvatit.v1.ItemScale
+	(*DraftJoin)(nil),                   // 11: hvatit.v1.DraftJoin
+	(*DraftTurn)(nil),                   // 12: hvatit.v1.DraftTurn
+	(*Draft)(nil),                       // 13: hvatit.v1.Draft
+	(*UploadPhotoRequest)(nil),          // 14: hvatit.v1.UploadPhotoRequest
+	(*UploadPhotoResponse)(nil),         // 15: hvatit.v1.UploadPhotoResponse
+	(*GetPhotoRequest)(nil),             // 16: hvatit.v1.GetPhotoRequest
+	(*GetPhotoResponse)(nil),            // 17: hvatit.v1.GetPhotoResponse
+	(*SubmitPhotoGroupRequest)(nil),     // 18: hvatit.v1.SubmitPhotoGroupRequest
+	(*SubmitPhotoGroupResponse)(nil),    // 19: hvatit.v1.SubmitPhotoGroupResponse
+	(*SubmitTextRequest)(nil),           // 20: hvatit.v1.SubmitTextRequest
+	(*SubmitTextResponse)(nil),          // 21: hvatit.v1.SubmitTextResponse
+	(*SubmitVoiceRequest)(nil),          // 22: hvatit.v1.SubmitVoiceRequest
+	(*SubmitVoiceResponse)(nil),         // 23: hvatit.v1.SubmitVoiceResponse
+	(*TranscribeRequest)(nil),           // 24: hvatit.v1.TranscribeRequest
+	(*TranscribeResponse)(nil),          // 25: hvatit.v1.TranscribeResponse
+	(*EditMealWithTextRequest)(nil),     // 26: hvatit.v1.EditMealWithTextRequest
+	(*EditMealWithTextResponse)(nil),    // 27: hvatit.v1.EditMealWithTextResponse
+	(*ListDraftsRequest)(nil),           // 28: hvatit.v1.ListDraftsRequest
+	(*ListDraftsResponse)(nil),          // 29: hvatit.v1.ListDraftsResponse
+	(*GetDraftRequest)(nil),             // 30: hvatit.v1.GetDraftRequest
+	(*GetDraftResponse)(nil),            // 31: hvatit.v1.GetDraftResponse
+	(*WatchDraftsRequest)(nil),          // 32: hvatit.v1.WatchDraftsRequest
+	(*WatchDraftsResponse)(nil),         // 33: hvatit.v1.WatchDraftsResponse
+	(*AmendDraftRequest)(nil),           // 34: hvatit.v1.AmendDraftRequest
+	(*AmendDraftResponse)(nil),          // 35: hvatit.v1.AmendDraftResponse
+	(*AnswerDraftQuestionRequest)(nil),  // 36: hvatit.v1.AnswerDraftQuestionRequest
+	(*AnswerDraftQuestionResponse)(nil), // 37: hvatit.v1.AnswerDraftQuestionResponse
+	(*ApplyRefinementRequest)(nil),      // 38: hvatit.v1.ApplyRefinementRequest
+	(*ApplyRefinementResponse)(nil),     // 39: hvatit.v1.ApplyRefinementResponse
+	(*AddPhotosToDraftRequest)(nil),     // 40: hvatit.v1.AddPhotosToDraftRequest
+	(*AddPhotosToDraftResponse)(nil),    // 41: hvatit.v1.AddPhotosToDraftResponse
+	(*SetDraftSplitRequest)(nil),        // 42: hvatit.v1.SetDraftSplitRequest
+	(*SetDraftSplitResponse)(nil),       // 43: hvatit.v1.SetDraftSplitResponse
+	(*ApplyDraftPatchRequest)(nil),      // 44: hvatit.v1.ApplyDraftPatchRequest
+	(*ApplyDraftPatchResponse)(nil),     // 45: hvatit.v1.ApplyDraftPatchResponse
+	(*UndoDraftPatchRequest)(nil),       // 46: hvatit.v1.UndoDraftPatchRequest
+	(*UndoDraftPatchResponse)(nil),      // 47: hvatit.v1.UndoDraftPatchResponse
+	(*DetachDraftPhotosRequest)(nil),    // 48: hvatit.v1.DetachDraftPhotosRequest
+	(*DetachDraftPhotosResponse)(nil),   // 49: hvatit.v1.DetachDraftPhotosResponse
+	(*RetryDraftRequest)(nil),           // 50: hvatit.v1.RetryDraftRequest
+	(*RetryDraftResponse)(nil),          // 51: hvatit.v1.RetryDraftResponse
+	(*ConfirmDraftRequest)(nil),         // 52: hvatit.v1.ConfirmDraftRequest
+	(*ConfirmDraftResponse)(nil),        // 53: hvatit.v1.ConfirmDraftResponse
+	(*DraftRef)(nil),                    // 54: hvatit.v1.DraftRef
+	(*ConfirmDraftsRequest)(nil),        // 55: hvatit.v1.ConfirmDraftsRequest
+	(*ConfirmDraftResult)(nil),          // 56: hvatit.v1.ConfirmDraftResult
+	(*ConfirmDraftsResponse)(nil),       // 57: hvatit.v1.ConfirmDraftsResponse
+	(*RejectDraftRequest)(nil),          // 58: hvatit.v1.RejectDraftRequest
+	(*RejectDraftResponse)(nil),         // 59: hvatit.v1.RejectDraftResponse
+	(*Macros)(nil),                      // 60: hvatit.v1.Macros
+	(*MealItem)(nil),                    // 61: hvatit.v1.MealItem
+	(*timestamppb.Timestamp)(nil),       // 62: google.protobuf.Timestamp
+	(Confidence)(0),                     // 63: hvatit.v1.Confidence
+	(*Photo)(nil),                       // 64: hvatit.v1.Photo
+	(*Meal)(nil),                        // 65: hvatit.v1.Meal
+	(*Receipt)(nil),                     // 66: hvatit.v1.Receipt
+	(*NormRect)(nil),                    // 67: hvatit.v1.NormRect
+	(*Day)(nil),                         // 68: hvatit.v1.Day
+	(*WaterEntry)(nil),                  // 69: hvatit.v1.WaterEntry
 }
 var file_hvatit_v1_capture_proto_depIdxs = []int32{
-	47, // 0: hvatit.v1.DraftTurn.at:type_name -> google.protobuf.Timestamp
-	0,  // 1: hvatit.v1.Draft.origin:type_name -> hvatit.v1.DraftOrigin
-	1,  // 2: hvatit.v1.Draft.status:type_name -> hvatit.v1.DraftStatus
-	47, // 3: hvatit.v1.Draft.created_at:type_name -> google.protobuf.Timestamp
-	47, // 4: hvatit.v1.Draft.updated_at:type_name -> google.protobuf.Timestamp
-	47, // 5: hvatit.v1.Draft.captured_from:type_name -> google.protobuf.Timestamp
-	47, // 6: hvatit.v1.Draft.captured_to:type_name -> google.protobuf.Timestamp
-	48, // 7: hvatit.v1.Draft.photos:type_name -> hvatit.v1.Photo
-	49, // 8: hvatit.v1.Draft.proposal:type_name -> hvatit.v1.Meal
-	4,  // 9: hvatit.v1.Draft.question:type_name -> hvatit.v1.DraftQuestion
-	50, // 10: hvatit.v1.Draft.receipt:type_name -> hvatit.v1.Receipt
-	49, // 11: hvatit.v1.Draft.edit_before:type_name -> hvatit.v1.Meal
-	5,  // 12: hvatit.v1.Draft.thread:type_name -> hvatit.v1.DraftTurn
-	2,  // 13: hvatit.v1.Draft.hint:type_name -> hvatit.v1.PhotoHint
-	47, // 14: hvatit.v1.UploadPhotoRequest.taken_at:type_name -> google.protobuf.Timestamp
-	0,  // 15: hvatit.v1.UploadPhotoRequest.origin:type_name -> hvatit.v1.DraftOrigin
-	2,  // 16: hvatit.v1.UploadPhotoRequest.hint:type_name -> hvatit.v1.PhotoHint
-	48, // 17: hvatit.v1.UploadPhotoResponse.photo:type_name -> hvatit.v1.Photo
-	0,  // 18: hvatit.v1.SubmitPhotoGroupRequest.origin:type_name -> hvatit.v1.DraftOrigin
-	2,  // 19: hvatit.v1.SubmitPhotoGroupRequest.hint:type_name -> hvatit.v1.PhotoHint
-	6,  // 20: hvatit.v1.SubmitPhotoGroupResponse.draft:type_name -> hvatit.v1.Draft
-	47, // 21: hvatit.v1.SubmitTextRequest.eaten_at:type_name -> google.protobuf.Timestamp
-	6,  // 22: hvatit.v1.SubmitTextResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 23: hvatit.v1.SubmitVoiceResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 24: hvatit.v1.EditMealWithTextResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 25: hvatit.v1.ListDraftsResponse.drafts:type_name -> hvatit.v1.Draft
-	6,  // 26: hvatit.v1.GetDraftResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 27: hvatit.v1.WatchDraftsResponse.draft:type_name -> hvatit.v1.Draft
-	47, // 28: hvatit.v1.WatchDraftsResponse.heartbeat:type_name -> google.protobuf.Timestamp
-	6,  // 29: hvatit.v1.AmendDraftResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 30: hvatit.v1.AnswerDraftQuestionResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 31: hvatit.v1.ApplyRefinementResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 32: hvatit.v1.AddPhotosToDraftResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 33: hvatit.v1.SetDraftSplitResponse.draft:type_name -> hvatit.v1.Draft
-	6,  // 34: hvatit.v1.RetryDraftResponse.draft:type_name -> hvatit.v1.Draft
-	47, // 35: hvatit.v1.ConfirmDraftRequest.eaten_at:type_name -> google.protobuf.Timestamp
-	6,  // 36: hvatit.v1.ConfirmDraftResponse.draft:type_name -> hvatit.v1.Draft
-	49, // 37: hvatit.v1.ConfirmDraftResponse.meals:type_name -> hvatit.v1.Meal
-	51, // 38: hvatit.v1.ConfirmDraftResponse.day:type_name -> hvatit.v1.Day
-	41, // 39: hvatit.v1.ConfirmDraftsRequest.drafts:type_name -> hvatit.v1.DraftRef
-	43, // 40: hvatit.v1.ConfirmDraftsResponse.results:type_name -> hvatit.v1.ConfirmDraftResult
-	3,  // 41: hvatit.v1.RejectDraftRequest.reason:type_name -> hvatit.v1.RejectReason
-	6,  // 42: hvatit.v1.RejectDraftResponse.draft:type_name -> hvatit.v1.Draft
-	7,  // 43: hvatit.v1.CaptureService.UploadPhoto:input_type -> hvatit.v1.UploadPhotoRequest
-	9,  // 44: hvatit.v1.CaptureService.GetPhoto:input_type -> hvatit.v1.GetPhotoRequest
-	11, // 45: hvatit.v1.CaptureService.SubmitPhotoGroup:input_type -> hvatit.v1.SubmitPhotoGroupRequest
-	13, // 46: hvatit.v1.CaptureService.SubmitText:input_type -> hvatit.v1.SubmitTextRequest
-	15, // 47: hvatit.v1.CaptureService.SubmitVoice:input_type -> hvatit.v1.SubmitVoiceRequest
-	17, // 48: hvatit.v1.CaptureService.Transcribe:input_type -> hvatit.v1.TranscribeRequest
-	19, // 49: hvatit.v1.CaptureService.EditMealWithText:input_type -> hvatit.v1.EditMealWithTextRequest
-	21, // 50: hvatit.v1.CaptureService.ListDrafts:input_type -> hvatit.v1.ListDraftsRequest
-	23, // 51: hvatit.v1.CaptureService.GetDraft:input_type -> hvatit.v1.GetDraftRequest
-	25, // 52: hvatit.v1.CaptureService.WatchDrafts:input_type -> hvatit.v1.WatchDraftsRequest
-	27, // 53: hvatit.v1.CaptureService.AmendDraft:input_type -> hvatit.v1.AmendDraftRequest
-	29, // 54: hvatit.v1.CaptureService.AnswerDraftQuestion:input_type -> hvatit.v1.AnswerDraftQuestionRequest
-	31, // 55: hvatit.v1.CaptureService.ApplyRefinement:input_type -> hvatit.v1.ApplyRefinementRequest
-	33, // 56: hvatit.v1.CaptureService.AddPhotosToDraft:input_type -> hvatit.v1.AddPhotosToDraftRequest
-	35, // 57: hvatit.v1.CaptureService.SetDraftSplit:input_type -> hvatit.v1.SetDraftSplitRequest
-	37, // 58: hvatit.v1.CaptureService.RetryDraft:input_type -> hvatit.v1.RetryDraftRequest
-	39, // 59: hvatit.v1.CaptureService.ConfirmDraft:input_type -> hvatit.v1.ConfirmDraftRequest
-	42, // 60: hvatit.v1.CaptureService.ConfirmDrafts:input_type -> hvatit.v1.ConfirmDraftsRequest
-	45, // 61: hvatit.v1.CaptureService.RejectDraft:input_type -> hvatit.v1.RejectDraftRequest
-	8,  // 62: hvatit.v1.CaptureService.UploadPhoto:output_type -> hvatit.v1.UploadPhotoResponse
-	10, // 63: hvatit.v1.CaptureService.GetPhoto:output_type -> hvatit.v1.GetPhotoResponse
-	12, // 64: hvatit.v1.CaptureService.SubmitPhotoGroup:output_type -> hvatit.v1.SubmitPhotoGroupResponse
-	14, // 65: hvatit.v1.CaptureService.SubmitText:output_type -> hvatit.v1.SubmitTextResponse
-	16, // 66: hvatit.v1.CaptureService.SubmitVoice:output_type -> hvatit.v1.SubmitVoiceResponse
-	18, // 67: hvatit.v1.CaptureService.Transcribe:output_type -> hvatit.v1.TranscribeResponse
-	20, // 68: hvatit.v1.CaptureService.EditMealWithText:output_type -> hvatit.v1.EditMealWithTextResponse
-	22, // 69: hvatit.v1.CaptureService.ListDrafts:output_type -> hvatit.v1.ListDraftsResponse
-	24, // 70: hvatit.v1.CaptureService.GetDraft:output_type -> hvatit.v1.GetDraftResponse
-	26, // 71: hvatit.v1.CaptureService.WatchDrafts:output_type -> hvatit.v1.WatchDraftsResponse
-	28, // 72: hvatit.v1.CaptureService.AmendDraft:output_type -> hvatit.v1.AmendDraftResponse
-	30, // 73: hvatit.v1.CaptureService.AnswerDraftQuestion:output_type -> hvatit.v1.AnswerDraftQuestionResponse
-	32, // 74: hvatit.v1.CaptureService.ApplyRefinement:output_type -> hvatit.v1.ApplyRefinementResponse
-	34, // 75: hvatit.v1.CaptureService.AddPhotosToDraft:output_type -> hvatit.v1.AddPhotosToDraftResponse
-	36, // 76: hvatit.v1.CaptureService.SetDraftSplit:output_type -> hvatit.v1.SetDraftSplitResponse
-	38, // 77: hvatit.v1.CaptureService.RetryDraft:output_type -> hvatit.v1.RetryDraftResponse
-	40, // 78: hvatit.v1.CaptureService.ConfirmDraft:output_type -> hvatit.v1.ConfirmDraftResponse
-	44, // 79: hvatit.v1.CaptureService.ConfirmDrafts:output_type -> hvatit.v1.ConfirmDraftsResponse
-	46, // 80: hvatit.v1.CaptureService.RejectDraft:output_type -> hvatit.v1.RejectDraftResponse
-	62, // [62:81] is the sub-list for method output_type
-	43, // [43:62] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	5,  // 0: hvatit.v1.DraftQuestion.option_patches:type_name -> hvatit.v1.DraftPatch
+	6,  // 1: hvatit.v1.DraftPatch.ops:type_name -> hvatit.v1.PatchOp
+	60, // 2: hvatit.v1.DraftPatch.totals:type_name -> hvatit.v1.Macros
+	9,  // 3: hvatit.v1.PatchOp.set_grams:type_name -> hvatit.v1.ItemGrams
+	10, // 4: hvatit.v1.PatchOp.scale:type_name -> hvatit.v1.ItemScale
+	61, // 5: hvatit.v1.PatchOp.set_item:type_name -> hvatit.v1.MealItem
+	61, // 6: hvatit.v1.PatchOp.add_item:type_name -> hvatit.v1.MealItem
+	62, // 7: hvatit.v1.PatchOp.set_eaten_at:type_name -> google.protobuf.Timestamp
+	63, // 8: hvatit.v1.PatchOp.set_confidence:type_name -> hvatit.v1.Confidence
+	7,  // 9: hvatit.v1.PatchOp.set_water:type_name -> hvatit.v1.WaterPour
+	0,  // 10: hvatit.v1.DraftJoin.origin:type_name -> hvatit.v1.DraftOrigin
+	62, // 11: hvatit.v1.DraftJoin.at:type_name -> google.protobuf.Timestamp
+	62, // 12: hvatit.v1.DraftTurn.at:type_name -> google.protobuf.Timestamp
+	0,  // 13: hvatit.v1.Draft.origin:type_name -> hvatit.v1.DraftOrigin
+	1,  // 14: hvatit.v1.Draft.status:type_name -> hvatit.v1.DraftStatus
+	62, // 15: hvatit.v1.Draft.created_at:type_name -> google.protobuf.Timestamp
+	62, // 16: hvatit.v1.Draft.updated_at:type_name -> google.protobuf.Timestamp
+	62, // 17: hvatit.v1.Draft.captured_from:type_name -> google.protobuf.Timestamp
+	62, // 18: hvatit.v1.Draft.captured_to:type_name -> google.protobuf.Timestamp
+	64, // 19: hvatit.v1.Draft.photos:type_name -> hvatit.v1.Photo
+	65, // 20: hvatit.v1.Draft.proposal:type_name -> hvatit.v1.Meal
+	4,  // 21: hvatit.v1.Draft.question:type_name -> hvatit.v1.DraftQuestion
+	66, // 22: hvatit.v1.Draft.receipt:type_name -> hvatit.v1.Receipt
+	65, // 23: hvatit.v1.Draft.edit_before:type_name -> hvatit.v1.Meal
+	12, // 24: hvatit.v1.Draft.thread:type_name -> hvatit.v1.DraftTurn
+	2,  // 25: hvatit.v1.Draft.hint:type_name -> hvatit.v1.PhotoHint
+	5,  // 26: hvatit.v1.Draft.refinement_patches:type_name -> hvatit.v1.DraftPatch
+	11, // 27: hvatit.v1.Draft.joins:type_name -> hvatit.v1.DraftJoin
+	8,  // 28: hvatit.v1.Draft.water:type_name -> hvatit.v1.DraftWater
+	62, // 29: hvatit.v1.UploadPhotoRequest.taken_at:type_name -> google.protobuf.Timestamp
+	0,  // 30: hvatit.v1.UploadPhotoRequest.origin:type_name -> hvatit.v1.DraftOrigin
+	2,  // 31: hvatit.v1.UploadPhotoRequest.hint:type_name -> hvatit.v1.PhotoHint
+	64, // 32: hvatit.v1.UploadPhotoResponse.photo:type_name -> hvatit.v1.Photo
+	67, // 33: hvatit.v1.GetPhotoRequest.crop:type_name -> hvatit.v1.NormRect
+	0,  // 34: hvatit.v1.SubmitPhotoGroupRequest.origin:type_name -> hvatit.v1.DraftOrigin
+	2,  // 35: hvatit.v1.SubmitPhotoGroupRequest.hint:type_name -> hvatit.v1.PhotoHint
+	13, // 36: hvatit.v1.SubmitPhotoGroupResponse.draft:type_name -> hvatit.v1.Draft
+	62, // 37: hvatit.v1.SubmitTextRequest.eaten_at:type_name -> google.protobuf.Timestamp
+	13, // 38: hvatit.v1.SubmitTextResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 39: hvatit.v1.SubmitVoiceResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 40: hvatit.v1.EditMealWithTextResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 41: hvatit.v1.ListDraftsResponse.drafts:type_name -> hvatit.v1.Draft
+	13, // 42: hvatit.v1.GetDraftResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 43: hvatit.v1.WatchDraftsResponse.draft:type_name -> hvatit.v1.Draft
+	62, // 44: hvatit.v1.WatchDraftsResponse.heartbeat:type_name -> google.protobuf.Timestamp
+	13, // 45: hvatit.v1.AmendDraftResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 46: hvatit.v1.AnswerDraftQuestionResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 47: hvatit.v1.ApplyRefinementResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 48: hvatit.v1.AddPhotosToDraftResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 49: hvatit.v1.SetDraftSplitResponse.draft:type_name -> hvatit.v1.Draft
+	5,  // 50: hvatit.v1.ApplyDraftPatchRequest.patch:type_name -> hvatit.v1.DraftPatch
+	13, // 51: hvatit.v1.ApplyDraftPatchResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 52: hvatit.v1.UndoDraftPatchResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 53: hvatit.v1.DetachDraftPhotosResponse.draft:type_name -> hvatit.v1.Draft
+	13, // 54: hvatit.v1.DetachDraftPhotosResponse.detached:type_name -> hvatit.v1.Draft
+	13, // 55: hvatit.v1.RetryDraftResponse.draft:type_name -> hvatit.v1.Draft
+	62, // 56: hvatit.v1.ConfirmDraftRequest.eaten_at:type_name -> google.protobuf.Timestamp
+	13, // 57: hvatit.v1.ConfirmDraftResponse.draft:type_name -> hvatit.v1.Draft
+	65, // 58: hvatit.v1.ConfirmDraftResponse.meals:type_name -> hvatit.v1.Meal
+	68, // 59: hvatit.v1.ConfirmDraftResponse.day:type_name -> hvatit.v1.Day
+	69, // 60: hvatit.v1.ConfirmDraftResponse.water:type_name -> hvatit.v1.WaterEntry
+	54, // 61: hvatit.v1.ConfirmDraftsRequest.drafts:type_name -> hvatit.v1.DraftRef
+	56, // 62: hvatit.v1.ConfirmDraftsResponse.results:type_name -> hvatit.v1.ConfirmDraftResult
+	3,  // 63: hvatit.v1.RejectDraftRequest.reason:type_name -> hvatit.v1.RejectReason
+	13, // 64: hvatit.v1.RejectDraftResponse.draft:type_name -> hvatit.v1.Draft
+	14, // 65: hvatit.v1.CaptureService.UploadPhoto:input_type -> hvatit.v1.UploadPhotoRequest
+	16, // 66: hvatit.v1.CaptureService.GetPhoto:input_type -> hvatit.v1.GetPhotoRequest
+	18, // 67: hvatit.v1.CaptureService.SubmitPhotoGroup:input_type -> hvatit.v1.SubmitPhotoGroupRequest
+	20, // 68: hvatit.v1.CaptureService.SubmitText:input_type -> hvatit.v1.SubmitTextRequest
+	22, // 69: hvatit.v1.CaptureService.SubmitVoice:input_type -> hvatit.v1.SubmitVoiceRequest
+	24, // 70: hvatit.v1.CaptureService.Transcribe:input_type -> hvatit.v1.TranscribeRequest
+	26, // 71: hvatit.v1.CaptureService.EditMealWithText:input_type -> hvatit.v1.EditMealWithTextRequest
+	28, // 72: hvatit.v1.CaptureService.ListDrafts:input_type -> hvatit.v1.ListDraftsRequest
+	30, // 73: hvatit.v1.CaptureService.GetDraft:input_type -> hvatit.v1.GetDraftRequest
+	32, // 74: hvatit.v1.CaptureService.WatchDrafts:input_type -> hvatit.v1.WatchDraftsRequest
+	34, // 75: hvatit.v1.CaptureService.AmendDraft:input_type -> hvatit.v1.AmendDraftRequest
+	36, // 76: hvatit.v1.CaptureService.AnswerDraftQuestion:input_type -> hvatit.v1.AnswerDraftQuestionRequest
+	38, // 77: hvatit.v1.CaptureService.ApplyRefinement:input_type -> hvatit.v1.ApplyRefinementRequest
+	40, // 78: hvatit.v1.CaptureService.AddPhotosToDraft:input_type -> hvatit.v1.AddPhotosToDraftRequest
+	42, // 79: hvatit.v1.CaptureService.SetDraftSplit:input_type -> hvatit.v1.SetDraftSplitRequest
+	44, // 80: hvatit.v1.CaptureService.ApplyDraftPatch:input_type -> hvatit.v1.ApplyDraftPatchRequest
+	46, // 81: hvatit.v1.CaptureService.UndoDraftPatch:input_type -> hvatit.v1.UndoDraftPatchRequest
+	48, // 82: hvatit.v1.CaptureService.DetachDraftPhotos:input_type -> hvatit.v1.DetachDraftPhotosRequest
+	50, // 83: hvatit.v1.CaptureService.RetryDraft:input_type -> hvatit.v1.RetryDraftRequest
+	52, // 84: hvatit.v1.CaptureService.ConfirmDraft:input_type -> hvatit.v1.ConfirmDraftRequest
+	55, // 85: hvatit.v1.CaptureService.ConfirmDrafts:input_type -> hvatit.v1.ConfirmDraftsRequest
+	58, // 86: hvatit.v1.CaptureService.RejectDraft:input_type -> hvatit.v1.RejectDraftRequest
+	15, // 87: hvatit.v1.CaptureService.UploadPhoto:output_type -> hvatit.v1.UploadPhotoResponse
+	17, // 88: hvatit.v1.CaptureService.GetPhoto:output_type -> hvatit.v1.GetPhotoResponse
+	19, // 89: hvatit.v1.CaptureService.SubmitPhotoGroup:output_type -> hvatit.v1.SubmitPhotoGroupResponse
+	21, // 90: hvatit.v1.CaptureService.SubmitText:output_type -> hvatit.v1.SubmitTextResponse
+	23, // 91: hvatit.v1.CaptureService.SubmitVoice:output_type -> hvatit.v1.SubmitVoiceResponse
+	25, // 92: hvatit.v1.CaptureService.Transcribe:output_type -> hvatit.v1.TranscribeResponse
+	27, // 93: hvatit.v1.CaptureService.EditMealWithText:output_type -> hvatit.v1.EditMealWithTextResponse
+	29, // 94: hvatit.v1.CaptureService.ListDrafts:output_type -> hvatit.v1.ListDraftsResponse
+	31, // 95: hvatit.v1.CaptureService.GetDraft:output_type -> hvatit.v1.GetDraftResponse
+	33, // 96: hvatit.v1.CaptureService.WatchDrafts:output_type -> hvatit.v1.WatchDraftsResponse
+	35, // 97: hvatit.v1.CaptureService.AmendDraft:output_type -> hvatit.v1.AmendDraftResponse
+	37, // 98: hvatit.v1.CaptureService.AnswerDraftQuestion:output_type -> hvatit.v1.AnswerDraftQuestionResponse
+	39, // 99: hvatit.v1.CaptureService.ApplyRefinement:output_type -> hvatit.v1.ApplyRefinementResponse
+	41, // 100: hvatit.v1.CaptureService.AddPhotosToDraft:output_type -> hvatit.v1.AddPhotosToDraftResponse
+	43, // 101: hvatit.v1.CaptureService.SetDraftSplit:output_type -> hvatit.v1.SetDraftSplitResponse
+	45, // 102: hvatit.v1.CaptureService.ApplyDraftPatch:output_type -> hvatit.v1.ApplyDraftPatchResponse
+	47, // 103: hvatit.v1.CaptureService.UndoDraftPatch:output_type -> hvatit.v1.UndoDraftPatchResponse
+	49, // 104: hvatit.v1.CaptureService.DetachDraftPhotos:output_type -> hvatit.v1.DetachDraftPhotosResponse
+	51, // 105: hvatit.v1.CaptureService.RetryDraft:output_type -> hvatit.v1.RetryDraftResponse
+	53, // 106: hvatit.v1.CaptureService.ConfirmDraft:output_type -> hvatit.v1.ConfirmDraftResponse
+	57, // 107: hvatit.v1.CaptureService.ConfirmDrafts:output_type -> hvatit.v1.ConfirmDraftsResponse
+	59, // 108: hvatit.v1.CaptureService.RejectDraft:output_type -> hvatit.v1.RejectDraftResponse
+	87, // [87:109] is the sub-list for method output_type
+	65, // [65:87] is the sub-list for method input_type
+	65, // [65:65] is the sub-list for extension type_name
+	65, // [65:65] is the sub-list for extension extendee
+	0,  // [0:65] is the sub-list for field type_name
 }
 
 func init() { file_hvatit_v1_capture_proto_init() }
@@ -3246,10 +4499,26 @@ func file_hvatit_v1_capture_proto_init() {
 	}
 	file_hvatit_v1_common_proto_init()
 	file_hvatit_v1_diary_proto_init()
-	file_hvatit_v1_capture_proto_msgTypes[22].OneofWrappers = []any{
+	file_hvatit_v1_capture_proto_msgTypes[2].OneofWrappers = []any{
+		(*PatchOp_SetGrams)(nil),
+		(*PatchOp_Scale)(nil),
+		(*PatchOp_SetItem)(nil),
+		(*PatchOp_RemoveItem)(nil),
+		(*PatchOp_AddItem)(nil),
+		(*PatchOp_SetWaterMl)(nil),
+		(*PatchOp_SetEatenAt)(nil),
+		(*PatchOp_SetDescription)(nil),
+		(*PatchOp_SetConfidence)(nil),
+		(*PatchOp_SetWater)(nil),
+	}
+	file_hvatit_v1_capture_proto_msgTypes[29].OneofWrappers = []any{
 		(*WatchDraftsResponse_Draft)(nil),
 		(*WatchDraftsResponse_Synced)(nil),
 		(*WatchDraftsResponse_Heartbeat)(nil),
+	}
+	file_hvatit_v1_capture_proto_msgTypes[40].OneofWrappers = []any{
+		(*ApplyDraftPatchRequest_PatchId)(nil),
+		(*ApplyDraftPatchRequest_Patch)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -3257,7 +4526,7 @@ func file_hvatit_v1_capture_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_hvatit_v1_capture_proto_rawDesc), len(file_hvatit_v1_capture_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   43,
+			NumMessages:   56,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

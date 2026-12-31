@@ -8,6 +8,7 @@ import (
 
 	hzv1 "github.com/siriusfreak/hvatit-zhrat/gen/go/hvatit/v1"
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/views"
 )
@@ -114,14 +115,14 @@ func protoProfileView(u postgres.AppUser) *hzv1.ProfileView {
 }
 
 // checkedProfile reads and validates a profile argument.
-func checkedProfile(p *hzv1.Profile) (domain.Profile, error) {
+func checkedProfile(ctx context.Context, p *hzv1.Profile) (domain.Profile, error) {
 	if p == nil {
-		return domain.Profile{}, diaryInvalid("Заполните профиль: рост, вес, возраст, пол, активность и цель.")
+		return domain.Profile{}, diaryInvalid(i18n.Tr(ctx, "Заполните профиль: рост, вес, возраст, пол, активность и цель.", "Fill in the profile: height, weight, age, sex, activity and goal."))
 	}
 	prof := profileFromProto(p)
 	var perr *views.ProfileError
 	if err := views.ValidateProfile(prof); errors.As(err, &perr) {
-		return domain.Profile{}, diaryInvalid(perr.Msg)
+		return domain.Profile{}, diaryInvalid(pickEn(ctx, perr.Msg, perr.En))
 	} else if err != nil {
 		return domain.Profile{}, diaryInvalid(err.Error())
 	}
@@ -153,7 +154,7 @@ func (s *profileServer) GetProfile(ctx context.Context, _ *hzv1.GetProfileReques
 // Health sample measured earlier does not override it). Switching weight_from_health on takes the
 // newest weighing as the weight when it comes from the health store.
 func (s *profileServer) UpdateProfile(ctx context.Context, req *hzv1.UpdateProfileRequest) (*hzv1.UpdateProfileResponse, error) {
-	p, err := checkedProfile(req.GetProfile())
+	p, err := checkedProfile(ctx, req.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +195,7 @@ func (s *profileServer) PreviewTargets(ctx context.Context, req *hzv1.PreviewTar
 	if _, err := MustCaller(ctx); err != nil {
 		return nil, err
 	}
-	p, err := checkedProfile(req.GetProfile())
+	p, err := checkedProfile(ctx, req.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +210,7 @@ func (s *profileServer) SetManualTargets(ctx context.Context, req *hzv1.SetManua
 	}
 	var perr *views.ProfileError
 	if err := views.ValidateManualTargets(t); errors.As(err, &perr) {
-		return nil, diaryInvalid(perr.Msg)
+		return nil, diaryInvalid(pickEn(ctx, perr.Msg, perr.En))
 	}
 	dc, err := beginDiaryCall(ctx, s.d)
 	if err != nil {

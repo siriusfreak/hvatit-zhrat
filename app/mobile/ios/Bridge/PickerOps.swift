@@ -29,13 +29,13 @@ enum PickerOps {
     private static func convert(_ result: PHPickerResult) async throws -> JSONObject {
         let provider = result.itemProvider
         guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else {
-            throw BridgeError.invalidArgs("Выбранный файл — не изображение")
+            throw BridgeError.invalidArgs(L10n.tr("Выбранный файл — не изображение", "The chosen file isn't an image"))
         }
         var file: ImageFile = try await withCheckedThrowingContinuation { continuation in
             // The URL is valid only inside the handler: convert right there.
             _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, error in
                 guard let url else {
-                    continuation.resume(throwing: BridgeError.internal("Не удалось получить фото: \(error?.localizedDescription ?? "нет файла")"))
+                    continuation.resume(throwing: BridgeError.internal(L10n.tr("Не удалось получить фото: ", "Couldn't get the photo: ") + (error?.localizedDescription ?? L10n.tr("нет файла", "no file"))))
                     return
                 }
                 do {
@@ -67,7 +67,7 @@ final class PickerSession: NSObject, PHPickerViewControllerDelegate {
     private var continuation: CheckedContinuation<[PHPickerResult], Error>?
 
     func pick(max: Int) async throws -> [PHPickerResult] {
-        guard continuation == nil else { throw BridgeError.unavailable("Выбор фото уже открыт") }
+        guard continuation == nil else { throw BridgeError.unavailable(L10n.tr("Выбор фото уже открыт", "The photo picker is already open")) }
         var configuration = PHPickerConfiguration(photoLibrary: .shared())
         configuration.selectionLimit = max
         configuration.filter = .images
@@ -103,17 +103,17 @@ final class CameraSession: NSObject, UIImagePickerControllerDelegate, UINavigati
 
     func capture() async throws -> UIImage {
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-            throw BridgeError.unavailable("На этом устройстве нет камеры")
+            throw BridgeError.unavailable(L10n.tr("На этом устройстве нет камеры", "This device has no camera"))
         }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: break
         case .notDetermined:
-            guard await AVCaptureDevice.requestAccess(for: .video) else { throw BridgeError.denied("Нет доступа к камере") }
-        case .denied: throw BridgeError.denied("Нет доступа к камере: его можно включить в настройках")
-        case .restricted: throw BridgeError.denied("Камера запрещена ограничениями устройства")
-        @unknown default: throw BridgeError.denied("Нет доступа к камере")
+            guard await AVCaptureDevice.requestAccess(for: .video) else { throw BridgeError.denied(L10n.tr("Нет доступа к камере", "No access to the camera")) }
+        case .denied: throw BridgeError.denied(L10n.tr("Нет доступа к камере: его можно включить в настройках", "No access to the camera: you can turn it on in Settings"))
+        case .restricted: throw BridgeError.denied(L10n.tr("Камера запрещена ограничениями устройства", "The camera is blocked by the device's restrictions"))
+        @unknown default: throw BridgeError.denied(L10n.tr("Нет доступа к камере", "No access to the camera"))
         }
-        guard continuation == nil else { throw BridgeError.unavailable("Камера уже открыта") }
+        guard continuation == nil else { throw BridgeError.unavailable(L10n.tr("Камера уже открыта", "The camera is already open")) }
         let picker = UIImagePickerController()
         picker.sourceType = .camera
         picker.mediaTypes = [UTType.image.identifier]
@@ -137,7 +137,7 @@ final class CameraSession: NSObject, UIImagePickerControllerDelegate, UINavigati
         if let image = info[.originalImage] as? UIImage {
             continuation?.resume(returning: image)
         } else {
-            continuation?.resume(throwing: BridgeError.internal("Камера не вернула снимок"))
+            continuation?.resume(throwing: BridgeError.internal(L10n.tr("Камера не вернула снимок", "The camera returned no picture")))
         }
     }
 
@@ -145,6 +145,6 @@ final class CameraSession: NSObject, UIImagePickerControllerDelegate, UINavigati
         picker.dismiss(animated: true)
         let continuation = self.continuation
         self.continuation = nil
-        continuation?.resume(throwing: BridgeError.cancelled("Съёмка отменена"))
+        continuation?.resume(throwing: BridgeError.cancelled(L10n.tr("Съёмка отменена", "Photo capture cancelled")))
     }
 }

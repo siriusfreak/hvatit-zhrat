@@ -5,7 +5,7 @@
 //! ```
 //!
 //! Skipped when `HZ_TEST_SERVER` is not set. Uses only the public API, the way the shells do: the desktop fake
-//! platform, a `Core`, the session, the photo loop, WatchDrafts, «Подтвердить все», Health.
+//! platform, a `Core`, the session, the photo loop, WatchDrafts, «Записать все», Health.
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -14,7 +14,7 @@ use hz_core::{
     api::DraftEvent,
     pb,
     rt::block_on,
-    storage::AutoImport,
+    storage::{AutoImport, HealthSettings},
     time::{DAY_MS, MINUTE_MS, now_ms},
 };
 
@@ -72,7 +72,7 @@ fn against_a_local_foodbot_api() {
     .expect("me");
     assert!(me.ai_consent);
 
-    // Errors: a Russian message and the code.
+    // Errors: a message for people in the person's language (English or Russian) and the code.
     let nf = block_on({
         let api = core.api.clone();
         async move {
@@ -89,12 +89,7 @@ fn against_a_local_foodbot_api() {
         nf.code, nf.reason, nf.message
     );
     assert_eq!(nf.code, tonic::Code::NotFound);
-    assert!(
-        nf.message
-            .chars()
-            .any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c))),
-        "{nf:?}"
-    );
+    assert!(nf.human && !nf.message.trim().is_empty(), "{nf:?}");
 
     // WatchDrafts: the snapshot is complete with Synced.
     let mut watch = core.api.watch_drafts();
@@ -189,6 +184,7 @@ fn against_a_local_foodbot_api() {
                 caption: String::new(),
                 origin: pb::DraftOrigin::Auto as i32,
                 hint: pb::PhotoHint::Food as i32,
+                join_nearby: false,
             })
             .await
         }
@@ -198,7 +194,7 @@ fn against_a_local_foodbot_api() {
     assert_eq!(again.draft.map(|d| d.id), Some(ready.id));
 
     // «Нашлось на фото»: the run that saw it ready announced it (the fake agent may be done within the first run),
-    // naming it at its version for «Подтвердить все».
+    // naming it at its version for «Записать все».
     let bg = block_on({
         let c = core.clone();
         async move { c.sync(SyncReason::Background).await }
@@ -222,7 +218,7 @@ fn against_a_local_foodbot_api() {
         "shown: {} / {} / {}",
         shown.title, shown.body, shown.payload
     );
-    assert_eq!(shown.title, hz_core::background::FOUND_TITLE);
+    assert_eq!(shown.title, hz_core::background::found_title());
     let confirmable = hz_core::background::confirmable(&ready);
     let named = hz_core::reminders::named_drafts(&shown.payload);
     let this = pb::DraftRef {
@@ -232,7 +228,7 @@ fn against_a_local_foodbot_api() {
     // (Drafts of earlier runs against the same database may be named next to it.)
     assert_eq!(named.contains(&this), confirmable, "{named:?}");
 
-    // «Подтвердить все» from that notification, then the meal goes to Health.
+    // «Записать все» from that notification, then the meal goes to Health.
     let a = block_on({
         let (c, payload) = (core.clone(), shown.payload.clone());
         async move { c.confirm_notification(&payload).await }
@@ -271,7 +267,58 @@ fn against_a_local_foodbot_api() {
                 .keys()
                 .any(|k| k.starts_with("hvatit:meal:"))
         );
+
+        // A meal of months ago (a Telegram diary) reaches Health too: writing switched on writes the whole diary.
+        let sid = parts
+            .health
+            .snapshot()
+            .meals
+            .keys()
+            .find(|k| k.starts_with("hvatit:meal:"))
+            .cloned()
+            .unwrap();
+        let meal_id = hz_core::health::meal_id_of(&sid).unwrap();
+        let months_ago = (now_ms() - 120 * DAY_MS) / 1000 * 1000;
+        block_on({
+            let api = core.api.clone();
+            async move {
+                api.unary(
+                    pb::UpdateMealRequest {
+                        meal_id,
+                        eaten_at: Some(hz_core::time::to_proto(months_ago)),
+                        ..Default::default()
+                    },
+                    |c, r| async move { c.diary().update_meal(r).await },
+                )
+                .await
+            }
+        })
+        .expect("UpdateMeal");
+        for on in [false, true] {
+            block_on({
+                let h = core.health.clone();
+                async move {
+                    h.apply_settings(HealthSettings {
+                        write_meals: on,
+                        ..Default::default()
+                    })
+                    .await
+                }
+            })
+            .expect("health settings");
+        }
+        let h = block_on({
+            let c = core.clone();
+            async move { c.health.run(None).await }
+        });
+        eprintln!("health, whole diary: {h:?}");
+        assert!(!h.catching_up && h.stopped.is_none(), "{h:?}");
+        let written = parts.health.snapshot().meals[&sid].clone();
+        assert_eq!(
+            written.at_ms, months_ago,
+            "the meal of 120 days ago is in Health at its time"
+        );
     } else {
-        eprintln!("the fake agent's draft is not confirmable at once: «Подтвердить все» left it");
+        eprintln!("the fake agent's draft is not confirmable at once: «Записать все» left it");
     }
 }

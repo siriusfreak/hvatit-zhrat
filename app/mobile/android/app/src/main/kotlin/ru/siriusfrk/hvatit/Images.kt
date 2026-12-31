@@ -74,7 +74,7 @@ object Images {
         try {
             writeJpeg(bitmap, tmp, quality)
             val bytes = tmp.length()
-            if (!tmp.renameTo(target)) throw BridgeError.internal("Не удалось сохранить картинку")
+            if (!tmp.renameTo(target)) throw BridgeError.internal(L10n.tr("Не удалось сохранить картинку", "Couldn't save the image"))
             return bytes
         } finally {
             tmp.delete() // gone already after the rename
@@ -96,12 +96,12 @@ object Images {
         // API 26–27: BitmapFactory has no HEIC and ignores EXIF orientation.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open(context, uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw BridgeError.invalidArgs("Это не картинка")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw BridgeError.invalidArgs(L10n.tr("Это не картинка", "This isn't an image"))
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
         }
         var bitmap = open(context, uri).use { BitmapFactory.decodeStream(it, null, options) }
-            ?: throw BridgeError.invalidArgs("Картинку не удалось прочитать")
+            ?: throw BridgeError.invalidArgs(L10n.tr("Картинку не удалось прочитать", "Couldn't read the image"))
         val (w, h) = targetSize(bitmap.width, bitmap.height, maxEdge)
         if (w != bitmap.width || h != bitmap.height) {
             bitmap = bitmap.scale(w, h).also { if (it !== bitmap) bitmap.recycle() }
@@ -136,7 +136,7 @@ object Images {
         val q = (quality.coerceIn(0.1f, 1f) * 100).roundToInt()
         FileOutputStream(out).use { stream ->
             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, q, stream)) {
-                throw BridgeError.internal("Не удалось сжать картинку")
+                throw BridgeError.internal(L10n.tr("Не удалось сжать картинку", "Couldn't compress the image"))
             }
         }
     }
@@ -189,11 +189,11 @@ object Images {
     }
 
     private fun open(context: Context, uri: Uri): InputStream =
-        context.contentResolver.openInputStream(uri) ?: throw BridgeError.notFound("Файл не найден")
+        context.contentResolver.openInputStream(uri) ?: throw BridgeError.notFound(L10n.tr("Файл не найден", "File not found"))
 
     private fun outputFile(context: Context, dir: String, name: String): File {
         val folder = File(context.cacheDir, "hz-$dir")
-        if (!folder.isDirectory && !folder.mkdirs()) throw BridgeError.internal("Нет места в кэше")
+        if (!folder.isDirectory && !folder.mkdirs()) throw BridgeError.internal(L10n.tr("Нет места в кэше", "No room in the cache"))
         val now = System.currentTimeMillis()
         folder.listFiles()?.forEach { if (now - it.lastModified() > CACHE_TTL_MS) it.delete() }
         val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")

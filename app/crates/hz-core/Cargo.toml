@@ -35,6 +35,10 @@ jiff = { version = "0.2", features = ["serde"] }
 # EXIF capture time. The image crate is in the graph through gpui anyway; only the codecs we need.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 kamadak-exif = "0.6"
+# The desktop's preferred languages (`fake::desktop_languages`, ADR-0003); in the graph through gpui already.
+sys-locale = "0.3"
+# The log scrubber (`diag::scrub`), the same patterns as the server's Go one; in the graph through gpui already.
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 
 [features]
 # e2e runs of debug builds only (`e2e_login` refuses release builds): Keycloak's login form submitted with the

@@ -25,6 +25,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/siriusfreak/hvatit-zhrat/internal/domain"
+	"github.com/siriusfreak/hvatit-zhrat/internal/i18n"
 	"github.com/siriusfreak/hvatit-zhrat/internal/nutrition/openfoodfacts"
 	"github.com/siriusfreak/hvatit-zhrat/internal/store/postgres"
 	"github.com/siriusfreak/hvatit-zhrat/internal/web/tavily"
@@ -98,6 +99,10 @@ type ProcessResult struct {
 	// Refinements are up to 3 short tap-to-correct options the agent offered
 	// alongside the proposal (things it's unsure about).
 	Refinements []string
+	// RefinementPatches (the app only, ADR-0004) are the corrections of Refinements, parallel to them, with
+	// items named by keys of the proposal (domain.EnsureItemKeys: i1..iN in order); a chip whose correction
+	// could not be used has no ops. Empty in the bot.
+	RefinementPatches []domain.Patch
 	// SplitDays > 1 means the agent understood the food is for several days
 	// and Proposed describes the whole amount to be split evenly.
 	SplitDays int
@@ -217,6 +222,14 @@ type ProcessInput struct {
 	VisionNotes string
 	// Channel picks the prompt addendum (Telegram by default).
 	Channel Channel
+
+	// Containers are the person's water containers (ADR-0005): the turn's message lists the live ones (the
+	// default first, ≤ 20) and the water tools take them by id. nil = Process loads them; an empty slice =
+	// none.
+	Containers []postgres.Container
+	// ContainerPhoto loads a container's reference photo, cut to its crop, for match_container; nil = no
+	// such tool (the bot).
+	ContainerPhoto func(ctx context.Context, key string, crop postgres.Rect) (domain.ImageBlob, error)
 }
 
 // Process runs one turn of the nutritionist agent for the given user.
@@ -234,6 +247,16 @@ func (n *Nutritionist) Process(ctx context.Context, in ProcessInput) (ProcessRes
 			allowedIDs = append(allowedIDs, m.ID)
 		}
 	}
+	// The app's calls name the person's language (internal/i18n): status lines in it too. The bot's never do.
+	in.Progress = localizeProgress(ctx, in.Progress)
+	if in.Containers == nil && n.store != nil {
+		cs, _, err := n.store.Containers(ctx, in.UserID, false)
+		if err != nil {
+			n.logger.Warn("agent: the person's containers", "user", in.UserID, "err", err)
+		}
+		in.Containers = cs
+	}
+	in.Containers = turnContainers(in.Containers)
 	deps := &toolDeps{
 		store:          n.store,
 		off:            n.off,
@@ -256,6 +279,9 @@ func (n *Nutritionist) Process(ctx context.Context, in ProcessInput) (ProcessRes
 		editing:        in.Editing,
 		said:           strings.TrimSpace(in.Caption),
 		visionNotesIn:  strings.TrimSpace(in.VisionNotes),
+		containers:     in.Containers,
+		containerPhoto: in.ContainerPhoto,
+		lang:           i18n.From(ctx),
 	}
 	if deps.receiptRawText != "" {
 		deps.receiptSource = domain.ReceiptSourcePDF
@@ -269,7 +295,7 @@ func (n *Nutritionist) Process(ctx context.Context, in ProcessInput) (ProcessRes
 		Name:        "nutritionist",
 		Model:       n.llm,
 		Description: "Nutritionist that logs meals from photos and text.",
-		Instruction: instructionFor(in.Channel),
+		Instruction: instructionFor(in.Channel) + langInstruction(ctx),
 		Tools:       tools,
 	})
 	if err != nil {
@@ -300,6 +326,9 @@ func (n *Nutritionist) Process(ctx context.Context, in ProcessInput) (ProcessRes
 	}
 
 	input := buildUserContent(in, deps.receiptRawText)
+	if block := containersBlock(in.Containers, in.Channel, in.Unattended, deps.toolAllowed("match_container")); block != "" {
+		input.Parts = append(input.Parts, &genai.Part{Text: block})
+	}
 
 	var usage Usage
 	finalText, hitToolLimit := n.runOnce(ctx, r, adkUserID, sessionID, in.UserID, input, in.Progress, &usage)
@@ -324,18 +353,19 @@ func (n *Nutritionist) Process(ctx context.Context, in ProcessInput) (ProcessRes
 	// nicer than a generic "model failed" string when the save actually
 	// succeeded and we just ran out of tool-call budget for the wrap-up.
 	return ProcessResult{
-		Response:    cleanFinalText(finalText),
-		Finalized:   saved,
-		MealID:      savedMealID,
-		Proposed:    deps.proposed,
-		Refinements: deps.proposedRefinements,
-		SplitDays:   deps.proposedSplitDays,
-		Question:    question,
-		Receipt:     deps.receipt,
-		SessionID:   sessionID,
-		VisionNotes: strings.Join(deps.visionNotes, "\n\n"),
-		NotFood:     deps.notFood,
-		Usage:       usage,
+		Response:          cleanFinalText(finalText),
+		Finalized:         saved,
+		MealID:            savedMealID,
+		Proposed:          deps.proposed,
+		Refinements:       deps.proposedRefinements,
+		RefinementPatches: deps.proposedRefinementPatches,
+		SplitDays:         deps.proposedSplitDays,
+		Question:          question,
+		Receipt:           deps.receipt,
+		SessionID:         sessionID,
+		VisionNotes:       strings.Join(deps.visionNotes, "\n\n"),
+		NotFood:           deps.notFood,
+		Usage:             usage,
 	}, nil
 }
 
@@ -499,7 +529,7 @@ func (n *Nutritionist) RunRecipe(ctx context.Context, turns []RecipeTurn) (strin
 	req := &adkmodel.LLMRequest{
 		Contents: contents,
 		Config: &genai.GenerateContentConfig{
-			SystemInstruction: genai.NewContentFromText(recipeInstruction, genai.RoleUser),
+			SystemInstruction: genai.NewContentFromText(recipeInstruction+recipeLangInstruction(ctx), genai.RoleUser),
 		},
 	}
 
@@ -929,8 +959,9 @@ const appAddendum = `# Канал: мобильное приложение (эт
 
 Ты работаешь не в Telegram-боте, а внутри мобильного приложения. Чата с кнопками нет: каждый твой ход — фоновая обработка одного черновика, человек увидит результат позже.
 - Приложение само покажет черновик: состав, КБЖУ, варианты из ` + "`refinements`" + `, деление на дни и кнопки «Подтвердить» и «Отклонить». Не пересказывай их текстом. Кнопок в чате, постоянной клавиатуры и команд (/profile, «📊 Сегодня», «✅ Сохранить») здесь нет — не упоминай их.
-- Ничего не записывается в дневник без подтверждения: ` + "`propose_meal_entry`" + ` готовит черновик, а в режиме редактирования ` + "`update_meal_entry`" + ` готовит правку — человек подтвердит их сам. Записать воду или тренировку, удалить или перенести сохранённую запись отсюда нельзя: если просят именно это, ответь одной фразой, что это делается в приложении на экранах «Вода», «Активность» или в карточке приёма, и ничего не предлагай.
+- Ничего не записывается в дневник без подтверждения: ` + "`propose_meal_entry`" + ` готовит черновик, а в режиме редактирования ` + "`update_meal_entry`" + ` готовит правку — человек подтвердит их сам. Выпитую воду (без еды: «выпил бутылку», «стакан воды», фото своей бутылки) предлагай черновиком через ` + "`propose_water_entry`" + `. Записать тренировку, удалить или перенести сохранённую запись отсюда нельзя: если просят именно это, ответь одной фразой, что это делается в приложении на экране «Активность» или в карточке приёма, и ничего не предлагай.
 - Уточнение: если без ответа совсем нельзя оценить — ` + "`ask_user`" + ` (вопрос и 2–4 варианта, приложение покажет их кнопками). Если оценить можно, но одна вещь заметно меняет цифры — предложи черновик и задай вопрос прямо в нём: ` + "`question`" + ` и ` + "`question_options`" + ` у ` + "`propose_meal_entry`" + `.
+- Каждое уточнение в ` + "`refinements`" + ` и каждый вариант в ` + "`question_options`" + ` — готовая поправка, которую приложение применит само, без тебя, в момент нажатия. Поэтому кроме ` + "`label`" + ` укажи, что именно меняется: ` + "`set_grams`" + ` (новая масса позиции — КБЖУ пересчитаются по ней), ` + "`scale_all`" + ` или ` + "`scale_items`" + ` (множитель 0.1–5), ` + "`remove_items`" + ` (чего не было), ` + "`add_items`" + ` (что добавилось, с КБЖУ на его массу), ` + "`replace_items`" + ` (другой продукт вместо позиции), ` + "`water_ml`" + `, и ` + "`confidence`" + ` — уверенность ПОСЛЕ этой поправки. Позиции называй индексом в ` + "`items`" + ` этого же вызова (с 0), каждую не больше одного раза. В ` + "`label`" + ` пиши итог с цифрами: «Со сметаной +50 г», «Порция 300 г», «Все 8 (~790 ккал)». Первый вариант вопроса — тот, из которого посчитан черновик: поправки у него нет (можно только ` + "`confidence`" + `). Пример: ` + "`{\"label\": \"4 штуки (~395 ккал)\", \"scale_items\": [{\"item\": 0, \"factor\": 0.5}], \"confidence\": \"high\"}`" + `. Если поправку цифрами не выразить (нужен новый взгляд на фото) — дай только ` + "`label`" + `: кнопка вернётся к тебе. В ответе инструмента ` + "`warnings`" + ` назовут кнопки, поправку которых применить нельзя, — переделывать черновик из-за них не нужно.
 - Текст ответа — коротко и простым текстом: без markdown, без ` + "`<code>`" + ` и других тегов, выделить можно только ` + "`<b>`" + ` и ` + "`<i>`" + `. После ` + "`propose_meal_entry`" + `, ` + "`update_meal_entry`" + `, ` + "`save_receipt`" + ` и ` + "`ask_user`" + ` текст не нужен вовсе.
 - Если цели не заданы — так и скажи: их можно задать в профиле приложения.
 - ` + "`eaten_at`" + `: если в сообщении есть строка «По умолчанию eaten_at = …» — бери это время, а не «Сейчас»: это момент съёмки фото или время, к которому человек отнёс приём.
@@ -959,6 +990,21 @@ func draftSnapshot(m *domain.MealEntry) string {
 	}
 	if m.WaterML > 0 {
 		fmt.Fprintf(&b, "water_ml: %d\n", m.WaterML)
+	}
+	if w := m.Water; w != nil {
+		b.WriteString("water: ")
+		if w.ContainerID > 0 {
+			fmt.Fprintf(&b, "#%d «%s»", w.ContainerID, w.Name)
+			if w.Fraction > 0 {
+				fmt.Fprintf(&b, " × %s", strconv.FormatFloat(w.Fraction, 'f', -1, 64))
+			}
+			b.WriteString(" = ")
+		}
+		fmt.Fprintf(&b, "%d мл", m.WaterML)
+		if w.WaterOnly {
+			b.WriteString(" (только вода: черновик воды, правится через propose_water_entry)")
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }
@@ -991,4 +1037,62 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// langInstruction is the end of the agent's prompt for a call that names the person's language (the app's,
+// internal/i18n): write everything the person reads in it. Nothing for the bot (no language in its context:
+// the prompt's Russian stays as it was).
+func langInstruction(ctx context.Context) string {
+	if !i18n.Has(ctx) {
+		return ""
+	}
+	return "\n\n" + i18n.From(ctx).Instruction()
+}
+
+// recipeLangInstruction overrides the recipe prompt's «Пиши по-русски» for an English call.
+func recipeLangInstruction(ctx context.Context) string {
+	if !i18n.Has(ctx) || i18n.From(ctx) != i18n.EN {
+		return ""
+	}
+	return "\n\nOverride: write the whole answer in natural US English — headings, dish names, steps, the table's " +
+		"headers (Meal, kcal, P, F, C, Total) and the shopping line (🛒 <b>To buy:</b>); metric units (g, ml, kcal)."
+}
+
+// progressEN are the agent's status lines (toolStatusRu, the tools' own) in English.
+var progressEN = map[string]string{
+	"🔍 Распознаю фото…":                "🔍 Recognizing the photos…",
+	"📚 Смотрю историю питания…":        "📚 Looking at your meal history…",
+	"🛒 Ищу продукт в Open Food Facts…": "🛒 Looking up the product in Open Food Facts…",
+	"🌐 Ищу информацию в интернете…":    "🌐 Searching the web…",
+	"🧮 Считаю КБЖУ…":                   "🧮 Counting calories and macros…",
+	"✏️ Обновляю запись…":              "✏️ Updating the entry…",
+	"🗑 Удаляю запись…":                 "🗑 Deleting the entry…",
+	"📅 Переношу запись…":               "📅 Moving the entry…",
+	"📊 Свожу итоги дня…":               "📊 Summing up the day…",
+	"🧾 Заношу чек…":                    "🧾 Saving the receipt…",
+	"🧾 Сверяюсь с чеками…":             "🧾 Checking your receipts…",
+	"🏃 Записываю активность…":          "🏃 Logging the activity…",
+	"💧 Записываю воду…":                "💧 Logging water…",
+	"❓ Формулирую вопрос…":             "❓ Putting a question together…",
+	"🤔 Думаю…":                         "🤔 Thinking…",
+	"🧠 Свожу состав воедино…":          "🧠 Putting the ingredients together…",
+}
+
+// progressPhotoRU is the per-photo status line of analyze_images.
+var progressPhotoRU = regexp.MustCompile(`^🔍 Распознаю фото \((\d+)/(\d+)\)…$`)
+
+// localizeProgress wraps a status-line callback for a call in English (the lines are written in Russian, the
+// reference); a Russian call or the bot's gets it as it is.
+func localizeProgress(ctx context.Context, progress func(string)) func(string) {
+	if progress == nil || !i18n.Has(ctx) || i18n.From(ctx) != i18n.EN {
+		return progress
+	}
+	return func(line string) {
+		if en, ok := progressEN[line]; ok {
+			line = en
+		} else if m := progressPhotoRU.FindStringSubmatch(line); m != nil {
+			line = "🔍 Recognizing photos (" + m[1] + "/" + m[2] + ")…"
+		}
+		progress(line)
+	}
 }

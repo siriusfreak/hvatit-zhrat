@@ -34,6 +34,9 @@ const (
 	CaptureService_ApplyRefinement_FullMethodName     = "/hvatit.v1.CaptureService/ApplyRefinement"
 	CaptureService_AddPhotosToDraft_FullMethodName    = "/hvatit.v1.CaptureService/AddPhotosToDraft"
 	CaptureService_SetDraftSplit_FullMethodName       = "/hvatit.v1.CaptureService/SetDraftSplit"
+	CaptureService_ApplyDraftPatch_FullMethodName     = "/hvatit.v1.CaptureService/ApplyDraftPatch"
+	CaptureService_UndoDraftPatch_FullMethodName      = "/hvatit.v1.CaptureService/UndoDraftPatch"
+	CaptureService_DetachDraftPhotos_FullMethodName   = "/hvatit.v1.CaptureService/DetachDraftPhotos"
 	CaptureService_RetryDraft_FullMethodName          = "/hvatit.v1.CaptureService/RetryDraft"
 	CaptureService_ConfirmDraft_FullMethodName        = "/hvatit.v1.CaptureService/ConfirmDraft"
 	CaptureService_ConfirmDrafts_FullMethodName       = "/hvatit.v1.CaptureService/ConfirmDrafts"
@@ -54,6 +57,13 @@ const (
 // joins the open draft (AddPhotosToDraft). The server processes drafts in the background and
 // publishes every change on WatchDrafts; the app notifies the person, who taps «Подтвердить»
 // (ConfirmDraft) or corrects the draft by text or voice (AmendDraft) or rejects it.
+//
+// Instant edits (docs/app/ADR-0004-instant-edits.md): the AI computes every refinement chip and every answer
+// option of its question as a DraftPatch together with the proposal; pressing one applies it on the server
+// without an AI run (ApplyDraftPatch, or the old ApplyRefinement / AnswerDraftQuestion calls, which do the same
+// when the chosen chip carries a patch). Edits by hand (grams, name, kcal and macros, remove, add, time) are
+// DraftPatch values made by the app. Photos picked, taken or shared by hand may join the draft of the same meal
+// (SubmitPhotoGroupRequest.join_nearby); DetachDraftPhotos splits them off again.
 type CaptureServiceClient interface {
 	// One downscaled JPEG/PNG/WebP (≤ 8 MiB; the app sends ≤ 2048 px, HEIC converted on the phone).
 	// Idempotent: the same client_photo_id (or the same bytes) returns the stored photo.
@@ -78,10 +88,28 @@ type CaptureServiceClient interface {
 	// Text or voice correction of a ready draft; the AI re-runs with the whole draft as context.
 	AmendDraft(ctx context.Context, in *AmendDraftRequest, opts ...grpc.CallOption) (*AmendDraftResponse, error)
 	AnswerDraftQuestion(ctx context.Context, in *AnswerDraftQuestionRequest, opts ...grpc.CallOption) (*AnswerDraftQuestionResponse, error)
+	// A chip of Draft.refinements. With a patch at the same index of Draft.refinement_patches (id != "") it is
+	// applied at once (no AI; the answer is READY with version + 1, like ApplyDraftPatch(patch_id)); without one
+	// the AI re-runs with the chip's words (PROCESSING). The same holds for AnswerDraftQuestion with an option
+	// that has a patch in DraftQuestion.option_patches (the question is answered and cleared).
 	ApplyRefinement(ctx context.Context, in *ApplyRefinementRequest, opts ...grpc.CallOption) (*ApplyRefinementResponse, error)
 	AddPhotosToDraft(ctx context.Context, in *AddPhotosToDraftRequest, opts ...grpc.CallOption) (*AddPhotosToDraftResponse, error)
 	// Split one cooked batch over N days (2..14) or back to 1. No AI run.
 	SetDraftSplit(ctx context.Context, in *SetDraftSplitRequest, opts ...grpc.CallOption) (*SetDraftSplitResponse, error)
+	// Instant edit of a READY draft's proposal, no AI run: a precomputed patch by id (a refinement chip "r<i>",
+	// an answer option "q<i>") or a patch made by the app (an edit by hand). Also fills an empty proposal by hand:
+	// a patch of add_item ops (plus optional set_description / set_eaten_at / set_confidence) on a NEEDS_ANSWER,
+	// NOT_FOOD or FAILED draft makes it READY. `version` must be the draft's current one (STALE_VERSION);
+	// client_op_id makes a repeat after a lost answer return the same result (duplicate = true).
+	// INVALID_ARGUMENT when the patch does not fit the proposal (unknown key, out-of-range numbers).
+	ApplyDraftPatch(ctx context.Context, in *ApplyDraftPatchRequest, opts ...grpc.CallOption) (*ApplyDraftPatchResponse, error)
+	// Reverts the last instant edit (ApplyDraftPatch, or an instant ApplyRefinement / AnswerDraftQuestion) while
+	// nothing else has changed the draft since (Draft.can_undo); otherwise FAILED_PRECONDITION + NOTHING_TO_UNDO.
+	UndoDraftPatch(ctx context.Context, in *UndoDraftPatchRequest, opts ...grpc.CallOption) (*UndoDraftPatchResponse, error)
+	// Splits photos off a draft into a new draft of their own (the undo of a join_nearby, or any photos the person
+	// says are another meal). Both drafts are re-analysed; a draft left with nothing of the person's (an EDIT draft
+	// made only by a join) is rejected and its meal stays as it was.
+	DetachDraftPhotos(ctx context.Context, in *DetachDraftPhotosRequest, opts ...grpc.CallOption) (*DetachDraftPhotosResponse, error)
 	RetryDraft(ctx context.Context, in *RetryDraftRequest, opts ...grpc.CallOption) (*RetryDraftResponse, error)
 	// Saves the proposal into the diary. `version` must equal the draft's current version
 	// (FAILED_PRECONDITION + STALE_VERSION otherwise): the person approves exactly what they saw.
@@ -258,6 +286,36 @@ func (c *captureServiceClient) SetDraftSplit(ctx context.Context, in *SetDraftSp
 	return out, nil
 }
 
+func (c *captureServiceClient) ApplyDraftPatch(ctx context.Context, in *ApplyDraftPatchRequest, opts ...grpc.CallOption) (*ApplyDraftPatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyDraftPatchResponse)
+	err := c.cc.Invoke(ctx, CaptureService_ApplyDraftPatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *captureServiceClient) UndoDraftPatch(ctx context.Context, in *UndoDraftPatchRequest, opts ...grpc.CallOption) (*UndoDraftPatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UndoDraftPatchResponse)
+	err := c.cc.Invoke(ctx, CaptureService_UndoDraftPatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *captureServiceClient) DetachDraftPhotos(ctx context.Context, in *DetachDraftPhotosRequest, opts ...grpc.CallOption) (*DetachDraftPhotosResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachDraftPhotosResponse)
+	err := c.cc.Invoke(ctx, CaptureService_DetachDraftPhotos_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *captureServiceClient) RetryDraft(ctx context.Context, in *RetryDraftRequest, opts ...grpc.CallOption) (*RetryDraftResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RetryDraftResponse)
@@ -312,6 +370,13 @@ func (c *captureServiceClient) RejectDraft(ctx context.Context, in *RejectDraftR
 // joins the open draft (AddPhotosToDraft). The server processes drafts in the background and
 // publishes every change on WatchDrafts; the app notifies the person, who taps «Подтвердить»
 // (ConfirmDraft) or corrects the draft by text or voice (AmendDraft) or rejects it.
+//
+// Instant edits (docs/app/ADR-0004-instant-edits.md): the AI computes every refinement chip and every answer
+// option of its question as a DraftPatch together with the proposal; pressing one applies it on the server
+// without an AI run (ApplyDraftPatch, or the old ApplyRefinement / AnswerDraftQuestion calls, which do the same
+// when the chosen chip carries a patch). Edits by hand (grams, name, kcal and macros, remove, add, time) are
+// DraftPatch values made by the app. Photos picked, taken or shared by hand may join the draft of the same meal
+// (SubmitPhotoGroupRequest.join_nearby); DetachDraftPhotos splits them off again.
 type CaptureServiceServer interface {
 	// One downscaled JPEG/PNG/WebP (≤ 8 MiB; the app sends ≤ 2048 px, HEIC converted on the phone).
 	// Idempotent: the same client_photo_id (or the same bytes) returns the stored photo.
@@ -336,10 +401,28 @@ type CaptureServiceServer interface {
 	// Text or voice correction of a ready draft; the AI re-runs with the whole draft as context.
 	AmendDraft(context.Context, *AmendDraftRequest) (*AmendDraftResponse, error)
 	AnswerDraftQuestion(context.Context, *AnswerDraftQuestionRequest) (*AnswerDraftQuestionResponse, error)
+	// A chip of Draft.refinements. With a patch at the same index of Draft.refinement_patches (id != "") it is
+	// applied at once (no AI; the answer is READY with version + 1, like ApplyDraftPatch(patch_id)); without one
+	// the AI re-runs with the chip's words (PROCESSING). The same holds for AnswerDraftQuestion with an option
+	// that has a patch in DraftQuestion.option_patches (the question is answered and cleared).
 	ApplyRefinement(context.Context, *ApplyRefinementRequest) (*ApplyRefinementResponse, error)
 	AddPhotosToDraft(context.Context, *AddPhotosToDraftRequest) (*AddPhotosToDraftResponse, error)
 	// Split one cooked batch over N days (2..14) or back to 1. No AI run.
 	SetDraftSplit(context.Context, *SetDraftSplitRequest) (*SetDraftSplitResponse, error)
+	// Instant edit of a READY draft's proposal, no AI run: a precomputed patch by id (a refinement chip "r<i>",
+	// an answer option "q<i>") or a patch made by the app (an edit by hand). Also fills an empty proposal by hand:
+	// a patch of add_item ops (plus optional set_description / set_eaten_at / set_confidence) on a NEEDS_ANSWER,
+	// NOT_FOOD or FAILED draft makes it READY. `version` must be the draft's current one (STALE_VERSION);
+	// client_op_id makes a repeat after a lost answer return the same result (duplicate = true).
+	// INVALID_ARGUMENT when the patch does not fit the proposal (unknown key, out-of-range numbers).
+	ApplyDraftPatch(context.Context, *ApplyDraftPatchRequest) (*ApplyDraftPatchResponse, error)
+	// Reverts the last instant edit (ApplyDraftPatch, or an instant ApplyRefinement / AnswerDraftQuestion) while
+	// nothing else has changed the draft since (Draft.can_undo); otherwise FAILED_PRECONDITION + NOTHING_TO_UNDO.
+	UndoDraftPatch(context.Context, *UndoDraftPatchRequest) (*UndoDraftPatchResponse, error)
+	// Splits photos off a draft into a new draft of their own (the undo of a join_nearby, or any photos the person
+	// says are another meal). Both drafts are re-analysed; a draft left with nothing of the person's (an EDIT draft
+	// made only by a join) is rejected and its meal stays as it was.
+	DetachDraftPhotos(context.Context, *DetachDraftPhotosRequest) (*DetachDraftPhotosResponse, error)
 	RetryDraft(context.Context, *RetryDraftRequest) (*RetryDraftResponse, error)
 	// Saves the proposal into the diary. `version` must equal the draft's current version
 	// (FAILED_PRECONDITION + STALE_VERSION otherwise): the person approves exactly what they saw.
@@ -401,6 +484,15 @@ func (UnimplementedCaptureServiceServer) AddPhotosToDraft(context.Context, *AddP
 }
 func (UnimplementedCaptureServiceServer) SetDraftSplit(context.Context, *SetDraftSplitRequest) (*SetDraftSplitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetDraftSplit not implemented")
+}
+func (UnimplementedCaptureServiceServer) ApplyDraftPatch(context.Context, *ApplyDraftPatchRequest) (*ApplyDraftPatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyDraftPatch not implemented")
+}
+func (UnimplementedCaptureServiceServer) UndoDraftPatch(context.Context, *UndoDraftPatchRequest) (*UndoDraftPatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UndoDraftPatch not implemented")
+}
+func (UnimplementedCaptureServiceServer) DetachDraftPhotos(context.Context, *DetachDraftPhotosRequest) (*DetachDraftPhotosResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DetachDraftPhotos not implemented")
 }
 func (UnimplementedCaptureServiceServer) RetryDraft(context.Context, *RetryDraftRequest) (*RetryDraftResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RetryDraft not implemented")
@@ -698,6 +790,60 @@ func _CaptureService_SetDraftSplit_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CaptureService_ApplyDraftPatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyDraftPatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CaptureServiceServer).ApplyDraftPatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CaptureService_ApplyDraftPatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CaptureServiceServer).ApplyDraftPatch(ctx, req.(*ApplyDraftPatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CaptureService_UndoDraftPatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UndoDraftPatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CaptureServiceServer).UndoDraftPatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CaptureService_UndoDraftPatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CaptureServiceServer).UndoDraftPatch(ctx, req.(*UndoDraftPatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CaptureService_DetachDraftPhotos_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachDraftPhotosRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CaptureServiceServer).DetachDraftPhotos(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CaptureService_DetachDraftPhotos_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CaptureServiceServer).DetachDraftPhotos(ctx, req.(*DetachDraftPhotosRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CaptureService_RetryDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RetryDraftRequest)
 	if err := dec(in); err != nil {
@@ -832,6 +978,18 @@ var CaptureService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetDraftSplit",
 			Handler:    _CaptureService_SetDraftSplit_Handler,
+		},
+		{
+			MethodName: "ApplyDraftPatch",
+			Handler:    _CaptureService_ApplyDraftPatch_Handler,
+		},
+		{
+			MethodName: "UndoDraftPatch",
+			Handler:    _CaptureService_UndoDraftPatch_Handler,
+		},
+		{
+			MethodName: "DetachDraftPhotos",
+			Handler:    _CaptureService_DetachDraftPhotos_Handler,
 		},
 		{
 			MethodName: "RetryDraft",

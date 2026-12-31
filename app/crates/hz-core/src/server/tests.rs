@@ -466,7 +466,7 @@ fn a_development_server_is_used_only_at_home() {
     assert!(dev_allowed("http://127.0.0.1:1", false));
     assert!(dev_allowed("http://192.168.1.10:9090", false));
     assert!(!dev_allowed("", false));
-    assert!(DEV_SERVER_REFUSED.contains("домашней сети"));
+    assert!(dev_server_refused().contains("домашней сети"));
     assert!(ProbeError::DevServer.to_string().contains("общий дневник"));
 }
 

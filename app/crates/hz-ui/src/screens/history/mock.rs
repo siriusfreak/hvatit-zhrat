@@ -88,7 +88,10 @@ pub fn friday() -> PastDay {
         meals: vec![
             meal(
                 201,
-                "Овсянка с черникой и кофе",
+                t!(
+                    "Овсянка с черникой и кофе",
+                    "Oatmeal with blueberries and coffee"
+                ),
                 8,
                 20,
                 MealType::Breakfast,
@@ -97,17 +100,31 @@ pub fn friday() -> PastDay {
             ),
             meal(
                 202,
-                "Гречка с курицей и огурцом",
+                t!(
+                    "Гречка с курицей и огурцом",
+                    "Buckwheat with chicken and cucumber"
+                ),
                 13,
                 10,
                 MealType::Lunch,
                 612,
                 "buckwheat",
             ),
-            meal(203, "Эклер и чай", 16, 30, MealType::Snack, 290, "eclair"),
+            meal(
+                203,
+                t!("Эклер и чай", "Eclair and tea"),
+                16,
+                30,
+                MealType::Snack,
+                290,
+                "eclair",
+            ),
             meal(
                 204,
-                "Ужин у друзей: утка, салаты, торт",
+                t!(
+                    "Ужин у друзей: утка, салаты, торт",
+                    "Dinner at friends': duck, salads, cake"
+                ),
                 20,
                 15,
                 MealType::Dinner,
@@ -132,7 +149,7 @@ pub fn friday() -> PastDay {
 pub fn ordinary(s: &DaySummary) -> PastDay {
     let menu: [(&str, u16, u16, MealType, f64, &str); 4] = [
         (
-            "Сырники со сметаной",
+            t!("Сырники со сметаной", "Syrniki with sour cream"),
             8,
             40,
             MealType::Breakfast,
@@ -140,16 +157,29 @@ pub fn ordinary(s: &DaySummary) -> PastDay {
             "syrniki",
         ),
         (
-            "Борщ, бутерброд с индейкой, салат",
+            t!(
+                "Борщ, бутерброд с индейкой, салат",
+                "Borscht, turkey sandwich, salad"
+            ),
             13,
             5,
             MealType::Lunch,
             0.34,
             "borscht",
         ),
-        ("Капучино", 16, 10, MealType::Snack, 0.06, "cappuccino"),
         (
-            "Гречка с курицей и огурцом",
+            t!("Капучино", "Cappuccino"),
+            16,
+            10,
+            MealType::Snack,
+            0.06,
+            "cappuccino",
+        ),
+        (
+            t!(
+                "Гречка с курицей и огурцом",
+                "Buckwheat with chicken and cucumber"
+            ),
             19,
             30,
             MealType::Dinner,
@@ -220,9 +250,8 @@ pub fn past_day(d: Date) -> Option<PastDay> {
         .map(|s| ordinary(&s))
 }
 
-/// Puts the mock month into the history store: the summaries from the first day of the mock to today, as the
-/// screens' first `ListDays` would have brought them, and the finished days opened so far. Earlier days are
-/// not known until a screen asks (the mock server then says they have no entries).
+/// Puts the mock month into the history store: the summaries from a year before the first day of the mock to
+/// today, as the screens' first `ListDays` would have brought them, and the finished days opened so far.
 pub fn apply(_moment: Moment, stores: &Stores, cx: &mut App) {
     let days = days();
     stores.history.update(cx, |h, cx| {
@@ -232,7 +261,12 @@ pub fn apply(_moment: Moment, stores: &Stores, cx: &mut App) {
                 h.set_day(day, cx);
             }
         }
-        h.set_days(FIRST, TODAY, days.clone(), cx);
+        // A year before the first day is known empty: the feed under «Сегодня» knows where the diary begins.
+        let before = FIRST
+            .checked_sub(jiff::Span::new().days(365))
+            .unwrap_or(FIRST);
+        h.set_days(before, TODAY, days.clone(), cx);
+        h.feed_jump = Some(crate::screens::history::store::FeedJump::Top);
     });
 }
 

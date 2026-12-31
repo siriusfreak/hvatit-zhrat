@@ -21,6 +21,11 @@ lyon_tessellation.workspace = true
 tokio.workspace = true
 # The live backend's idempotency keys (`client_group_id` of texts and recordings), as hz-core makes them.
 uuid = { version = "1", features = ["v4"] }
+# The screenshot of «Сообщить о проблеме» (ADR-0006 §4): the offscreen frame as a JPEG (in the graph through
+# hz-core already).
+image = { workspace = true, features = ["jpeg"] }
 
 [dev-dependencies]
+# TestAppContext of the store tests (a simulated clock for the undo windows).
+gpui = { workspace = true, features = ["test-support"] }
 ttf-parser.workspace = true

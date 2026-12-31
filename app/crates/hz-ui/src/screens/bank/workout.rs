@@ -14,7 +14,7 @@ use gpui::{
 use jiff::civil::Date;
 
 use super::{
-    model::{ActivityKind, Unit, duration, floors_label, km_label},
+    model::{ActivityKind, FLOORS, Unit, duration, floors_label, km_label},
     stepper::{Repeat, Stepping, round_button, spin_value, stop_on_blur},
     store::{Quote, Workout},
 };
@@ -23,12 +23,12 @@ use crate::{
         Action, Btn, BtnKind, BtnSize,
         chips::answer_chip,
         col,
-        controls::segmented,
+        controls::{Amount, amount_row, segmented},
         row,
         surface::{card, skeleton_line},
         text,
     },
-    design::{BODY, CAPTION, LABEL, Look, NUM_HERO, look},
+    design::{BODY, CAPTION, LABEL, Look, look},
     fmt::{self, Clock, NBSP},
     icons::{Ic, icon_w},
     marks,
@@ -42,7 +42,7 @@ const TIME_STEP: i32 = 5;
 /// «сейчас», «сегодня, 8:30», «вчера, 21:00».
 pub fn ended_label(ended: Option<(Date, Clock)>, today: Date) -> String {
     match ended {
-        None => "сейчас".into(),
+        None => t!("сейчас", "now").into(),
         Some((d, t)) => format!("{}, {}", fmt::day_label(d, today), t.sentence()),
     }
 }
@@ -267,28 +267,29 @@ fn fill_chip(
 
 /// The value and its second line: «5» · «км · ≈ 33 мин».
 fn value_lines(k: &ActivityKind, w: &Workout, minutes: u32) -> (String, String) {
+    let (km, min) = (fmt::units::km(), fmt::units::min());
     match w.unit {
         Unit::Km => (
             fmt::decimal(w.km, 1),
-            format!("км · ≈{NBSP}{}", duration(minutes)),
+            format!("{km} · ≈{NBSP}{}", duration(minutes)),
         ),
         Unit::Minutes if k.speed_kmh > 0. => (
             fmt::int(w.minutes as i64),
-            format!("мин · ≈{NBSP}{}", km_label(k.km_for_minutes(w.minutes))),
+            format!("{min} · ≈{NBSP}{}", km_label(k.km_for_minutes(w.minutes))),
         ),
         Unit::Minutes if k.floors => (
             fmt::int(w.minutes as i64),
             format!(
-                "мин · ≈{NBSP}{}",
+                "{min} · ≈{NBSP}{}",
                 floors_label(k.floors_for_minutes(w.minutes))
             ),
         ),
-        Unit::Minutes => (fmt::int(w.minutes as i64), "мин".into()),
+        Unit::Minutes => (fmt::int(w.minutes as i64), min.into()),
         Unit::Floors => (
             fmt::int(w.floors as i64),
             format!(
                 "{} · ≈{NBSP}{}",
-                fmt::plural(w.floors as i64, fmt::forms("этаж", "этажа", "этажей")),
+                fmt::plural(w.floors as i64, FLOORS),
                 duration(minutes)
             ),
         ),
@@ -311,7 +312,7 @@ fn clear_label(c: &Workout) -> String {
         Unit::Minutes => duration(c.minutes),
         Unit::Floors => floors_label(c.floors),
     };
-    format!("На весь долг · {amount}")
+    tf!("На весь долг · {amount}", "Whole debt · {amount}")
 }
 
 /// The stepper: − value +.
@@ -321,13 +322,7 @@ fn stepper(
     plus: impl IntoElement,
     top: f32,
 ) -> Div {
-    row()
-        .justify_center()
-        .gap(px(16.))
-        .mt(px(top))
-        .child(minus)
-        .child(value)
-        .child(plus)
+    amount_row(minus, value, plus).mt(px(top))
 }
 
 /// The quote card while the bank (and the weight it needs) is on its way.
@@ -370,8 +365,14 @@ impl WorkoutSheet {
             }));
 
         let units: Option<(Vec<&str>, Vec<Unit>)> = match k.unit() {
-            Unit::Km => Some((vec!["Километры", "Минуты"], vec![Unit::Km, Unit::Minutes])),
-            Unit::Floors => Some((vec!["Этажи", "Минуты"], vec![Unit::Floors, Unit::Minutes])),
+            Unit::Km => Some((
+                vec![t!("Километры", "Kilometers"), t!("Минуты", "Minutes")],
+                vec![Unit::Km, Unit::Minutes],
+            )),
+            Unit::Floors => Some((
+                vec![t!("Этажи", "Floors"), t!("Минуты", "Minutes")],
+                vec![Unit::Floors, Unit::Minutes],
+            )),
             Unit::Minutes => None,
         };
         let units_el = units.map(|(labels, values)| {
@@ -395,12 +396,9 @@ impl WorkoutSheet {
         let (value, unit_line) = value_lines(k, &self.form, q.minutes);
         let (step, lo, hi) = step_of(self.form.unit);
         let value_el = spin_value(
-            col()
+            div()
                 .id("workout-value")
-                .w(px(140.))
-                .items_center()
-                .child(text(l, NUM_HERO, p.ink, value.clone()))
-                .child(text(l, LABEL, p.ink2, unit_line.clone()).whitespace_nowrap()),
+                .child(Amount::new(value.clone()).under(unit_line.clone())),
             format!("{value} {unit_line}"),
             value_number(&self.form),
             lo,
@@ -410,9 +408,9 @@ impl WorkoutSheet {
         );
         // The board's margins collapse (6 under the stepper, 8 over the quote: 8 between them).
         let stepper = stepper(
-            round_button(l, "workout-minus", Ic::Minus, "Меньше", -1., cx),
+            round_button(l, "workout-minus", Ic::Minus, t!("Меньше", "Less"), -1., cx),
             value_el,
-            round_button(l, "workout-plus", Ic::Plus, "Больше", 1., cx),
+            round_button(l, "workout-plus", Ic::Plus, t!("Больше", "More"), 1., cx),
             14.,
         );
 
@@ -447,7 +445,10 @@ impl WorkoutSheet {
                     l,
                     CAPTION,
                     p.ink3,
-                    "Чистый расход сверх покоя × 0,85: обычная активность уже в норме.",
+                    t!(
+                        "Чистый расход сверх покоя × 0,85: обычная активность уже в норме.",
+                        "Net burn above rest × 0.85: everyday activity is already in your target."
+                    ),
                 ))
                 .into_any_element()
         } else {
@@ -482,7 +483,10 @@ impl WorkoutSheet {
                 "workout-time",
                 Ic::Clock,
                 when.clone(),
-                format!("Время тренировки: {when}. Изменить"),
+                tf!(
+                    "Время тренировки: {when}. Изменить",
+                    "Workout time: {when}. Change"
+                ),
                 move |_, _, cx| s.update(cx, |w, cx| w.pick_time(cx)),
             )
         };
@@ -491,7 +495,7 @@ impl WorkoutSheet {
             let nav = self.env.nav.clone();
             let form = self.form.clone();
             Btn::new("workout-save", BtnKind::Primary, BtnSize::L)
-                .label("Записать")
+                .label(t!("Записать", "Log"))
                 .block()
                 .disabled(!ready)
                 .mark("workout-save")
@@ -519,7 +523,6 @@ impl WorkoutSheet {
 
     /// «Когда это было?»: «Вчера · Сегодня», the time, «Сейчас».
     fn when_body(&mut self, l: &Look, day: Date, at: Clock, cx: &mut Context<Self>) -> (Div, Btn) {
-        let p = l.p;
         let today = self.env.stores.bank.read(cx).today;
         let yesterday = today.yesterday().unwrap_or(today);
         let this = cx.entity();
@@ -528,7 +531,7 @@ impl WorkoutSheet {
             segmented(
                 l,
                 "workout-when-day",
-                &["Вчера", "Сегодня"],
+                &[t!("Вчера", "Yesterday"), t!("Сегодня", "Today")],
                 usize::from(day >= today),
                 move |i, _, cx| {
                     let d = if i == 1 { today } else { yesterday };
@@ -542,12 +545,9 @@ impl WorkoutSheet {
         };
         let day_word = fmt::day_label(day, today);
         let value_el = spin_value(
-            col()
+            div()
                 .id("workout-when-value")
-                .w(px(140.))
-                .items_center()
-                .child(text(l, NUM_HERO, p.ink, at.sentence()))
-                .child(text(l, LABEL, p.ink2, day_word.clone()).whitespace_nowrap()),
+                .child(Amount::new(at.sentence()).under(day_word.clone())),
             format!("{}, {day_word}", at.sentence()),
             at.0 as f64,
             0.,
@@ -561,8 +561,8 @@ impl WorkoutSheet {
                 l,
                 "workout-when-now",
                 Ic::Clock,
-                "Сейчас".into(),
-                "Сейчас".into(),
+                t!("Сейчас", "Now").into(),
+                t!("Сейчас", "Now").into(),
                 move |_, _, cx| {
                     s.update(cx, |w, cx| {
                         w.form.ended = None;
@@ -574,16 +574,30 @@ impl WorkoutSheet {
         let body = col()
             .child(days)
             .child(stepper(
-                round_button(l, "workout-when-minus", Ic::Minus, "Раньше", -1., cx),
+                round_button(
+                    l,
+                    "workout-when-minus",
+                    Ic::Minus,
+                    t!("Раньше", "Earlier"),
+                    -1.,
+                    cx,
+                ),
                 value_el,
-                round_button(l, "workout-when-plus", Ic::Plus, "Позже", 1., cx),
+                round_button(
+                    l,
+                    "workout-when-plus",
+                    Ic::Plus,
+                    t!("Позже", "Later"),
+                    1.,
+                    cx,
+                ),
                 20.,
             ))
             .child(row().justify_center().mt(px(14.)).child(now));
         let done = {
             let s = this.clone();
             Btn::new("workout-when-done", BtnKind::Primary, BtnSize::L)
-                .label("Готово")
+                .label(t!("Готово", "Done"))
                 .block()
                 .mark("workout-when-done")
                 .on_click(move |_, _, cx| s.update(cx, |w, cx| w.take_pick(cx)))
@@ -612,7 +626,7 @@ impl Render for WorkoutSheet {
                     this.update(cx, |w, cx| w.back_to_form(cx));
                 });
                 (
-                    "Когда это было?",
+                    t!("Когда это было?", "When was it?"),
                     close,
                     Some(self.when_body(&l, day, at, cx)),
                 )
@@ -689,5 +703,50 @@ mod tests {
             }),
             "На весь долг · 7,9\u{00A0}км"
         );
+    }
+
+    #[test]
+    fn the_sheet_reads_in_english() {
+        use crate::i18n::{Locale, with_locale};
+        with_locale(Locale::En, || {
+            let today = jiff::civil::date(2026, 12, 26);
+            assert_eq!(ended_label(None, today), "now");
+            assert_eq!(
+                ended_label(Some((today, Clock::hm(8, 30))), today),
+                "today, 8:30"
+            );
+            let run = super::super::model::activity_kinds()
+                .into_iter()
+                .find(|k| k.kind == "run")
+                .unwrap();
+            let w = Workout {
+                kind: "run".into(),
+                unit: Unit::Km,
+                km: 5.,
+                minutes: 30,
+                floors: 20,
+                ended: None,
+            };
+            assert_eq!(
+                value_lines(&run, &w, 33),
+                ("5".into(), "km · ≈\u{00A0}33\u{00A0}min".into())
+            );
+            assert_eq!(
+                clear_label(&Workout {
+                    km: 7.9,
+                    ..w.clone()
+                }),
+                "Whole debt · 7.9\u{00A0}km"
+            );
+            let floors = Workout {
+                unit: Unit::Floors,
+                floors: 1,
+                ..w
+            };
+            assert_eq!(
+                value_lines(&run, &floors, 1).1,
+                "floor · ≈\u{00A0}1\u{00A0}min"
+            );
+        });
     }
 }
