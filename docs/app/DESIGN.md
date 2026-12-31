@@ -837,7 +837,7 @@ salad; dark: navy checks, same dishes), status bar dark glyphs on light. A `bg` 
 top radius 28 and the 2 px `rim`, padding 28 20 (the tablecloth runs on under its corners): `DISPLAY` «Хватит жрать»; `BODY` «Фотографируй еду как обычно — дневник
 заполнится сам.»; two promise rows (40 round `subtle` icon + `BODY`): `images` «Сам находит еду в галерее»,
 `check-check` «Ты только проверяешь черновики»; bottom: primary L full width «Войти» (`log-in`); `CAPTION` `ink3`
-centred: «Откроется страница входа в браузере — Google, Яндекс или пароль — и вернёт сюда. Доступ по приглашению.»
+centred: «Откроется страница входа в браузере — Google, Яндекс или пароль — и вернёт сюда.»
 States: busy (spinner in the button while the system browser is open); cancelled → toast «Вход отменён»; network
 error → banner «Нет связи с сервером входа. Проверь интернет или VPN.» (Keycloak is not reachable from Russia without
 a VPN — ADR risk). API: `AuthService.GetAuthConfig` → PKCE in `ASWebAuthenticationSession` / Custom Tabs → `GetMe`.

@@ -130,9 +130,8 @@ pub fn login_note(server: &ServerView) -> String {
         )
         .into(),
         (true, AuthMode::Oidc) if server.official => t!(
-            "Откроется страница входа в браузере — Google, Яндекс или пароль — и вернёт сюда. Доступ по \
-             приглашению.",
-            "A sign-in page opens in the browser (Google, Yandex or a password) and brings you back. Invite only."
+            "Откроется страница входа в браузере — Google, Яндекс или пароль — и вернёт сюда.",
+            "A sign-in page opens in the browser (Google, Yandex or a password) and brings you back."
         )
         .into(),
         (true, AuthMode::Oidc) => {
